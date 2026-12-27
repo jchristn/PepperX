@@ -273,7 +273,7 @@ namespace PepperX.Core.Storage
         }
 
         /// <summary>
-        /// Write a segment of object manifest records (FILE_PROTOCOLS_PLAN.md FP1.5). The default writes nothing and returns
+        /// Write a segment of object manifest records (archive/FILE_PROTOCOLS_PLAN.md FP1.5). The default writes nothing and returns
         /// false: a driver that keeps no files (Memory mode) has no rebuild to serve. Added in 0.7.0 with a default
         /// implementation.
         /// </summary>

@@ -11,7 +11,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
     using PepperX.Warden.Core.Security;
 
     /// <summary>
-    /// Kerberos sign-in (FILE_PROTOCOLS_PLAN.md FP10.2b). OpenCIFS checks the ticket, with a key of the realm that issued it. A realm is
+    /// Kerberos sign-in (archive/FILE_PROTOCOLS_PLAN.md FP10.2b). OpenCIFS checks the ticket, with a key of the realm that issued it. A realm is
     /// registered by one tenant, so the realm of the ticket names the tenant before anything is trusted. The client's principal must
     /// then map to a user of that same tenant: whoever holds a realm's keytab can make tickets that name anyone.
     /// </summary>

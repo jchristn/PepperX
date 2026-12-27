@@ -5,7 +5,7 @@ namespace PepperX.Core.Models
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// Recurring work (FILE_PROTOCOLS_PLAN.md F27): a schedule enqueues an ordinary job of its kind every interval (or at each
+    /// Recurring work (archive/FILE_PROTOCOLS_PLAN.md F27): a schedule enqueues an ordinary job of its kind every interval (or at each
     /// time its cron expression names), once for the whole cluster, and keeps the outcome of its last run.
     /// </summary>
     public class JobSchedule

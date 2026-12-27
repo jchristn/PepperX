@@ -12,7 +12,7 @@ namespace PepperX.Core.FileState
 
     /// <summary>
     /// Takes back what file protocol clients cache when a change over any protocol, on any node, is in its way
-    /// (FILE_PROTOCOLS_PLAN.md FP13). It is not tied to one file protocol: each that grants caching adds an
+    /// (archive/FILE_PROTOCOLS_PLAN.md FP13). It is not tied to one file protocol: each that grants caching adds an
     /// <see cref="ICachingGrantHolder"/>.
     /// <para>
     /// Every change is wrapped in a <see cref="CachingChange"/>, which looks for grants before the change and again after it commits.

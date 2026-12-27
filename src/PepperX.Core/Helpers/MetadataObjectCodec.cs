@@ -9,7 +9,7 @@ namespace PepperX.Core.Helpers
     using PepperX.Core.Storage;
 
     /// <summary>
-    /// Reads an object version's freeform metadata object wherever it is kept (FILE_PROTOCOLS_PLAN.md FP4.9): in the header of the
+    /// Reads an object version's freeform metadata object wherever it is kept (archive/FILE_PROTOCOLS_PLAN.md FP4.9): in the header of the
     /// version's file, or, for inline content and piece lists, which have no file of their own, in the version row as JSON.
     /// This type is thread-safe.
     /// </summary>

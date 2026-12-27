@@ -16,7 +16,7 @@ namespace PepperX.Core.Nfs
     using PepperX.Core.Services;
 
     /// <summary>
-    /// Snapshots under <c>.snapshot</c> (FILE_PROTOCOLS_PLAN.md FP25). Every live folder has one: it is not listed, but opens by
+    /// Snapshots under <c>.snapshot</c> (archive/FILE_PROTOCOLS_PLAN.md FP25). Every live folder has one: it is not listed, but opens by
     /// name, and holds a read-only folder per snapshot that has the live folder. Whatever is reached through it is admitted by the
     /// live folder's export, for the caller the export makes of the client, and then by the mode and owner the snapshot recorded.
     /// </summary>

@@ -10,7 +10,7 @@ namespace PepperX.Core.Jobs.Handlers
     using PepperX.Core.Settings;
 
     /// <summary>
-    /// The <c>ExpirySweep</c> kind (FILE_PROTOCOLS_PLAN.md F27), run by the <c>expiry-sweep</c> schedule every
+    /// The <c>ExpirySweep</c> kind (archive/FILE_PROTOCOLS_PLAN.md F27), run by the <c>expiry-sweep</c> schedule every
     /// <c>Expiry.SweepIntervalSeconds</c> (enabled while <c>Expiry.SweeperEnabled</c>), once for the cluster: one pass of the expiry
     /// sweep (expired objects, then expired hash fields, set members, and time series samples outside retention), each batch of
     /// which claims its rows, so a pass that a crash interrupts is safe to run again. Its payload reports the objects the pass

@@ -14,7 +14,7 @@ namespace PepperX.Warden.Core.Services
     using PepperX.Warden.Core.Security;
 
     /// <summary>
-    /// Kerberos realms of tenants (FILE_PROTOCOLS_PLAN.md "Kerberos per tenant", FP9.2a): registration (a realm belongs to
+    /// Kerberos realms of tenants (archive/FILE_PROTOCOLS_PLAN.md "Kerberos per tenant", FP9.2a): registration (a realm belongs to
     /// one tenant in the system), the service keytab (encrypted at rest with <c>Auth.SecretEncryptionKey</c> like
     /// credential secrets, never returned), principal mappings, and resolving a ticket's client principal to a user.
     /// Thread-safe.

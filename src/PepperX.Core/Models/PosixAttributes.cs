@@ -4,7 +4,7 @@ namespace PepperX.Core.Models
     using PepperX.Core.Settings;
 
     /// <summary>
-    /// The POSIX attributes of an object (FILE_PROTOCOLS_PLAN.md, "Attributes"): permission bits, owner, group, link count,
+    /// The POSIX attributes of an object (archive/FILE_PROTOCOLS_PLAN.md, "Attributes"): permission bits, owner, group, link count,
     /// times, and DOS attributes for SMB. An extent whose <see cref="Extent.Posix"/> is null has <see cref="Defaults"/>,
     /// which is what every object written before 0.7.0 has. The change counter is <see cref="Extent.Version"/> and the
     /// modification time defaults to the version's creation time. Not thread safe; replaced, never changed in place, once

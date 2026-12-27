@@ -4,7 +4,7 @@ namespace PepperX.Core.Enums
     using System.Text.Json.Serialization;
 
     /// <summary>
-    /// How durable a file write must be before it is answered (FILE_PROTOCOLS_PLAN.md, "File data path"): the NFS
+    /// How durable a file write must be before it is answered (archive/FILE_PROTOCOLS_PLAN.md, "File data path"): the NFS
     /// <c>stable_how</c> values, which SMB write-through maps onto.
     /// </summary>
     [JsonConverter(typeof(JsonStringEnumConverter))]

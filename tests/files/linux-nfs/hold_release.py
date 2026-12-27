@@ -1,4 +1,4 @@
-"""An administrator releases what the kernel client holds (FILE_PROTOCOLS_PLAN.md FP16.6): lists it over REST, releases it, and checks
+"""An administrator releases what the kernel client holds (archive/FILE_PROTOCOLS_PLAN.md FP16.6): lists it over REST, releases it, and checks
 that nothing of the file is held any more and what the program that has the file open sees: nothing over NFSv3, EIO over NFSv4.
 
 Usage: hold_release.py REST_URL CONTAINER MOUNT VERSION. Prints PASS and FAIL lines."""

@@ -14,7 +14,7 @@ namespace PepperX.Core.Smb
     using SyslogLogging;
 
     /// <summary>
-    /// Reports changes to the SMB clients that watch folders (CHANGE_NOTIFY, FILE_PROTOCOLS_PLAN.md FP12.1), whichever protocol,
+    /// Reports changes to the SMB clients that watch folders (CHANGE_NOTIFY, archive/FILE_PROTOCOLS_PLAN.md FP12.1), whichever protocol,
     /// share, or controller they were made through. OpenCIFS reports what a client does through a share to the other clients of
     /// that share on this controller; this class reports everything else: each event of <see cref="ObjectChangeFeed"/> becomes a
     /// change in every share whose folder the key is under.

@@ -18,7 +18,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// Hard links and renames after the database is lost (FILE_PROTOCOLS_PLAN.md FP4.10): a rebuild from the storage nodes gives a
+    /// Hard links and renames after the database is lost (archive/FILE_PROTOCOLS_PLAN.md FP4.10): a rebuild from the storage nodes gives a
     /// file every name it had, before and after a checkpoint, and says what manifests without the names restore. Durable mode only
     /// (Memory mode has no rebuild).
     /// </summary>

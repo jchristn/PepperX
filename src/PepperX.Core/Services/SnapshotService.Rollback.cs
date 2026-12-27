@@ -22,7 +22,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Responses;
 
     /// <summary>
-    /// Rollbacks and restores of snapshots as jobs (FILE_PROTOCOLS_PLAN.md FP27.8). Each object is saved with the job's cursor and
+    /// Rollbacks and restores of snapshots as jobs (archive/FILE_PROTOCOLS_PLAN.md FP27.8). Each object is saved with the job's cursor and
     /// counts in its own transaction, so the controller that takes over a stopped one's job goes on after the last of them.
     /// </summary>
     public sealed partial class SnapshotService

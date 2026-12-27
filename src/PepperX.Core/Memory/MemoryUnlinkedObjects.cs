@@ -6,7 +6,7 @@ namespace PepperX.Core.Memory
     using PepperX.Core.Models;
 
     /// <summary>
-    /// Unlink while open in a memory store (FILE_PROTOCOLS_PLAN.md F26, FP3.11): the open handles file protocol hosts record by
+    /// Unlink while open in a memory store (archive/FILE_PROTOCOLS_PLAN.md F26, FP3.11): the open handles file protocol hosts record by
     /// object ID, the lease of each controller that holds them, and the objects whose last name went while a handle was open.
     /// Memory mode has one controller, so only handles recorded here count (the Memory NFS and SMB state stores do not record
     /// object IDs). Thread-safe: one lock guards everything.

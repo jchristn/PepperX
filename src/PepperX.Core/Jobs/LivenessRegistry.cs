@@ -8,7 +8,7 @@ namespace PepperX.Core.Jobs
 
     /// <summary>
     /// Where a controller's hosted loops that are not jobs (heartbeats, lease renewal, delivery, eviction, flushing) report that
-    /// they are alive (FILE_PROTOCOLS_PLAN.md F27). A loop registers once, ticks after each pass, and reports a failed pass; the
+    /// they are alive (archive/FILE_PROTOCOLS_PLAN.md F27). A loop registers once, ticks after each pass, and reports a failed pass; the
     /// registry derives each loop's health from how long ago it ticked against the interval it expects, lists them for the admin
     /// API and dashboard, and reports the seconds since each loop's last tick as the gauge
     /// <c>pepperx.liveness.seconds_since_tick</c>. Thread-safe.

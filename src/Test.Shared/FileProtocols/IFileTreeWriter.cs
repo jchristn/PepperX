@@ -5,7 +5,7 @@ namespace Test.Shared.FileProtocols
     using System.Threading.Tasks;
 
     /// <summary>
-    /// Something that writes a container the way a file client does (FILE_PROTOCOLS_PLAN.md FP4.8): folders, files written
+    /// Something that writes a container the way a file client does (archive/FILE_PROTOCOLS_PLAN.md FP4.8): folders, files written
     /// at offsets and committed, truncation, modes, and symbolic links. The S3 client matrix and the object-view suites read
     /// what a writer made over the object protocols. <see cref="ServiceFileTreeWriter"/> writes through the controller's
     /// namespace and file data services and stands in for NFS until FP7; FP7 adds a writer that mounts the container over

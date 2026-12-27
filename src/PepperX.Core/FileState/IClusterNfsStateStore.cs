@@ -8,7 +8,7 @@ namespace PepperX.Core.FileState
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// The OpenNFS state store a PepperX controller gives its NFS servers (FILE_PROTOCOLS_PLAN.md F11, FP5): everything
+    /// The OpenNFS state store a PepperX controller gives its NFS servers (archive/FILE_PROTOCOLS_PLAN.md F11, FP5): everything
     /// <see cref="INfsStateStore"/> requires, plus the instance lease a controller renews, so that the janitor can tell a
     /// failed controller and hand its state to a grace period. In Durable mode the state is in PostgreSQL and every controller
     /// sees it; in Memory mode it is in process memory on the one node.

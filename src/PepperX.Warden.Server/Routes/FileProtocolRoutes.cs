@@ -17,7 +17,7 @@ namespace PepperX.Warden.Server.Routes
     using WatsonWebserver.Core;
 
     /// <summary>
-    /// A tenant's file-protocol settings (FILE_PROTOCOLS_PLAN.md F7, F8): whether the tenant offers NFS and SMB and how its
+    /// A tenant's file-protocol settings (archive/FILE_PROTOCOLS_PLAN.md F7, F8): whether the tenant offers NFS and SMB and how its
     /// clients authenticate. Tenant administrators decide within the system's limits (<c>Files</c> in <c>warden.json</c>).
     /// Every change publishes the tenant's authorization version and is audited.
     /// </summary>

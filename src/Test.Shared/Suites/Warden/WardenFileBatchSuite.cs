@@ -18,7 +18,7 @@ namespace Test.Shared.Suites.Warden
     using Touchstone.Core;
 
     /// <summary>
-    /// Deleting several files and folders at once, and reading them as one zip archive, through Warden (FILE_PROTOCOLS_PLAN.md FP28):
+    /// Deleting several files and folders at once, and reading them as one zip archive, through Warden (archive/FILE_PROTOCOLS_PLAN.md FP28):
     /// REST, WebSockets, and MCP, with the checks of tenant, container, and role.
     /// </summary>
     public static class WardenFileBatchSuite

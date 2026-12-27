@@ -51,7 +51,7 @@ namespace PepperX.Core.Database.Interfaces
         }
 
         /// <summary>
-        /// Refuse an access to an object that another client has open over NFS or SMB without sharing it (FILE_PROTOCOLS_PLAN.md FP6.8). Costs
+        /// Refuse an access to an object that another client has open over NFS or SMB without sharing it (archive/FILE_PROTOCOLS_PLAN.md FP6.8). Costs
         /// nothing when <see cref="Extent.ShareDenied"/>, which the read of the row filled in, says that no open denies it.
         /// </summary>
         /// <param name="extent">Row, as it was read.</param>
@@ -372,7 +372,7 @@ namespace PepperX.Core.Database.Interfaces
         Task<IReadOnlyDictionary<long, Extent>> ReadCurrentRowsAsync(string containerId, IReadOnlyCollection<long> objectIds, CancellationToken token = default);
 
         /// <summary>
-        /// Read the current live string version of an object by its object ID (FILE_PROTOCOLS_PLAN.md FP2.1), wherever its key
+        /// Read the current live string version of an object by its object ID (archive/FILE_PROTOCOLS_PLAN.md FP2.1), wherever its key
         /// is, with its labels, tags, and attributes, or null when no live current version has the ID. Added in 0.7.0 with a
         /// default implementation that returns null.
         /// </summary>
@@ -386,7 +386,7 @@ namespace PepperX.Core.Database.Interfaces
 
         /// <summary>
         /// Commit a new version of an object that has no name because its last name went while a file client held it open
-        /// (FILE_PROTOCOLS_PLAN.md F26): the object's <see cref="ExtentStateEnum.Unlinked"/> row is replaced by
+        /// (archive/FILE_PROTOCOLS_PLAN.md F26): the object's <see cref="ExtentStateEnum.Unlinked"/> row is replaced by
         /// <paramref name="newExtent"/>, also unlinked, and the old row is tombstoned for the caller to finish. No name, event,
         /// counter, or version history changes. Added in 0.7.0 with a default implementation that refuses.
         /// </summary>
@@ -401,7 +401,7 @@ namespace PepperX.Core.Database.Interfaces
         }
 
         /// <summary>
-        /// Allocate an object ID from the cluster-wide sequence (FILE_PROTOCOLS_PLAN.md, "Identity"). Added in 0.7.0 with a
+        /// Allocate an object ID from the cluster-wide sequence (archive/FILE_PROTOCOLS_PLAN.md, "Identity"). Added in 0.7.0 with a
         /// default implementation that returns 0 (the row allocates one when it is inserted).
         /// </summary>
         /// <param name="token">Cancellation token.</param>
@@ -412,7 +412,7 @@ namespace PepperX.Core.Database.Interfaces
         }
 
         /// <summary>
-        /// Change the POSIX attributes of a key's current string in place (FILE_PROTOCOLS_PLAN.md FP1.6): mode, owner, group,
+        /// Change the POSIX attributes of a key's current string in place (archive/FILE_PROTOCOLS_PLAN.md FP1.6): mode, owner, group,
         /// and DOS attributes as given, the change time now; content, ETag, and version ID are unchanged. In Durable mode the
         /// row becomes manifested and a manifest record is queued in the same transaction, so a rebuild keeps the change.
         /// Added in 0.7.0 with a default implementation that refuses.

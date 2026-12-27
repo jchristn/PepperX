@@ -10,7 +10,7 @@ namespace Test.Shared
     using PepperX.Core.Settings;
 
     /// <summary>
-    /// A job kind for tests of the job framework (FILE_PROTOCOLS_PLAN.md F27): a job counts from its cursor to the
+    /// A job kind for tests of the job framework (archive/FILE_PROTOCOLS_PLAN.md F27): a job counts from its cursor to the
     /// <c>Steps</c> in its payload, one unit a step, recording every step it runs with the controller and lease epoch that ran it.
     /// It can be told to fail its next steps, to wait, to be slow, and to be cancellable or not.
     /// </summary>

@@ -4,7 +4,7 @@ namespace Test.Shared.FileProtocols
     using System.Collections.Generic;
 
     /// <summary>
-    /// The writers the file-written object view is checked with (FILE_PROTOCOLS_PLAN.md FP4.8). The services writer is always
+    /// The writers the file-written object view is checked with (archive/FILE_PROTOCOLS_PLAN.md FP4.8). The services writer is always
     /// there; FP7 adds an NFS writer and FP8 an SMB writer with <see cref="Register"/>, and every case that seeds a container
     /// through <see cref="All"/> then runs once per writer, the S3 client matrix included. Thread safe.
     /// </summary>

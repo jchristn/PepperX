@@ -4,7 +4,7 @@ namespace PepperX.Core.Models
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// One name in a folder (FILE_PROTOCOLS_PLAN.md FP6): which object it names and what kind of object that is.
+    /// One name in a folder (archive/FILE_PROTOCOLS_PLAN.md FP6): which object it names and what kind of object that is.
     /// </summary>
     public class FileEntry
     {

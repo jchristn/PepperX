@@ -6,7 +6,7 @@ namespace PepperX.Core.Jobs
     using PepperX.Core.Models;
 
     /// <summary>
-    /// The job kinds PepperX defines (FILE_PROTOCOLS_PLAN.md F27). The registry a controller lists is these, with the handlers it
+    /// The job kinds PepperX defines (archive/FILE_PROTOCOLS_PLAN.md F27). The registry a controller lists is these, with the handlers it
     /// runs; the data protection kinds keep their own workers and routes.
     /// </summary>
     public static class JobKinds

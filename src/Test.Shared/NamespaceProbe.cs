@@ -14,7 +14,7 @@ namespace Test.Shared
     using Touchstone.Core;
 
     /// <summary>
-    /// The namespace of a running <see cref="RestTestServer"/>, read the way the file protocols read it (FILE_PROTOCOLS_PLAN.md
+    /// The namespace of a running <see cref="RestTestServer"/>, read the way the file protocols read it (archive/FILE_PROTOCOLS_PLAN.md
     /// FP3): the Durable server's entry tree through a driver of its own on the same database, or the Memory server's key index.
     /// Makes symbolic links the way <c>FsNamespaceService.CreateAsync</c> does: an object written over REST with the link
     /// content type and its target as content, then marked. Dispose it before the server.

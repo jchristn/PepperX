@@ -14,7 +14,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// The same file operations against a Durable and a Memory controller, answer by answer (FILE_PROTOCOLS_PLAN.md FP19.4): a chosen
+    /// The same file operations against a Durable and a Memory controller, answer by answer (archive/FILE_PROTOCOLS_PLAN.md FP19.4): a chosen
     /// script for the rules that are easy to get wrong, and random mixes over every protocol. After each step the answers must be equal,
     /// and every few steps the whole tree and the list of keys.
     /// </summary>

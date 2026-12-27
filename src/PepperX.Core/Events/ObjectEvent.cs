@@ -228,7 +228,7 @@ namespace PepperX.Core.Events
         #region Public-Methods
 
         /// <summary>
-        /// The event of a change to a name that no write of content made (FILE_PROTOCOLS_PLAN.md FP4.4): a hard link gives an object
+        /// The event of a change to a name that no write of content made (archive/FILE_PROTOCOLS_PLAN.md FP4.4): a hard link gives an object
         /// one more key (<c>Written</c>, created), and removing one of an object's names takes a key away (<c>Deleted</c>) while
         /// the object lives on under its other names.
         /// </summary>

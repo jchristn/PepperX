@@ -1,6 +1,6 @@
 # File protocols: open points of the architecture
 
-Every target diagram of the file protocols plan ([FILE_PROTOCOLS_PLAN.md](../../FILE_PROTOCOLS_PLAN.md), FP24.2 and FP24.3) is built, was moved
+Every target diagram of the file protocols plan ([archive/FILE_PROTOCOLS_PLAN.md](../../archive/FILE_PROTOCOLS_PLAN.md), FP24.2 and FP24.3) is built, was moved
 to [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md), and was deleted here (FP24.4), last Kerberos and the caching grants (FP13) on
 2026-12-26. These points are open:
 

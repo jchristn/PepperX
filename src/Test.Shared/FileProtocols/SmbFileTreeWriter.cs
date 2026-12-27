@@ -15,7 +15,7 @@ namespace Test.Shared.FileProtocols
     using FileAttributes = PepperX.Core.Models.FileAttributes;
 
     /// <summary>
-    /// Writes a container over SMB (FILE_PROTOCOLS_PLAN.md FP4.8 and FP8.5): folders, files written at offsets and flushed,
+    /// Writes a container over SMB (archive/FILE_PROTOCOLS_PLAN.md FP4.8 and FP8.5): folders, files written at offsets and flushed,
     /// and truncation go through a real SMB client and the controller's SMB listener. When the server runs no listener the
     /// writer starts its own on a free loopback port. Each container is reached through a share the writer makes and an
     /// account it makes, both removed on dispose. SMB has no permission bits and no symbolic links, so

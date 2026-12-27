@@ -3,7 +3,7 @@ namespace PepperX.Core.Database.Postgresql
     using System.Collections.Generic;
 
     /// <summary>
-    /// The PostgreSQL namespace of FILE_PROTOCOLS_PLAN.md FP3 ("Namespace by reference"): the entry tree, the functions that
+    /// The PostgreSQL namespace of archive/FILE_PROTOCOLS_PLAN.md FP3 ("Namespace by reference"): the entry tree, the functions that
     /// resolve keys through it and build keys from it, the triggers that keep it in step with version rows, and the F20 key
     /// renames of migration 23. Every statement is idempotent. Thread safe (constants only).
     /// </summary>

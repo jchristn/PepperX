@@ -1,7 +1,7 @@
 namespace PepperX.Core.Database.Postgresql.Queries
 {
     /// <summary>
-    /// SQL over <c>snapshot_folders</c>, and over <c>snapshot_entries</c> as a tree (FILE_PROTOCOLS_PLAN.md FP25).
+    /// SQL over <c>snapshot_folders</c>, and over <c>snapshot_entries</c> as a tree (archive/FILE_PROTOCOLS_PLAN.md FP25).
     /// </summary>
     internal static class SnapshotTreeQueries
     {

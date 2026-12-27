@@ -8,7 +8,7 @@ namespace PepperX.Core.FileState
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// The OpenCIFS shared state store a PepperX controller gives its SMB servers (FILE_PROTOCOLS_PLAN.md F11, FP5): share modes,
+    /// The OpenCIFS shared state store a PepperX controller gives its SMB servers (archive/FILE_PROTOCOLS_PLAN.md F11, FP5): share modes,
     /// delete-pending state, byte-range locks, oplocks, and file and directory leases, compared and swapped per file, with
     /// instance leases and break delivery between instances. In Durable mode the state is in PostgreSQL and breaks travel
     /// between controllers over PostgreSQL notifications; in Memory mode both are in process memory on the one node.

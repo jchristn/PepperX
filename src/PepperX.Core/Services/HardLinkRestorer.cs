@@ -10,7 +10,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Models;
 
     /// <summary>
-    /// Brings hard links back as they were captured (FILE_PROTOCOLS_PLAN.md FP4.9) while a snapshot restore, a rollback, a clone, or a
+    /// Brings hard links back as they were captured (archive/FILE_PROTOCOLS_PLAN.md FP4.9) while a snapshot restore, a rollback, a clone, or a
     /// backup restore writes records into one container. The first record of an object with several names is restored as a file;
     /// each other name is then linked to it. A live name that shares an object with a name the record does not know is separated
     /// first, so that restoring one file never changes another. Used by one operation at a time; not thread-safe.

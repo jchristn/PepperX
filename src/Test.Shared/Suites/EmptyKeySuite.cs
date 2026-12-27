@@ -33,7 +33,7 @@ namespace Test.Shared.Suites
     /// prefix. The command interface addresses it as <c>"Key": ""</c>; the object routes refuse it with the
     /// documented message.
     /// <para>
-    /// Since 0.7.0 every key is a file path (FILE_PROTOCOLS_PLAN.md F15) and PepperX refuses the empty key on every
+    /// Since 0.7.0 every key is a file path (archive/FILE_PROTOCOLS_PLAN.md F15) and PepperX refuses the empty key on every
     /// protocol. The Redis parity cases are listed as skipped known incompatibilities
     /// (<see cref="RedisParityRunner.KnownIncompatibilityReason"/>), the other cases that expect the empty key to work are
     /// retired, and T-EMK-29 and T-EMK-30, which expect the refusal, still run.
@@ -113,7 +113,7 @@ EXISTS """"
 
         #region Private-Methods
 
-        // 0.7.0 (FILE_PROTOCOLS_PLAN.md F15): a key must be a file path, so the empty key is refused on every protocol
+        // 0.7.0 (archive/FILE_PROTOCOLS_PLAN.md F15): a key must be a file path, so the empty key is refused on every protocol
         // (FsNamespace.InvalidKeysRefused, FsNamespace.RespInvalidKey). Only the cases that expect the refusal still run.
         // A case compared with Redis is a known incompatibility (the empty-key scripts carry the flag; the other parity
         // cases are named in _DirectParity); a PepperX-only case that expects the empty key to work is retired.

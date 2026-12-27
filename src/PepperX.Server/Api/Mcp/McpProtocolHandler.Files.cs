@@ -13,7 +13,7 @@ namespace PepperX.Server.Api.Mcp
     using Voltaic.Mcp;
 
     /// <summary>
-    /// The MCP file tools (FILE_PROTOCOLS_PLAN.md FP6.5, design/files/DX.md "MCP tools"): list a folder by page, stat a path,
+    /// The MCP file tools (archive/FILE_PROTOCOLS_PLAN.md FP6.5, design/files/DX.md "MCP tools"): list a folder by page, stat a path,
     /// read a file by range, write a small file, delete files and folders, and list the 0.7.0 key renames. Paths, not object IDs, because an agent
     /// reasons in paths. Results are the REST bodies.
     /// </summary>

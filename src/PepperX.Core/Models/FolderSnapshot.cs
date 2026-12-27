@@ -3,7 +3,7 @@ namespace PepperX.Core.Models
     using System;
 
     /// <summary>
-    /// A snapshot that holds a live folder, and where the folder was then (FILE_PROTOCOLS_PLAN.md FP25).
+    /// A snapshot that holds a live folder, and where the folder was then (archive/FILE_PROTOCOLS_PLAN.md FP25).
     /// </summary>
     public class FolderSnapshot
     {

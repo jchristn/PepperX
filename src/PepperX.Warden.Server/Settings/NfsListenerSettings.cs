@@ -5,7 +5,7 @@ namespace PepperX.Warden.Server.Settings
     using PepperX.Core.Settings;
 
     /// <summary>
-    /// Warden's NFS listener (FILE_PROTOCOLS_PLAN.md FP9.1): NFSv3 with MOUNT and NLM, NFSv4.0, 4.1, and 4.2 on one port,
+    /// Warden's NFS listener (archive/FILE_PROTOCOLS_PLAN.md FP9.1): NFSv3 with MOUNT and NLM, NFSv4.0, 4.1, and 4.2 on one port,
     /// RPC-with-TLS (RFC 9289) with client certificates, and RPCSEC_GSS Kerberos. Every caller authenticates as a credential
     /// or user of a tenant that turned NFS on; AUTH_SYS alone is refused. Off by default (F13). Restart, unless noted.
     /// </summary>

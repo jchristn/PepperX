@@ -138,7 +138,7 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
-        /// The unified job framework: leases, polling, retries, retention, and schedules (FILE_PROTOCOLS_PLAN.md F27). Never null.
+        /// The unified job framework: leases, polling, retries, retention, and schedules (archive/FILE_PROTOCOLS_PLAN.md F27). Never null.
         /// </summary>
         public JobsSettings Jobs
         {

@@ -5,7 +5,7 @@ namespace PepperX.Core.Database.Interfaces
     using PepperX.Core.Models;
 
     /// <summary>
-    /// The database side of the <c>Rename</c> job kind (FILE_PROTOCOLS_PLAN.md F25, F27): a batch of a folder rename's rewrite of
+    /// The database side of the <c>Rename</c> job kind (archive/FILE_PROTOCOLS_PLAN.md F25, F27): a batch of a folder rename's rewrite of
     /// stored keys, and the release of a container's old prefixes once none of its rename jobs is open. The jobs themselves are
     /// rows of the job table (<see cref="IJobMethods"/>). Durable mode only: Memory mode renames in place.
     /// </summary>

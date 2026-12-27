@@ -7,7 +7,7 @@ namespace PepperX.Core.Telemetry
     using PepperX.Core.Models;
 
     /// <summary>
-    /// Job framework metrics (FILE_PROTOCOLS_PLAN.md F27), each tagged <c>pepperx.kind</c>: the cluster's queued, running, and
+    /// Job framework metrics (archive/FILE_PROTOCOLS_PLAN.md F27), each tagged <c>pepperx.kind</c>: the cluster's queued, running, and
     /// failed jobs and the age of the oldest open one (as of this controller's last summary), the units of progress and the
     /// steps this controller's workers made, their recent rate, and schedule firings; and, tagged <c>pepperx.loop</c>, the
     /// seconds since each registered liveness loop last ticked.

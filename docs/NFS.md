@@ -1,7 +1,7 @@
 # NFS
 
 A PepperX node serves containers over NFS v3, v4.0, v4.1, and v4.2, on top of the same model as REST, S3, RESP,
-WebSockets, MCP, and the filesystem API (FILE_PROTOCOLS_PLAN.md FP7). A file written over NFS is an object over S3 and
+WebSockets, MCP, and the filesystem API (archive/FILE_PROTOCOLS_PLAN.md FP7). A file written over NFS is an object over S3 and
 REST once it is committed or closed. An object written over S3 is a file over NFS at once. NFS is off by default.
 
 The server is [OpenNFS](https://github.com/jchristn/OpenNFS) 0.4.0 over PepperX's namespace, file data, and file state

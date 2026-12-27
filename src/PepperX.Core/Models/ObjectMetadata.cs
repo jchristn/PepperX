@@ -206,7 +206,7 @@ namespace PepperX.Core.Models
         public ObjectAttributes? Attributes { get; set; } = null;
 
         /// <summary>
-        /// The object's ID (FILE_PROTOCOLS_PLAN.md FP1.6). Not itself written to JSON; see <see cref="FileAttributes"/>.
+        /// The object's ID (archive/FILE_PROTOCOLS_PLAN.md FP1.6). Not itself written to JSON; see <see cref="FileAttributes"/>.
         /// </summary>
         [JsonIgnore]
         public long ObjectId { get; set; } = 0;

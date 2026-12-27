@@ -5,7 +5,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Models;
 
     /// <summary>
-    /// Piece-list arithmetic (FILE_PROTOCOLS_PLAN.md FP1.3): place new pieces over a list, and cut a list to a size. Pieces
+    /// Piece-list arithmetic (archive/FILE_PROTOCOLS_PLAN.md FP1.3): place new pieces over a list, and cut a list to a size. Pieces
     /// stay ordered by object offset and never overlap; a gap is a hole. A piece that is cut keeps its extent and loses its
     /// checksum (OQ7), which covered the whole piece. Thread safe (stateless).
     /// </summary>

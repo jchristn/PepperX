@@ -12,7 +12,7 @@ namespace Test.Performance
 
     /// <summary>
     /// Whole-object reads and writes on every object protocol, and metadata search, for the comparison of two builds
-    /// (FILE_PROTOCOLS_PLAN.md FP17, H-F0). <c>bench/files.sh regression</c> runs them. They are not part of
+    /// (archive/FILE_PROTOCOLS_PLAN.md FP17, H-F0). <c>bench/files.sh regression</c> runs them. They are not part of
     /// <see cref="WorkloadCatalog.All"/>, because the WebSocket and MCP ones need endpoints that only an arm names.
     /// Every reply is checked: a read that does not return the whole object is an error.
     /// </summary>

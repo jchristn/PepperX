@@ -11,7 +11,7 @@ namespace PepperX.Warden.Server.DataPlane
 
     /// <summary>
     /// The audit record of a release of open files or locks that a system administrator sends to the nodes through Warden, the same
-    /// for REST, WebSockets, and MCP (FILE_PROTOCOLS_PLAN.md FP16.6). The release in one tenant writes its own in the management API.
+    /// for REST, WebSockets, and MCP (archive/FILE_PROTOCOLS_PLAN.md FP16.6). The release in one tenant writes its own in the management API.
     /// </summary>
     public static class FileHoldAudit
     {

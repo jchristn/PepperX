@@ -3,7 +3,7 @@ namespace PepperX.Core.FileState
     using System;
 
     /// <summary>
-    /// The object a protocol's file key names: a container and an object ID (FILE_PROTOCOLS_PLAN.md "Identity"). Every row of
+    /// The object a protocol's file key names: a container and an object ID (archive/FILE_PROTOCOLS_PLAN.md "Identity"). Every row of
     /// file protocol state carries it when the key can be resolved, so state is found by object as well as by protocol key.
     /// </summary>
     public sealed class FileStateObjectReference

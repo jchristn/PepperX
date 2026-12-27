@@ -1,7 +1,7 @@
 namespace PepperX.Core.Enums
 {
     /// <summary>
-    /// Health of a registered liveness loop (FILE_PROTOCOLS_PLAN.md F27).
+    /// Health of a registered liveness loop (archive/FILE_PROTOCOLS_PLAN.md F27).
     /// </summary>
     public enum LivenessStateEnum
     {

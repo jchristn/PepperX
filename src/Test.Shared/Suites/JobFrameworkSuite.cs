@@ -21,7 +21,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// The unified job framework (FILE_PROTOCOLS_PLAN.md F27): durable job rows of any kind with a cursor saved after each step,
+    /// The unified job framework (archive/FILE_PROTOCOLS_PLAN.md F27): durable job rows of any kind with a cursor saved after each step,
     /// leases with takeover and fencing, restart recovery, cancel, retry with backoff, purpose-key dedupe, two controllers on one
     /// store, schedules that fire once for the cluster, liveness loops, retention, and the kinds built on it (DeferredDelete
     /// and the expiry-sweep schedule; Rename has a suite of its own). The same cases run in Durable and in Memory mode.

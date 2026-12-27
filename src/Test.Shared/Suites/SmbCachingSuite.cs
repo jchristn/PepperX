@@ -33,7 +33,7 @@ namespace Test.Shared.Suites
     using FileAttributes = OpenCIFS.Protocol.FileAttributes;
 
     /// <summary>
-    /// SMB oplocks and leases, cluster-wide (FILE_PROTOCOLS_PLAN.md FP13): a write, delete, or rename over any protocol, on any
+    /// SMB oplocks and leases, cluster-wide (archive/FILE_PROTOCOLS_PLAN.md FP13): a write, delete, or rename over any protocol, on any
     /// node, breaks what an SMB client caches before it is answered, so no client reads stale data after it completes. File leases,
     /// oplocks, and directory leases; clients that do not answer; dead nodes; and what a write costs when nothing is cached.
     /// </summary>

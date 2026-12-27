@@ -12,7 +12,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Responses;
 
     /// <summary>
-    /// Server-side copies as piece references (FILE_PROTOCOLS_PLAN.md FP2.7): NFS <c>COPY</c> and <c>CLONE</c>, SMB copychunk, and
+    /// Server-side copies as piece references (archive/FILE_PROTOCOLS_PLAN.md FP2.7): NFS <c>COPY</c> and <c>CLONE</c>, SMB copychunk, and
     /// S3 <c>CopyObject</c> within one container commit pieces that name the source's data extents instead of copying bytes.
     /// The extents stay until no version of any object names them.
     /// </summary>

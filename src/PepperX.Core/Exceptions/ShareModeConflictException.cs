@@ -7,7 +7,7 @@ namespace PepperX.Core.Exceptions
     using PepperX.Core.FileState;
 
     /// <summary>
-    /// A file that an NFS or SMB client has open without sharing the access the request needs (FILE_PROTOCOLS_PLAN.md FP6.7,
+    /// A file that an NFS or SMB client has open without sharing the access the request needs (archive/FILE_PROTOCOLS_PLAN.md FP6.7,
     /// FP6.8).
     /// </summary>
     public sealed class ShareModeConflictException : FileSystemException

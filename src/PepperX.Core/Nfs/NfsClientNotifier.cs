@@ -9,7 +9,7 @@ namespace PepperX.Core.Nfs
     using SyslogLogging;
 
     /// <summary>
-    /// Tells NFSv3 clients that the server that held their locks lost them (SM_NOTIFY of NSM, FILE_PROTOCOLS_PLAN.md L12), so that they
+    /// Tells NFSv3 clients that the server that held their locks lost them (SM_NOTIFY of NSM, archive/FILE_PROTOCOLS_PLAN.md L12), so that they
     /// take them back in the grace period. Several servers may run one over the same state: a claim gives each notification to one of
     /// them, and to another when that one stops. A client that does not answer is tried for 15 minutes.
     /// They are told when half of the grace period is over. A Linux client that is told looks for the server for about a minute, and

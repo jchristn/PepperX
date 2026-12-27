@@ -3,7 +3,7 @@ namespace PepperX.Core.Settings
     using System;
 
     /// <summary>
-    /// The unified storage model (FILE_PROTOCOLS_PLAN.md, "Unified storage model"): how object content is laid out as inline
+    /// The unified storage model (archive/FILE_PROTOCOLS_PLAN.md, "Unified storage model"): how object content is laid out as inline
     /// bytes, one extent, or a piece list, the manifest records that let a database be rebuilt from storage nodes, and the
     /// POSIX attributes an object gets when the protocol that wrote it carries none. Every field is clamped on assignment and
     /// read live: chunk size applies to containers created afterwards, the inline limit and manifest cadence to the next
@@ -102,7 +102,7 @@ namespace PepperX.Core.Settings
         public const int WriteVerifierBytes = 8;
 
         /// <summary>
-        /// Most bytes one file read or write moves (FILE_PROTOCOLS_PLAN.md FP2): 64 MiB, above every NFS and SMB transfer size.
+        /// Most bytes one file read or write moves (archive/FILE_PROTOCOLS_PLAN.md FP2): 64 MiB, above every NFS and SMB transfer size.
         /// </summary>
         public const int MaxRangeIoBytes = 67108864;
 
@@ -352,7 +352,7 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
-        /// Most dirty bytes this controller's write-back buffer holds (FILE_PROTOCOLS_PLAN.md FP2.2). Unstable NFS writes and SMB
+        /// Most dirty bytes this controller's write-back buffer holds (archive/FILE_PROTOCOLS_PLAN.md FP2.2). Unstable NFS writes and SMB
         /// writes without write-through wait here until a commit, a close, or <see cref="WriteBackMaxAgeMs"/>; over this limit,
         /// a write first flushes the oldest objects, which slows writers until the buffer drains. 16777216 (16 MiB) to
         /// 17179869184 (16 GiB), default 268435456 (256 MiB).
@@ -473,7 +473,7 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
-        /// Deferred-delete jobs (FILE_PROTOCOLS_PLAN.md F26, F27) this controller runs at once: each checks one unlinked object and
+        /// Deferred-delete jobs (archive/FILE_PROTOCOLS_PLAN.md F26, F27) this controller runs at once: each checks one unlinked object and
         /// frees it once no live handle holds it. 0 to 16, default 1 (0 runs none here; the other controllers do). Restart.
         /// </summary>
         public int DeferredDeleteWorkers
@@ -490,7 +490,7 @@ namespace PepperX.Core.Settings
 
         /// <summary>
         /// How often an unlinked object's deferred-delete job looks again whether a live handle still holds it, in seconds
-        /// (FILE_PROTOCOLS_PLAN.md F26, F27): a close frees its object at once; the job catches the rest, including handles of
+        /// (archive/FILE_PROTOCOLS_PLAN.md F26, F27): a close frees its object at once; the job catches the rest, including handles of
         /// controllers whose lease lapsed. Each controller also renews its own handle lease at least this often (and at least
         /// every third of <see cref="LockLeaseSeconds"/>). 1 to 3600, default 10. Live (next look).
         /// </summary>
@@ -523,7 +523,7 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
-        /// Symbolic links one path may pass through (FILE_PROTOCOLS_PLAN.md FP6.7) before a resolve that follows links gives up,
+        /// Symbolic links one path may pass through (archive/FILE_PROTOCOLS_PLAN.md FP6.7) before a resolve that follows links gives up,
         /// so a link that points at itself ends. 1 to 255, default 40. Live.
         /// </summary>
         public int MaxSymlinkDepth
@@ -539,7 +539,7 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
-        /// Most names (hard links) a file can have (FILE_PROTOCOLS_PLAN.md FP6.7); one more is refused with <c>TooManyLinks</c>.
+        /// Most names (hard links) a file can have (archive/FILE_PROTOCOLS_PLAN.md FP6.7); one more is refused with <c>TooManyLinks</c>.
         /// 2 to 4294967294, default 65000. Live. Lowering it leaves the names files already have.
         /// </summary>
         public long MaxLinkCount

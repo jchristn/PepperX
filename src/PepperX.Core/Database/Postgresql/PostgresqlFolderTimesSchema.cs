@@ -3,7 +3,7 @@ namespace PepperX.Core.Database.Postgresql
     using System.Collections.Generic;
 
     /// <summary>
-    /// The times of folders when names in them change (FILE_PROTOCOLS_PLAN.md FP12.2). A folder with a key of its own keeps them
+    /// The times of folders when names in them change (archive/FILE_PROTOCOLS_PLAN.md FP12.2). A folder with a key of its own keeps them
     /// on its version row and the root folder in <c>fs_root_attributes</c>; an implicit folder (one that exists because keys are
     /// under it) has no row, so its last change goes to <c>fs_folder_changes</c>, until then it is when the folder appeared.
     /// Thread-safe.

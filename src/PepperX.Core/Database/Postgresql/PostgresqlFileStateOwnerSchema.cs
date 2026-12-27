@@ -3,7 +3,7 @@ namespace PepperX.Core.Database.Postgresql
     using System.Collections.Generic;
 
     /// <summary>
-    /// Migration 40 (FILE_PROTOCOLS_PLAN.md FP9.8, FP10.6): file protocol state of servers that are not controllers, such as
+    /// Migration 40 (archive/FILE_PROTOCOLS_PLAN.md FP9.8, FP10.6): file protocol state of servers that are not controllers, such as
     /// Warden. Two new tables and nullable columns; moves no data.
     /// </summary>
     internal static class PostgresqlFileStateOwnerSchema

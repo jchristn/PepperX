@@ -202,7 +202,7 @@ namespace PepperX.Core.Responses
         public PepperX.Core.Settings.NfsSettings Nfs { get; set; } = new PepperX.Core.Settings.NfsSettings();
 
         /// <summary>
-        /// SMB settings (FILE_PROTOCOLS_PLAN.md FP8.4), without the account key.
+        /// SMB settings (archive/FILE_PROTOCOLS_PLAN.md FP8.4), without the account key.
         /// </summary>
         public SmbSettingsView Smb { get; set; } = new SmbSettingsView();
 

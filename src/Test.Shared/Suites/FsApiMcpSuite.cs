@@ -10,7 +10,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// T-FSMCP-01 to T-FSMCP-05 (FILE_PROTOCOLS_PLAN.md FP6.5): the MCP file tools (pepperx_file_list, pepperx_file_stat,
+    /// T-FSMCP-01 to T-FSMCP-05 (archive/FILE_PROTOCOLS_PLAN.md FP6.5): the MCP file tools (pepperx_file_list, pepperx_file_stat,
     /// pepperx_file_read, pepperx_file_write, pepperx_file_delete and its two others, pepperx_key_renames) over MCP TCP against the shared server. Durable and Memory.
     /// </summary>
     public static class FsApiMcpSuite

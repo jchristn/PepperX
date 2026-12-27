@@ -101,7 +101,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "ORDER BY h, object_key LIMIT @limit;";
 
         /// <summary>
-        /// One page of SCAN over the entry tree (FILE_PROTOCOLS_PLAN.md FP3.7): the live names of a container whose object has a
+        /// One page of SCAN over the entry tree (archive/FILE_PROTOCOLS_PLAN.md FP3.7): the live names of a container whose object has a
         /// current row, in entry ID order from <c>@from</c>, with the full key each name spells now. An entry ID never changes
         /// while its name exists, renames included, so a cursor never skips a key that exists for the whole scan. Parameters
         /// <c>@from</c> bigint, <c>@limit</c> int. Returns key, value type, and entry ID.
@@ -151,7 +151,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
 
         /// <summary>
         /// Before a statement that moves many rows out of the namespace at once: the per-row entry triggers skip them, and
-        /// <see cref="SweepEntries"/> removes their names in one pass afterwards (FILE_PROTOCOLS_PLAN.md FP3.1).
+        /// <see cref="SweepEntries"/> removes their names in one pass afterwards (archive/FILE_PROTOCOLS_PLAN.md FP3.1).
         /// </summary>
         internal const string EntriesBulkOn = "SELECT set_config('pepperx.ns_bulk', 'on', true);";
 

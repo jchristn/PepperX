@@ -1,4 +1,4 @@
-# Linux kernel NFS client harness (FILE_PROTOCOLS_PLAN.md FP7): Debian with nfs-common (mount.nfs, rpcbind client,
+# Linux kernel NFS client harness (archive/FILE_PROTOCOLS_PLAN.md FP7): Debian with nfs-common (mount.nfs, rpcbind client,
 # rpc.statd for NFSv3 locks), the classic pjdfstest built from source at the commit the REST harness uses, a C toolchain
 # for the build test, python3 and curl for the cross-protocol checks, and perl and openssl for the pjdfstest scripts.
 # Runs privileged so it can mount. Build with tests/files as the context (run.sh does).

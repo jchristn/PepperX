@@ -5,7 +5,7 @@ namespace PepperX.Core.Models
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// A file or folder as a snapshot holds it (FILE_PROTOCOLS_PLAN.md FP25).
+    /// A file or folder as a snapshot holds it (archive/FILE_PROTOCOLS_PLAN.md FP25).
     /// </summary>
     public class SnapshotFile
     {

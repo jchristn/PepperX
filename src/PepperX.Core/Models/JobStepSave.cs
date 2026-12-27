@@ -4,7 +4,7 @@ namespace PepperX.Core.Models
     using System.Text.Json.Nodes;
 
     /// <summary>
-    /// What a controller writes to a job it holds after a step (FILE_PROTOCOLS_PLAN.md F27): the cursor, progress, and payload,
+    /// What a controller writes to a job it holds after a step (archive/FILE_PROTOCOLS_PLAN.md F27): the cursor, progress, and payload,
     /// fenced by the lease epoch it claimed. Renews the lease.
     /// </summary>
     public class JobStepSave

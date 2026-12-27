@@ -7,7 +7,7 @@ namespace PepperX.Core.Database.Interfaces
     using PepperX.Core.Models;
 
     /// <summary>
-    /// Unlink while open (FILE_PROTOCOLS_PLAN.md F26, FP3.11): the open handles file protocol hosts record by object ID, and the
+    /// Unlink while open (archive/FILE_PROTOCOLS_PLAN.md F26, FP3.11): the open handles file protocol hosts record by object ID, and the
     /// deferred deletes of objects whose last name went while one was open. The deferral itself happens where the last name
     /// goes (<see cref="IExtentMethods.DeleteCurrentAsync(string, string, bool, bool, CancellationToken)"/> in an unversioned
     /// container): an object with an open handle becomes <see cref="PepperX.Core.Enums.ExtentStateEnum.Unlinked"/> instead of

@@ -1,5 +1,5 @@
 /**
- * The file browser's logic (FILE_PROTOCOLS_PLAN.md FP15.2, design/files/UX.md "Files tab"): paths, name rules,
+ * The file browser's logic (archive/FILE_PROTOCOLS_PLAN.md FP15.2, design/files/UX.md "Files tab"): paths, name rules,
  * permission bits, upload plans, and the count and the batch calls of a folder. No React in here.
  *
  * A "path reference" is a string, or a `Uint8Array` when a part of it is not text (a Linux client can store any bytes).

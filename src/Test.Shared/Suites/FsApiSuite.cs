@@ -11,7 +11,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// T-FSAPI-01 to T-FSAPI-25: the node filesystem REST API (FILE_PROTOCOLS_PLAN.md FP6, design/files/DX.md "Node
+    /// T-FSAPI-01 to T-FSAPI-25: the node filesystem REST API (archive/FILE_PROTOCOLS_PLAN.md FP6, design/files/DX.md "Node
     /// filesystem API"), through HTTP against the shared server: resolve, attributes, listing pages (FP6.2), create,
     /// remove, rename, links, byte ranges, commit, validation, errors, and the internal state routes. Runs in Durable and
     /// Memory mode; Memory skips what it does not keep.

@@ -3,7 +3,7 @@ namespace PepperX.Core.Database.Postgresql
     using System.Collections.Generic;
 
     /// <summary>
-    /// The metadata object of versions without a file of their own (FILE_PROTOCOLS_PLAN.md FP4.9). A version stored as one extent
+    /// The metadata object of versions without a file of their own (archive/FILE_PROTOCOLS_PLAN.md FP4.9). A version stored as one extent
     /// has its freeform metadata object in the header of its file. Inline content and piece lists have no such file, so a write
     /// of part of an object keeps the metadata object in the version row. The column is null for every other row, and adding it
     /// rewrites nothing. The migration also makes the hard link functions count an object's names instead of adding to its link

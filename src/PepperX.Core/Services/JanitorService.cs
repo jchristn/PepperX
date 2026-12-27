@@ -81,7 +81,7 @@ namespace PepperX.Core.Services
         public Func<CancellationToken, Task>? AnalyticsMaintenance { get; set; } = null;
 
         /// <summary>
-        /// File protocol state maintenance run on every pass (FILE_PROTOCOLS_PLAN.md FP5): failed NFS instances to a grace
+        /// File protocol state maintenance run on every pass (archive/FILE_PROTOCOLS_PLAN.md FP5): failed NFS instances to a grace
         /// period, grace periods that are over, expired NFS clients, lapsed SMB instances, stale break requests. Returns the
         /// number of items it handled. Set by the host; null to skip.
         /// </summary>
@@ -175,7 +175,7 @@ namespace PepperX.Core.Services
 
         /// <summary>
         /// Register the maintenance passes with a job host: each is a schedule that enqueues one job for the cluster
-        /// (FILE_PROTOCOLS_PLAN.md FP27.4). Set the hooks before the host starts.
+        /// (archive/FILE_PROTOCOLS_PLAN.md FP27.4). Set the hooks before the host starts.
         /// </summary>
         /// <param name="jobs">Job host.</param>
         /// <exception cref="ArgumentNullException"><paramref name="jobs"/> is null.</exception>

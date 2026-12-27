@@ -3,7 +3,7 @@ namespace PepperX.Core.Models
     using System;
 
     /// <summary>
-    /// One entry of the job kind registry (FILE_PROTOCOLS_PLAN.md F27).
+    /// One entry of the job kind registry (archive/FILE_PROTOCOLS_PLAN.md F27).
     /// </summary>
     public class JobKindInfo
     {

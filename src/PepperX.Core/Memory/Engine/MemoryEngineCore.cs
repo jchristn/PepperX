@@ -1169,7 +1169,7 @@ namespace PepperX.Core.Memory.Engine
         }
 
         /// <summary>
-        /// Whether metadata is that of a symbolic link (FILE_PROTOCOLS_PLAN.md FP3.5): a string with the link content type.
+        /// Whether metadata is that of a symbolic link (archive/FILE_PROTOCOLS_PLAN.md FP3.5): a string with the link content type.
         /// </summary>
         /// <param name="metadata">Metadata.</param>
         /// <returns>True for a link.</returns>

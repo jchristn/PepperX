@@ -18,7 +18,7 @@ namespace PepperX.Core.Smb
     using ProtocolFileAttributes = OpenCIFS.Protocol.FileAttributes;
 
     /// <summary>
-    /// One SMB share over PepperX (FILE_PROTOCOLS_PLAN.md FP8.1, FP8.3): the OpenCIFS storage seam over the filesystem API, the
+    /// One SMB share over PepperX (archive/FILE_PROTOCOLS_PLAN.md FP8.1, FP8.3): the OpenCIFS storage seam over the filesystem API, the
     /// namespace, and the file data service. The share's folder is addressed by object ID, so it follows renames; file IDs
     /// are object IDs and the shared-state volume is the container ID, so every controller (and the cluster file state
     /// store, FP5) keys an object the same way. Writes are buffered and committed by a write-through write, FLUSH, and CLOSE

@@ -9,7 +9,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     using PepperX.Core.Models;
 
     /// <summary>
-    /// Snapshots as folders and files (FILE_PROTOCOLS_PLAN.md FP25).
+    /// Snapshots as folders and files (archive/FILE_PROTOCOLS_PLAN.md FP25).
     /// </summary>
     public sealed partial class NfsNodeClient
     {

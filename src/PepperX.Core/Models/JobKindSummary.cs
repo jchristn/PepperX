@@ -3,7 +3,7 @@ namespace PepperX.Core.Models
     using System;
 
     /// <summary>
-    /// The open jobs of one kind across the cluster, and this controller's rate (FILE_PROTOCOLS_PLAN.md F27).
+    /// The open jobs of one kind across the cluster, and this controller's rate (archive/FILE_PROTOCOLS_PLAN.md F27).
     /// </summary>
     public class JobKindSummary
     {

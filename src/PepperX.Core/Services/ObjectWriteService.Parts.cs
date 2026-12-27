@@ -14,7 +14,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Storage;
 
     /// <summary>
-    /// Multipart parts as data extents and completion as a piece list (FILE_PROTOCOLS_PLAN.md FP2.6): each part is written once,
+    /// Multipart parts as data extents and completion as a piece list (archive/FILE_PROTOCOLS_PLAN.md FP2.6): each part is written once,
     /// as a data extent with a checksum per piece, and completion commits the parts' pieces, in order, as the object's piece
     /// list. No byte is copied at completion.
     /// </summary>

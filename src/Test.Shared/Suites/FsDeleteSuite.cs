@@ -17,7 +17,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// Deleting files and folders with everything in them in one call (FILE_PROTOCOLS_PLAN.md FP28), in both modes. Killed controllers
+    /// Deleting files and folders with everything in them in one call (archive/FILE_PROTOCOLS_PLAN.md FP28), in both modes. Killed controllers
     /// are in <see cref="JobKindsSuite"/>, and the routes in <see cref="FsApiSuite"/>.
     /// </summary>
     public static class FsDeleteSuite

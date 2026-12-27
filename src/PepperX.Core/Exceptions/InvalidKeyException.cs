@@ -7,7 +7,7 @@ namespace PepperX.Core.Exceptions
     using PepperX.Core.Helpers;
 
     /// <summary>
-    /// Thrown when a write names a key that cannot be a file path (FILE_PROTOCOLS_PLAN.md F15). Maps to HTTP 400, S3
+    /// Thrown when a write names a key that cannot be a file path (archive/FILE_PROTOCOLS_PLAN.md F15). Maps to HTTP 400, S3
     /// <c>InvalidObjectName</c>, and RESP <c>ERR invalid key '{key}': {reason}</c>.
     /// </summary>
     public class InvalidKeyException : PepperXException

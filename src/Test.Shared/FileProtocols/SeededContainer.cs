@@ -7,7 +7,7 @@ namespace Test.Shared.FileProtocols
     using System.Threading.Tasks;
 
     /// <summary>
-    /// A container created on a test server and written by a file client with <see cref="FileTree"/> (FILE_PROTOCOLS_PLAN.md
+    /// A container created on a test server and written by a file client with <see cref="FileTree"/> (archive/FILE_PROTOCOLS_PLAN.md
     /// FP4.8), with what it must look like. Not thread safe.
     /// </summary>
     public sealed class SeededContainer

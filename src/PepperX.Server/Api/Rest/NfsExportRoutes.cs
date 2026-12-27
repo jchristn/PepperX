@@ -10,7 +10,7 @@ namespace PepperX.Server.Api.Rest
     using WatsonWebserver.Core.OpenApi;
 
     /// <summary>
-    /// NFS exports (FILE_PROTOCOLS_PLAN.md FP7, design/files/DX.md): <c>/v1.0/admin/nfs/exports</c>. Exports are stored and
+    /// NFS exports (archive/FILE_PROTOCOLS_PLAN.md FP7, design/files/DX.md): <c>/v1.0/admin/nfs/exports</c>. Exports are stored and
     /// served cluster-wide; a node serves them when <c>Nfs.Enabled</c> is true.
     /// </summary>
     public sealed class NfsExportRoutes

@@ -16,7 +16,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// T-FSRULE-01 to T-FSRULE-16 (FILE_PROTOCOLS_PLAN.md FP6.7): listings in name byte order with counts, folder times,
+    /// T-FSRULE-01 to T-FSRULE-16 (archive/FILE_PROTOCOLS_PLAN.md FP6.7): listings in name byte order with counts, folder times,
     /// lookups in any case, sparse files past 2 GiB, limits on links, share modes, the write-back limit, listed grants, and
     /// FIFO, device, and socket kinds. Runs in Durable and Memory mode.
     /// </summary>

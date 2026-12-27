@@ -9,7 +9,7 @@ namespace PepperX.Core.Jobs.Handlers
     using PepperX.Core.Settings;
 
     /// <summary>
-    /// The <c>DeferredDelete</c> kind (FILE_PROTOCOLS_PLAN.md F26, F27): one job for each object whose last name went while a file
+    /// The <c>DeferredDelete</c> kind (archive/FILE_PROTOCOLS_PLAN.md F26, F27): one job for each object whose last name went while a file
     /// client held it open. The database creates the job when it unlinks the object (scoped to its container and object ID, with
     /// its last name and size in the payload: <c>KeyBase64</c>, <c>SizeBytes</c>) and completes it when the object is freed by
     /// whatever frees it (the last close, this job, or its container's delete). Each step frees the object if no live handle

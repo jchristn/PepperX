@@ -13,7 +13,7 @@ namespace PepperX.Core.FileState
     using PepperX.Core.Services;
 
     /// <summary>
-    /// <see cref="IClusterCifsStateStore"/> for Memory mode (FILE_PROTOCOLS_PLAN.md F6): the OpenCIFS
+    /// <see cref="IClusterCifsStateStore"/> for Memory mode (archive/FILE_PROTOCOLS_PLAN.md F6): the OpenCIFS
     /// <see cref="OpenCifsInMemorySharedStateStore"/>, with the node-wide renewal the controller's renewal timer uses. Breaks are
     /// delivered in process.
     /// </summary>

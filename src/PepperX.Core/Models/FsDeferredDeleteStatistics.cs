@@ -1,7 +1,7 @@
 namespace PepperX.Core.Models
 {
     /// <summary>
-    /// Counts of unlink-while-open state (FILE_PROTOCOLS_PLAN.md F26), across every controller that shares the database.
+    /// Counts of unlink-while-open state (archive/FILE_PROTOCOLS_PLAN.md F26), across every controller that shares the database.
     /// </summary>
     public sealed class FsDeferredDeleteStatistics
     {

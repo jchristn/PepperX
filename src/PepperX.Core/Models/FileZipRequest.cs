@@ -4,7 +4,7 @@ namespace PepperX.Core.Models
     using System.Text.Json.Serialization;
 
     /// <summary>
-    /// Read files and folders as one zip archive (<c>POST .../fs/zip</c>, FILE_PROTOCOLS_PLAN.md FP28).
+    /// Read files and folders as one zip archive (<c>POST .../fs/zip</c>, archive/FILE_PROTOCOLS_PLAN.md FP28).
     /// </summary>
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public class FileZipRequest

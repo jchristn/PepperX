@@ -3,7 +3,7 @@ namespace PepperX.Core.Enums
     using System.Text.Json.Serialization;
 
     /// <summary>
-    /// What a name in a container's folder tree is, as the filesystem API reports it (FILE_PROTOCOLS_PLAN.md FP6, design/files/DX.md).
+    /// What a name in a container's folder tree is, as the filesystem API reports it (archive/FILE_PROTOCOLS_PLAN.md FP6, design/files/DX.md).
     /// </summary>
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public enum FileKindEnum

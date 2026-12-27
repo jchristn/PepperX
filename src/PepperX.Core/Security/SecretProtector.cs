@@ -7,7 +7,7 @@ namespace PepperX.Core.Security
     /// <summary>
     /// Encrypts secrets at rest: AES-256-GCM under a 32-byte key with a random 12-byte nonce per secret. Stored form:
     /// <c>v1.</c> plus base64 of nonce, tag, and ciphertext. Warden credential secrets (D10) and SMB account NT one-way function
-    /// values (FILE_PROTOCOLS_PLAN.md FP8) use it. Thread-safe.
+    /// values (archive/FILE_PROTOCOLS_PLAN.md FP8) use it. Thread-safe.
     /// </summary>
     public class SecretProtector
     {

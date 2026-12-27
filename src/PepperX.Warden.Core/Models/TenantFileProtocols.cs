@@ -3,7 +3,7 @@ namespace PepperX.Warden.Core.Models
     using System;
 
     /// <summary>
-    /// A tenant's file-protocol settings (FILE_PROTOCOLS_PLAN.md F7, F8): which of NFS and SMB the tenant offers through
+    /// A tenant's file-protocol settings (archive/FILE_PROTOCOLS_PLAN.md F7, F8): which of NFS and SMB the tenant offers through
     /// Warden and how its clients authenticate, decided by the tenant's administrator within the system's limits. A tenant
     /// with no record has every protocol off.
     /// </summary>

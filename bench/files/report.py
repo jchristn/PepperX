@@ -139,7 +139,7 @@ class Report:
         if self.problems:
             reasons.append("%d problems" % len(self.problems))
         document = {
-            "Harness": "bench/files.sh " + self.arm + " (FILE_PROTOCOLS_PLAN.md FP17)",
+            "Harness": "bench/files.sh " + self.arm + " (archive/FILE_PROTOCOLS_PLAN.md FP17)",
             "TimestampUtc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "Commit": self.facts["commit"], "Before": self.facts.get("before"), "After": self.facts.get("after"),
             "Host": self.facts["host"], "Docker": self.facts["docker"], "Images": self.facts["images"], "Cpus": self.facts["cpus"],

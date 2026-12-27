@@ -7,7 +7,7 @@ namespace PepperX.Core.Memory
     using PepperX.Core.Models;
 
     /// <summary>
-    /// Names in Memory mode (FILE_PROTOCOLS_PLAN.md FP3.12, F6): renames in place, which move a name and everything under it in one
+    /// Names in Memory mode (archive/FILE_PROTOCOLS_PLAN.md FP3.12, F6): renames in place, which move a name and everything under it in one
     /// pass with its version history, and hard links, which give one object several names. Every method here runs with the
     /// container's gate held on the write side, so no reader or writer of the container is inside meanwhile.
     /// </summary>

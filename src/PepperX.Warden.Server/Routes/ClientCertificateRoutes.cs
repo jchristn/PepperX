@@ -11,7 +11,7 @@ namespace PepperX.Warden.Server.Routes
     using WatsonWebserver.Core;
 
     /// <summary>
-    /// Client certificates registered on credentials (FILE_PROTOCOLS_PLAN.md FP9.2), for NFS over RPC-with-TLS. Admin-class
+    /// Client certificates registered on credentials (archive/FILE_PROTOCOLS_PLAN.md FP9.2), for NFS over RPC-with-TLS. Admin-class
     /// on Credential, with the credential owner rule of the credential routes (only a system administrator changes a system
     /// administrator's credentials). Every change publishes the tenant's authorization version and is audited.
     /// </summary>

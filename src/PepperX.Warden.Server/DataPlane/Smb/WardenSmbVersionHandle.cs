@@ -6,7 +6,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
     using PepperX.Core.Models;
 
     /// <summary>
-    /// An open of a previous version: a file or folder of a snapshot (FILE_PROTOCOLS_PLAN.md FP25).
+    /// An open of a previous version: a file or folder of a snapshot (archive/FILE_PROTOCOLS_PLAN.md FP25).
     /// </summary>
     internal sealed class WardenSmbVersionHandle : IOpenCifsFileHandle
     {

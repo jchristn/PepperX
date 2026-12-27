@@ -210,7 +210,7 @@ namespace PepperX.Core.Memory
         // that have any, in key order. Guarded by _Sync.
         private readonly Dictionary<string, List<MemoryVersion>> _Versions = new Dictionary<string, List<MemoryVersion>>(StringComparer.Ordinal);
         private readonly SortedSet<string> _VersionKeys = new SortedSet<string>(RedisKeyComparer.Instance);
-        // FILE_PROTOCOLS_PLAN.md FP3.12, hard links: the names of each object that has more than one, by object ID, and the object
+        // archive/FILE_PROTOCOLS_PLAN.md FP3.12, hard links: the names of each object that has more than one, by object ID, and the object
         // of each such name. A name counts while its entry is live and holds the object. Guarded by _Sync.
         private readonly Dictionary<long, List<string>> _Links = new Dictionary<long, List<string>>();
         private readonly Dictionary<string, long> _LinkedKeys = new Dictionary<string, long>(StringComparer.Ordinal);
@@ -218,7 +218,7 @@ namespace PepperX.Core.Memory
         // F14: the folded names (keys and their folders) of a case-insensitive container and the spelling of each. Null in a
         // case-sensitive one. Guarded by _Sync.
         private Dictionary<string, MemoryFoldedName>? _Folded = null;
-        // FILE_PROTOCOLS_PLAN.md FP3.12: the root folder's attributes that differ from the container's defaults, or null. Guarded
+        // archive/FILE_PROTOCOLS_PLAN.md FP3.12: the root folder's attributes that differ from the container's defaults, or null. Guarded
         // by _Sync.
         private FsRootAttributes? _RootAttributes = null;
 
@@ -426,7 +426,7 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
-        /// Keys inside a folder in key order, at most <paramref name="limit"/> (FILE_PROTOCOLS_PLAN.md FP3): every key that starts
+        /// Keys inside a folder in key order, at most <paramref name="limit"/> (archive/FILE_PROTOCOLS_PLAN.md FP3): every key that starts
         /// with <paramref name="folderPrefix"/>, which ends in '/' (empty for the whole container), after
         /// <paramref name="afterKey"/> when given.
         /// </summary>
@@ -612,7 +612,7 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
-        /// Whether a key can be written into this container (FILE_PROTOCOLS_PLAN.md F14, F15): it can be a file path, a folder
+        /// Whether a key can be written into this container (archive/FILE_PROTOCOLS_PLAN.md F14, F15): it can be a file path, a folder
         /// of it is not a file, it is not a folder (or, ending in '/', a file) already, and in a case-insensitive container no
         /// part of it differs only in case from one in use. Call with the container lock held.
         /// </summary>

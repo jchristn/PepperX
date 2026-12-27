@@ -4,7 +4,7 @@ namespace PepperX.Core.Models
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// A key the 0.7.0 migration renamed because it could not be a file path (FILE_PROTOCOLS_PLAN.md F20).
+    /// A key the 0.7.0 migration renamed because it could not be a file path (archive/FILE_PROTOCOLS_PLAN.md F20).
     /// </summary>
     public class KeyRename
     {

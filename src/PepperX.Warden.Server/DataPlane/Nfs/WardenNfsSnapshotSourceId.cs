@@ -8,7 +8,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     using PepperX.Core.Models;
 
     /// <summary>
-    /// What Warden calls a folder of snapshots, or a file or folder in one, towards OpenNFS (FILE_PROTOCOLS_PLAN.md FP25):
+    /// What Warden calls a folder of snapshots, or a file or folder in one, towards OpenNFS (archive/FILE_PROTOCOLS_PLAN.md FP25):
     /// <c>s:{container}:{folder}</c> for the <c>.snapshot</c> of a live folder, and <c>s:{container}:{folder}:{snapshot}:{node}</c>
     /// below it. The container and the snapshot are stood for by 64 bits of a hash, as a file handle has room for no more; they are
     /// looked up among the containers of the caller's tenant and the snapshots of the live folder.

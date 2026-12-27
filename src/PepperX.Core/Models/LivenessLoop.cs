@@ -5,7 +5,7 @@ namespace PepperX.Core.Models
 
     /// <summary>
     /// A hosted loop of this controller that is not a job (heartbeats, lease renewal, delivery, eviction, flushing), as it last
-    /// reported itself to the liveness registry (FILE_PROTOCOLS_PLAN.md F27).
+    /// reported itself to the liveness registry (archive/FILE_PROTOCOLS_PLAN.md F27).
     /// </summary>
     public class LivenessLoop
     {

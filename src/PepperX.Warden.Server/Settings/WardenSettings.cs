@@ -86,7 +86,7 @@ namespace PepperX.Warden.Server.Settings
 
         /// <summary>
         /// File protocols through Warden, system-wide: the NFS and SMB methods tenants may use, mode bits, and the POSIX id
-        /// range (FILE_PROTOCOLS_PLAN.md FP9, FP10). Live. Never null.
+        /// range (archive/FILE_PROTOCOLS_PLAN.md FP9, FP10). Live. Never null.
         /// </summary>
         public FilesSettings Files { get { return _Files; } set { _Files = value ?? new FilesSettings(); } }
 

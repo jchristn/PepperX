@@ -1,6 +1,6 @@
 # SMB interoperability harness
 
-This directory checks the PepperX SMB listener (FILE_PROTOCOLS_PLAN.md FP8.5; OpenCIFS.Server 0.4.0, SMB 2.0.2 to
+This directory checks the PepperX SMB listener (archive/FILE_PROTOCOLS_PLAN.md FP8.5; OpenCIFS.Server 0.4.0, SMB 2.0.2 to
 3.1.1) against real clients, all from one privileged Linux container:
 
 * **torture**: Samba's `smbtorture` SMB2 suites (Debian bookworm, Samba 4.17.12).

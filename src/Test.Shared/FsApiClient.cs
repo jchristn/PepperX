@@ -10,7 +10,7 @@ namespace Test.Shared
     using System.Threading.Tasks;
 
     /// <summary>
-    /// A thin HTTP client for the node filesystem API (FILE_PROTOCOLS_PLAN.md FP6) used by <c>FsApiSuite</c>: each call
+    /// A thin HTTP client for the node filesystem API (archive/FILE_PROTOCOLS_PLAN.md FP6) used by <c>FsApiSuite</c>: each call
     /// answers the status and the parsed JSON body, so a case can check both.
     /// </summary>
     public sealed class FsApiClient

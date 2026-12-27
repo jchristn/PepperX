@@ -4,7 +4,7 @@ namespace PepperX.Core.Exceptions
     using PepperX.Core.DataTypes;
 
     /// <summary>
-    /// The Redis error a data-type command reports for a key the namespace refuses (FILE_PROTOCOLS_PLAN.md F14, F15), so RESP,
+    /// The Redis error a data-type command reports for a key the namespace refuses (archive/FILE_PROTOCOLS_PLAN.md F14, F15), so RESP,
     /// the command interface, transactions, and scripts answer alike in Durable and Memory mode. This type is thread-safe.
     /// </summary>
     public static class KeyCommandErrors

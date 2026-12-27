@@ -1107,7 +1107,7 @@ namespace PepperX.Core.Services
 
         /// <summary>
         /// A symbolic link is a string whose content is its target, marked by its content type; its entry is marked again so the
-        /// file protocols see a link, not a file (FILE_PROTOCOLS_PLAN.md FP4.6).
+        /// file protocols see a link, not a file (archive/FILE_PROTOCOLS_PLAN.md FP4.6).
         /// </summary>
         private async Task RestoreNameKindAsync(BackupObjectRecord obj, Container target, CancellationToken token)
         {

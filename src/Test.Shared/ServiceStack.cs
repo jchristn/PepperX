@@ -83,12 +83,12 @@ namespace Test.Shared
         public ExpirySweeperService Sweeper { get; }
 
         /// <summary>
-        /// The file data path (FILE_PROTOCOLS_PLAN.md FP2) of this node.
+        /// The file data path (archive/FILE_PROTOCOLS_PLAN.md FP2) of this node.
         /// </summary>
         public FileDataService FileData { get; private set; }
 
         /// <summary>
-        /// Namespace operations by path (FILE_PROTOCOLS_PLAN.md FP3.5 to FP3.8).
+        /// Namespace operations by path (archive/FILE_PROTOCOLS_PLAN.md FP3.5 to FP3.8).
         /// </summary>
         public FsNamespaceService Namespace { get; private set; }
 

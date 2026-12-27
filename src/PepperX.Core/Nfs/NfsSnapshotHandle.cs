@@ -3,7 +3,7 @@ namespace PepperX.Core.Nfs
     using System;
 
     /// <summary>
-    /// What a file handle under <c>.snapshot</c> carries (FILE_PROTOCOLS_PLAN.md FP25).
+    /// What a file handle under <c>.snapshot</c> carries (archive/FILE_PROTOCOLS_PLAN.md FP25).
     /// </summary>
     internal sealed class NfsSnapshotHandle
     {

@@ -22,7 +22,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// Snapshots for file clients on a node (FILE_PROTOCOLS_PLAN.md FP25): <c>.snapshot</c> over NFS and previous versions over SMB.
+    /// Snapshots for file clients on a node (archive/FILE_PROTOCOLS_PLAN.md FP25): <c>.snapshot</c> over NFS and previous versions over SMB.
     /// The Linux kernel and smbclient checks are in tests/files/snapshots.
     /// </summary>
     public static class SnapshotFilesSuite

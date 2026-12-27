@@ -10,7 +10,7 @@ namespace PepperX.Core.Database.Interfaces
     using PepperX.Core.Requests;
 
     /// <summary>
-    /// The cluster's job table and schedules (FILE_PROTOCOLS_PLAN.md F27). Durable mode keeps them in <c>storage_jobs</c>
+    /// The cluster's job table and schedules (archive/FILE_PROTOCOLS_PLAN.md F27). Durable mode keeps them in <c>storage_jobs</c>
     /// (generalized by migration 29: the data protection jobs and every other kind share the table) and <c>job_schedules</c>;
     /// Memory mode keeps them in process memory with the same semantics. Every write by a controller to a job it holds is fenced
     /// by the lease epoch of its claim.

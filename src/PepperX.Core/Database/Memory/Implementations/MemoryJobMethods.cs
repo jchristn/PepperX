@@ -17,7 +17,7 @@ namespace PepperX.Core.Database.Memory.Implementations
     using PepperX.Core.Requests;
 
     /// <summary>
-    /// <see cref="IJobMethods"/> in process memory (FILE_PROTOCOLS_PLAN.md F27): the same jobs, leases, fencing, purpose keys,
+    /// <see cref="IJobMethods"/> in process memory (archive/FILE_PROTOCOLS_PLAN.md F27): the same jobs, leases, fencing, purpose keys,
     /// backoff, and schedules as the Durable table, gone when the process ends (as is everything else in Memory mode). When built
     /// over a memory store, an object unlinked while open is a <c>DeferredDelete</c> job until it is freed, as in Durable mode.
     /// Thread-safe: one lock guards everything.

@@ -47,7 +47,7 @@ namespace PepperX.Core.Enums
         Nfs = 7,
 
         /// <summary>
-        /// SMB file operations (FILE_PROTOCOLS_PLAN.md FP8), named by SMB command: CREATE, READ, WRITE, FLUSH, CLOSE,
+        /// SMB file operations (archive/FILE_PROTOCOLS_PLAN.md FP8), named by SMB command: CREATE, READ, WRITE, FLUSH, CLOSE,
         /// QUERY_INFO, SET_INFO, QUERY_DIRECTORY, DELETE, IOCTL.
         /// </summary>
         Smb = 8

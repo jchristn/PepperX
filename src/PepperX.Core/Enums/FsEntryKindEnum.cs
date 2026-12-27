@@ -1,7 +1,7 @@
 namespace PepperX.Core.Enums
 {
     /// <summary>
-    /// What a name in the namespace is (FILE_PROTOCOLS_PLAN.md FP3).
+    /// What a name in the namespace is (archive/FILE_PROTOCOLS_PLAN.md FP3).
     /// </summary>
     public enum FsEntryKindEnum
     {

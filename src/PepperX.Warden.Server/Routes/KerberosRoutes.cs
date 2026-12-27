@@ -11,7 +11,7 @@ namespace PepperX.Warden.Server.Routes
     using WatsonWebserver.Core;
 
     /// <summary>
-    /// Kerberos realms of a tenant (FILE_PROTOCOLS_PLAN.md FP9.2a): registration, the service keytab, and principal
+    /// Kerberos realms of a tenant (archive/FILE_PROTOCOLS_PLAN.md FP9.2a): registration, the service keytab, and principal
     /// mappings. Admin-class on Tenant. Every change publishes the tenant's authorization version and is audited; the keytab
     /// is never returned.
     /// </summary>

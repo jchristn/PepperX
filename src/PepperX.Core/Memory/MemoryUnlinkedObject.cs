@@ -4,7 +4,7 @@ namespace PepperX.Core.Memory
     using PepperX.Core.Models;
 
     /// <summary>
-    /// An object of a memory store whose last name went while a file client held it open (FILE_PROTOCOLS_PLAN.md F26): its
+    /// An object of a memory store whose last name went while a file client held it open (archive/FILE_PROTOCOLS_PLAN.md F26): its
     /// current version row, in state <c>Unlinked</c>, and the removed entry whose value still holds a string the data type
     /// engine wrote. Held by <see cref="MemoryUnlinkedObjects"/>.
     /// </summary>

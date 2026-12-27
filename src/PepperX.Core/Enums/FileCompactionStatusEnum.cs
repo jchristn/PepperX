@@ -4,7 +4,7 @@ namespace PepperX.Core.Enums
     using System.Text.Json.Serialization;
 
     /// <summary>
-    /// How a compaction of one object ended (FILE_PROTOCOLS_PLAN.md FP2.5).
+    /// How a compaction of one object ended (archive/FILE_PROTOCOLS_PLAN.md FP2.5).
     /// </summary>
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public enum FileCompactionStatusEnum

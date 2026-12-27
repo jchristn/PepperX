@@ -1,7 +1,7 @@
 namespace PepperX.Warden.Core.Enums
 {
     /// <summary>
-    /// How a tenant offers one file-protocol authentication method (FILE_PROTOCOLS_PLAN.md F7, F8): not at all, as one of the
+    /// How a tenant offers one file-protocol authentication method (archive/FILE_PROTOCOLS_PLAN.md F7, F8): not at all, as one of the
     /// methods a client may use, or as the method every client must use.
     /// </summary>
     public enum FileAuthModeEnum

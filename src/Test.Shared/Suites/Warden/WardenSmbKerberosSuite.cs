@@ -22,7 +22,7 @@ namespace Test.Shared.Suites.Warden
     using Touchstone.Core;
 
     /// <summary>
-    /// Kerberos sign-in to Warden's SMB listener (FILE_PROTOCOLS_PLAN.md FP10.2b), with tickets the tests make themselves
+    /// Kerberos sign-in to Warden's SMB listener (archive/FILE_PROTOCOLS_PLAN.md FP10.2b), with tickets the tests make themselves
     /// (<see cref="TestKerberosRealm"/>), the ones no KDC would give included. Tickets of a real MIT KDC are used by
     /// <see cref="WardenSmbClientsSuite"/>.
     /// </summary>

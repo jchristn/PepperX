@@ -1,5 +1,5 @@
 /**
- * File sharing > Open files and locks (FILE_PROTOCOLS_PLAN.md FP16.6): the client's routes, how a record is written, the
+ * File sharing > Open files and locks (archive/FILE_PROTOCOLS_PLAN.md FP16.6): the client's routes, how a record is written, the
  * list with its filters, the release of one and of a client, the ID that is not a client's own, pending and failed
  * outcomes, refusals, and the translations.
  */

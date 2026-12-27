@@ -19,7 +19,7 @@ namespace PepperX.Core.Smb
     using SyslogLogging;
 
     /// <summary>
-    /// SMB accounts of the controllers (FILE_PROTOCOLS_PLAN.md F9, FP8.2): accounts from <c>Smb.Accounts</c> with their passwords in
+    /// SMB accounts of the controllers (archive/FILE_PROTOCOLS_PLAN.md F9, FP8.2): accounts from <c>Smb.Accounts</c> with their passwords in
     /// the environment, and accounts made over the API, kept in the database (Durable) or in memory (Memory) with their NT
     /// one-way function value encrypted by <see cref="SecretProtector"/> under the account key. Thread-safe.
     /// </summary>

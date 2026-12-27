@@ -15,7 +15,7 @@ namespace PepperX.Core.Jobs
     using PepperX.Core.Settings;
 
     /// <summary>
-    /// The one admin view of background work (FILE_PROTOCOLS_PLAN.md F27): jobs of every kind (list, filter, read, cancel, retry,
+    /// The one admin view of background work (archive/FILE_PROTOCOLS_PLAN.md F27): jobs of every kind (list, filter, read, cancel, retry,
     /// summary), the kind registry, schedules (list, read, change, run now), and this controller's liveness loops. The data
     /// protection jobs are listed with the rest; a cancel or retry of one goes through <see cref="StorageJobService"/>, whose rules
     /// apply. Thread-safe.

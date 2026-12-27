@@ -7,7 +7,7 @@ namespace PepperX.Core.FileState
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// A change being made to objects that clients may cache (FILE_PROTOCOLS_PLAN.md FP13). What clients held was taken back when it
+    /// A change being made to objects that clients may cache (archive/FILE_PROTOCOLS_PLAN.md FP13). What clients held was taken back when it
     /// began, so what they had written themselves is under the change. Disposing it, after the change has committed and before it is
     /// answered, takes back what was granted meanwhile.
     /// </summary>

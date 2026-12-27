@@ -4,7 +4,7 @@ namespace PepperX.Warden.Core.Security
     using PepperX.Warden.Core.Enums;
 
     /// <summary>
-    /// One sign-in over SMB (FILE_PROTOCOLS_PLAN.md FP10.2). With NTLMv2 it runs from looking up who the client says it is to the
+    /// One sign-in over SMB (archive/FILE_PROTOCOLS_PLAN.md FP10.2). With NTLMv2 it runs from looking up who the client says it is to the
     /// check of its proof, which the SMB server makes against <see cref="NtHash"/>. With Kerberos (FP10.2b) the server has checked
     /// the ticket first, and the lookup only finds the user of its principal. When the lookup refuses, <see cref="Refusal"/> says
     /// why, for the audit record only: the client is told the same as for a wrong password.

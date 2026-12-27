@@ -37,7 +37,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
 
         /// <summary>
         /// <see cref="FenceAndKeyLock"/>, and a share lock on each folder of the key <c>@key</c> until the transaction ends, so a
-        /// folder rename cannot move the key while a write to it is in progress (FILE_PROTOCOLS_PLAN.md FP3.6).
+        /// folder rename cannot move the key while a write to it is in progress (archive/FILE_PROTOCOLS_PLAN.md FP3.6).
         /// </summary>
         internal static string FenceKeyAndFolderLock
         {

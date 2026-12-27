@@ -21,7 +21,7 @@ namespace PepperX.Core.Services
 
     /// <summary>
     /// Container snapshots as read-only trees of folders and files, for NFS (<c>.snapshot</c>), SMB (Previous Versions), and the
-    /// routes a Warden reads them through (FILE_PROTOCOLS_PLAN.md FP25). A live folder is found in a snapshot by its object ID, under
+    /// routes a Warden reads them through (archive/FILE_PROTOCOLS_PLAN.md FP25). A live folder is found in a snapshot by its object ID, under
     /// the path it had then: a folder that merely had the same name is never shown in its place.
     /// </summary>
     public sealed class SnapshotTreeService

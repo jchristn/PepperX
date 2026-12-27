@@ -11,7 +11,7 @@ namespace PepperX.Core.FileState
     using PepperX.Core.Nfs;
 
     /// <summary>
-    /// What clients hold, and its release by an administrator (FILE_PROTOCOLS_PLAN.md FP16.6).
+    /// What clients hold, and its release by an administrator (archive/FILE_PROTOCOLS_PLAN.md FP16.6).
     /// </summary>
     /// <remarks>
     /// A server keeps the opens of its clients, and the locks of NFSv4 clients, in its own memory as well as in the state store. So the

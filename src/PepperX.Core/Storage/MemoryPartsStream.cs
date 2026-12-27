@@ -8,7 +8,7 @@ namespace PepperX.Core.Storage
 
     /// <summary>
     /// A read-only, forward-only stream over a list of memory parts, read in order without copying them into one buffer
-    /// (the dirty ranges of a write-back flush, FILE_PROTOCOLS_PLAN.md FP2.1).
+    /// (the dirty ranges of a write-back flush, archive/FILE_PROTOCOLS_PLAN.md FP2.1).
     /// </summary>
     public sealed class MemoryPartsStream : Stream
     {

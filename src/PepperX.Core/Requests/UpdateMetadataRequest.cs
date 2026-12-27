@@ -33,7 +33,7 @@ namespace PepperX.Core.Requests
         public bool ClearObject { get; set; } = false;
 
         /// <summary>
-        /// File attributes to change (FILE_PROTOCOLS_PLAN.md FP1.6): any of <c>Mode</c>, <c>Uid</c>, <c>Gid</c>,
+        /// File attributes to change (archive/FILE_PROTOCOLS_PLAN.md FP1.6): any of <c>Mode</c>, <c>Uid</c>, <c>Gid</c>,
         /// <c>AccessedUtc</c>, <c>ModifiedUtc</c>, <c>DosAttributes</c>; the others are read-only. Null to leave them.
         /// Attributes belong to the object, so they cannot be given with a version ID.
         /// </summary>

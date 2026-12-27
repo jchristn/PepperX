@@ -5,7 +5,7 @@ namespace PepperX.Core.Settings
     using System.Text.RegularExpressions;
 
     /// <summary>
-    /// SMB on a controller (FILE_PROTOCOLS_PLAN.md FP8, "Settings"; design/files/DX.md "Settings: controller"). Shares and API
+    /// SMB on a controller (archive/FILE_PROTOCOLS_PLAN.md FP8, "Settings"; design/files/DX.md "Settings: controller"). Shares and API
     /// accounts are records (<c>/v1.0/admin/smb/shares</c>, <c>/v1.0/admin/smb/accounts</c>); this section holds the listener,
     /// the dialect range, guest access, and accounts defined in settings. Numeric fields are clamped on assignment; dialect names
     /// and account names are checked by <see cref="Validate"/>.

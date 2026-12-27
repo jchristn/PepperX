@@ -1,7 +1,7 @@
 namespace PepperX.Core.Models
 {
     /// <summary>
-    /// The answer to a seek for data or a hole (FILE_PROTOCOLS_PLAN.md FP2.4), as NFSv4.2 <c>SEEK</c> reports it.
+    /// The answer to a seek for data or a hole (archive/FILE_PROTOCOLS_PLAN.md FP2.4), as NFSv4.2 <c>SEEK</c> reports it.
     /// </summary>
     public class FileSeekResult
     {

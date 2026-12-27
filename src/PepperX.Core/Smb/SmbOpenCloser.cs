@@ -9,7 +9,7 @@ namespace PepperX.Core.Smb
     using OpenCIFS.Server;
 
     /// <summary>
-    /// Closes an open of an SMB client on the server's side, in the memory of OpenCIFS.Server 0.4.0 (FILE_PROTOCOLS_PLAN.md FP16.6).
+    /// Closes an open of an SMB client on the server's side, in the memory of OpenCIFS.Server 0.4.0 (archive/FILE_PROTOCOLS_PLAN.md FP16.6).
     /// </summary>
     /// <remarks>
     /// The library closes opens itself when a client asserts an application instance (MS-SMB2 3.3.5.9.13) and when a detached durable

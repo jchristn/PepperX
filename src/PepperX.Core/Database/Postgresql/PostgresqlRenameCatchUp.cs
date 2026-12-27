@@ -8,7 +8,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.Settings;
 
     /// <summary>
-    /// Brings the stored keys of a moving container up to date before a read that selects stored keys by range (FILE_PROTOCOLS_PLAN.md
+    /// Brings the stored keys of a moving container up to date before a read that selects stored keys by range (archive/FILE_PROTOCOLS_PLAN.md
     /// F25, FP3.10): a listing, a version page, KEYS and SCAN, a search refresh, a snapshot. Without a move in the container this is
     /// one statement that probes an empty index range; with one whose prefixes meet the range, the reader runs the container's open
     /// rename jobs to the end itself (a batch at a time, whoever holds them), so what it reads by stored key is what the entry tree

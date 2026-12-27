@@ -14,7 +14,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// Listing order over the entry tree (FILE_PROTOCOLS_PLAN.md FP3.9, layout 4.9 and 7.5): the byte-ordered walk equals a sort
+    /// Listing order over the entry tree (archive/FILE_PROTOCOLS_PLAN.md FP3.9, layout 4.9 and 7.5): the byte-ordered walk equals a sort
     /// of the full keys, for names built to trip it (bytes that sort before and after '/', folders beside files that share their
     /// prefix, explicit and implicit folders, multi-byte UTF-8), at every page size, prefix, and start key, before and after a
     /// folder rename. Runs in Durable mode (the walk) and Memory mode (the key index), which must agree.

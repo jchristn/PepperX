@@ -7,7 +7,7 @@ namespace PepperX.Core.Smb
     using PepperX.Core.Models;
 
     /// <summary>
-    /// Previous versions as SMB names them (FILE_PROTOCOLS_PLAN.md FP25): the <c>@GMT-</c> token of a snapshot's time, a path that
+    /// Previous versions as SMB names them (archive/FILE_PROTOCOLS_PLAN.md FP25): the <c>@GMT-</c> token of a snapshot's time, a path that
     /// holds one, and the state key of a version. A node and Warden share it.
     /// </summary>
     public static class SmbPreviousVersions

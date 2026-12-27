@@ -3,7 +3,7 @@ namespace PepperX.Core.Settings
     using System;
 
     /// <summary>
-    /// The unified job framework (FILE_PROTOCOLS_PLAN.md F27): leases, polling, retries with backoff, retention of finished jobs,
+    /// The unified job framework (archive/FILE_PROTOCOLS_PLAN.md F27): leases, polling, retries with backoff, retention of finished jobs,
     /// and how often schedules are looked at. How many jobs of a kind a controller runs at once is the kind's own setting (for
     /// example <c>Files.RenameWorkers</c>). Every field is clamped on assignment and read live.
     /// </summary>
@@ -92,7 +92,7 @@ namespace PepperX.Core.Settings
         public const int MaxSummaryIntervalSeconds = 3600;
 
         /// <summary>
-        /// Seconds a controller holds a job's lease between renewals before another controller may take the job over (FILE_PROTOCOLS_PLAN.md F27). A worker renews it after every batch and, during a long batch, every third of it. 5 to 600, default 30. Live (next claim). Environment: <c>PEPPERX_JOBS_LEASE_SECONDS</c>.
+        /// Seconds a controller holds a job's lease between renewals before another controller may take the job over (archive/FILE_PROTOCOLS_PLAN.md F27). A worker renews it after every batch and, during a long batch, every third of it. 5 to 600, default 30. Live (next claim). Environment: <c>PEPPERX_JOBS_LEASE_SECONDS</c>.
         /// </summary>
         public int LeaseSeconds
         {

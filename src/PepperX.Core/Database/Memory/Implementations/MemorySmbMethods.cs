@@ -8,7 +8,7 @@ namespace PepperX.Core.Database.Memory.Implementations
     using PepperX.Core.Models;
 
     /// <summary>
-    /// Memory implementation of <see cref="ISmbMethods"/> (FILE_PROTOCOLS_PLAN.md F6): shares and accounts live in process memory
+    /// Memory implementation of <see cref="ISmbMethods"/> (archive/FILE_PROTOCOLS_PLAN.md F6): shares and accounts live in process memory
     /// and are lost on restart. The share service fills in container names.
     /// </summary>
     internal sealed class MemorySmbMethods : ISmbMethods

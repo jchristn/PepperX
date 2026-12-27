@@ -3,7 +3,7 @@ namespace PepperX.Core.Database.Postgresql
     using System.Collections.Generic;
 
     /// <summary>
-    /// Migration 45 (FILE_PROTOCOLS_PLAN.md FP16.6): an administrator can release what a client of a file protocol holds. Who opened an
+    /// Migration 45 (archive/FILE_PROTOCOLS_PLAN.md FP16.6): an administrator can release what a client of a file protocol holds. Who opened an
     /// SMB file, and the orders to the servers that serve the clients. Additive; moves no data.
     /// </summary>
     internal static class PostgresqlFileHoldSchema

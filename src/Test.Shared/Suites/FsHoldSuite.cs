@@ -23,7 +23,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// The files and locks NFS and SMB clients hold, and their release by an administrator (FILE_PROTOCOLS_PLAN.md FP16.6): the list over
+    /// The files and locks NFS and SMB clients hold, and their release by an administrator (archive/FILE_PROTOCOLS_PLAN.md FP16.6): the list over
     /// REST, the release of one and of everything a client holds, that the server's own memory lets go, what the client sees after,
     /// and a release asked of another controller than the one that serves the client.
     /// </summary>

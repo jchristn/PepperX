@@ -10,7 +10,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.Models;
 
     /// <summary>
-    /// What a replaced file leaves in storage until the manifest records of its replacement are written (FILE_PROTOCOLS_PLAN.md FP26).
+    /// What a replaced file leaves in storage until the manifest records of its replacement are written (archive/FILE_PROTOCOLS_PLAN.md FP26).
     /// </summary>
     public static partial class ManifestRehydrationSuite
     {

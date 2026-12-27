@@ -8,7 +8,7 @@ namespace PepperX.Core.Database.Interfaces
     using PepperX.Core.Storage.Manifest;
 
     /// <summary>
-    /// The manifest queue and segments (FILE_PROTOCOLS_PLAN.md FP1.5), and the database side of restoring manifested
+    /// The manifest queue and segments (archive/FILE_PROTOCOLS_PLAN.md FP1.5), and the database side of restoring manifested
     /// objects in a rebuild. Durable mode only.
     /// </summary>
     public interface IManifestMethods

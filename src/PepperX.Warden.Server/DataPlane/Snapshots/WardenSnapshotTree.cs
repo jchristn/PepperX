@@ -13,7 +13,7 @@ namespace PepperX.Warden.Server.DataPlane.Snapshots
     using PepperX.Warden.Server.DataPlane.Nfs;
 
     /// <summary>
-    /// The snapshots of live folders as Warden's NFS and SMB servers read them from the node (FILE_PROTOCOLS_PLAN.md FP25). It
+    /// The snapshots of live folders as Warden's NFS and SMB servers read them from the node (archive/FILE_PROTOCOLS_PLAN.md FP25). It
     /// decides nothing about who may read them: its callers authorize the live folder and the snapshots before they ask.
     /// Thread-safe.
     /// </summary>

@@ -3,7 +3,7 @@ namespace PepperX.Core.Database.Postgresql
     using System.Collections.Generic;
 
     /// <summary>
-    /// Migration 43 (FILE_PROTOCOLS_PLAN.md FP4.10 and FP6.8): every name of a hard-linked file in the object manifests, and the
+    /// Migration 43 (archive/FILE_PROTOCOLS_PLAN.md FP4.10 and FP6.8): every name of a hard-linked file in the object manifests, and the
     /// limit on names checked in the link's own transaction, and an index of the opens that deny an access. A change to the names of an object that has, or had, more than one
     /// queues a <c>Links</c> record with all of them in the transaction that changes them. An object that takes another key becomes
     /// manifested, so that a checkpoint, which retires the rename records before it, still says the key. Existing hard-linked

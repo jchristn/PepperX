@@ -3,7 +3,7 @@ namespace PepperX.Core.Models
     using System;
 
     /// <summary>
-    /// The answer to a file commit (FILE_PROTOCOLS_PLAN.md FP2): NFS <c>COMMIT</c>, SMB <c>FLUSH</c>, a close, or a flush the
+    /// The answer to a file commit (archive/FILE_PROTOCOLS_PLAN.md FP2): NFS <c>COMMIT</c>, SMB <c>FLUSH</c>, a close, or a flush the
     /// write-back buffer made on its own.
     /// </summary>
     public class FileCommitResult

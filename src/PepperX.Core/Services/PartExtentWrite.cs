@@ -4,7 +4,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Models;
 
     /// <summary>
-    /// A multipart part written as a data extent (FILE_PROTOCOLS_PLAN.md FP2.6): the extent (an intent until the part row is
+    /// A multipart part written as a data extent (archive/FILE_PROTOCOLS_PLAN.md FP2.6): the extent (an intent until the part row is
     /// recorded) and the CRC-32C of each of its pieces.
     /// </summary>
     internal sealed class PartExtentWrite

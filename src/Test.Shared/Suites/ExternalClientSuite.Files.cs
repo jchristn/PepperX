@@ -13,7 +13,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// FILE_PROTOCOLS_PLAN.md FP4.8: the S3 client matrix against a container written the way a file client writes. Each case
+    /// archive/FILE_PROTOCOLS_PLAN.md FP4.8: the S3 client matrix against a container written the way a file client writes. Each case
     /// seeds a container through every registered <see cref="IFileTreeWriter"/> (today the services stand-in; FP7 and FP8
     /// register NFS and SMB, and these cases run against them unchanged), then lists and downloads it with a real client.
     /// </summary>

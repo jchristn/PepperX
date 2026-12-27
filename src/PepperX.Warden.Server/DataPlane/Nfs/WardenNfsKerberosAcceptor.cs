@@ -16,7 +16,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     using SyslogLogging;
 
     /// <summary>
-    /// Kerberos tickets of NFS clients (FILE_PROTOCOLS_PLAN.md FP9.2a). OpenNFS checks a ticket with a key of the realm that issued it. A
+    /// Kerberos tickets of NFS clients (archive/FILE_PROTOCOLS_PLAN.md FP9.2a). OpenNFS checks a ticket with a key of the realm that issued it. A
     /// realm is registered by one tenant, so the ticket's realm names the tenant before anything is trusted, and only that tenant's
     /// keytab can open it. This decides who may start an RPCSEC_GSS context; <see cref="WardenNfsAuthenticator"/> decides again about
     /// every call made with it. Thread-safe.

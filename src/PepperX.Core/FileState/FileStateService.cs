@@ -18,7 +18,7 @@ namespace PepperX.Core.FileState
     using SyslogLogging;
 
     /// <summary>
-    /// The file protocol state of one controller (FILE_PROTOCOLS_PLAN.md F11, FP5): the NFS state store and the SMB shared state
+    /// The file protocol state of one controller (archive/FILE_PROTOCOLS_PLAN.md F11, FP5): the NFS state store and the SMB shared state
     /// store the protocol frontends use, a timer that renews this controller's instance leases, and the janitor pass that
     /// expires what failed controllers held.
     /// </summary>

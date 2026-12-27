@@ -10,7 +10,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using PepperX.Core.Models;
 
     /// <summary>
-    /// PostgreSQL implementation of <see cref="IDeferredDeleteMethods"/> (FILE_PROTOCOLS_PLAN.md F26, migration 30). A handle is a
+    /// PostgreSQL implementation of <see cref="IDeferredDeleteMethods"/> (archive/FILE_PROTOCOLS_PLAN.md F26, migration 30). A handle is a
     /// row of <c>fs_opens</c> with protocol <c>Handle</c>, owned by the controller's own instance row in
     /// <c>fs_state_instances</c>, so the open check is one query over the NFS, SMB, and host handles of an object alike.
     /// Thread-safe.

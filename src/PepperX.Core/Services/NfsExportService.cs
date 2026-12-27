@@ -22,7 +22,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Settings;
 
     /// <summary>
-    /// NFS export management (FILE_PROTOCOLS_PLAN.md FP7.2, design/files/DX.md "NFS exports"): validation, storage, the
+    /// NFS export management (archive/FILE_PROTOCOLS_PLAN.md FP7.2, design/files/DX.md "NFS exports"): validation, storage, the
     /// list, and the cached set the NFS frontend serves. Exports live in the metadata database, so every controller of a
     /// cluster serves the same set; a controller sees another controller's change within <see cref="RefreshInterval"/>.
     /// </summary>

@@ -5,7 +5,7 @@ namespace PepperX.Core.Models
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// An object as the filesystem API shows it (FILE_PROTOCOLS_PLAN.md FP6, design/files/DX.md "The FileObject"): a file,
+    /// An object as the filesystem API shows it (archive/FILE_PROTOCOLS_PLAN.md FP6, design/files/DX.md "The FileObject"): a file,
     /// folder, symbolic link, or structured value, with its file attributes.
     /// </summary>
     public class FileObject

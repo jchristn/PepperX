@@ -1,5 +1,5 @@
 /**
- * Open files and locks (FILE_PROTOCOLS_PLAN.md FP16.6): the files that NFS and SMB clients have open and the byte ranges
+ * Open files and locks (archive/FILE_PROTOCOLS_PLAN.md FP16.6): the files that NFS and SMB clients have open and the byte ranges
  * they lock, the oldest first, with the release of one or of everything a client holds. Filters (kind, protocol,
  * container) live in the query string. The page around it says where the list comes from: this file is the same in the
  * node's and Warden's dashboard.

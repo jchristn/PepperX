@@ -12,7 +12,7 @@ namespace PepperX.Core.Helpers
     using System.Threading.Tasks;
 
     /// <summary>
-    /// Writes a zip archive to a stream that cannot seek, entry by entry (FILE_PROTOCOLS_PLAN.md FP28). Nothing is kept but the
+    /// Writes a zip archive to a stream that cannot seek, entry by entry (archive/FILE_PROTOCOLS_PLAN.md FP28). Nothing is kept but the
     /// archive's directory: about 60 bytes and the name for each entry. Zip64 where a file, the archive, or the number of entries
     /// needs it. <c>System.IO.Compression.ZipArchive</c> does this too, but does not say in the header of a file over 4 GB that it is
     /// one, and macOS then cannot read what follows it. Not thread-safe.

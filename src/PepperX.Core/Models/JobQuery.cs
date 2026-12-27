@@ -5,7 +5,7 @@ namespace PepperX.Core.Models
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// Filters for a list of jobs (FILE_PROTOCOLS_PLAN.md F27). Ordering is by creation time (CreatedDescending by default);
+    /// Filters for a list of jobs (archive/FILE_PROTOCOLS_PLAN.md F27). Ordering is by creation time (CreatedDescending by default);
     /// paging by <c>MaxResults</c> and <c>ContinuationToken</c>.
     /// </summary>
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

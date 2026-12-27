@@ -1,6 +1,6 @@
 # Background jobs, schedules, and liveness loops
 
-PepperX runs its background work on one job framework (FILE_PROTOCOLS_PLAN.md F27). A **job** is a durable unit of background work of
+PepperX runs its background work on one job framework (archive/FILE_PROTOCOLS_PLAN.md F27). A **job** is a durable unit of background work of
 some **kind**, done in idempotent steps by workers on any controller. A **schedule** is recurring work: it enqueues an ordinary job of
 its kind at an interval or on a cron expression, once for the whole cluster. A **liveness loop** is one of the few short-period loops
 that stay hosted services on each controller; each reports its health and its last tick.

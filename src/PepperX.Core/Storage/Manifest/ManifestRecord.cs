@@ -7,7 +7,7 @@ namespace PepperX.Core.Storage.Manifest
     using PepperX.Core.Models;
 
     /// <summary>
-    /// One manifest record (FILE_PROTOCOLS_PLAN.md FP1.5, docs/MULTIPROTOCOL_STORAGE_LAYOUT.md 8.5): what a rebuild
+    /// One manifest record (archive/FILE_PROTOCOLS_PLAN.md FP1.5, docs/MULTIPROTOCOL_STORAGE_LAYOUT.md 8.5): what a rebuild
     /// needs about an object that its extent headers cannot say. Records are queued in the transaction that commits the
     /// change and written to segments on the storage nodes afterwards. The highest <see cref="ChangeCounter"/> for a version
     /// row wins; between a record and an extent header of the same object, the higher change counter wins. Not thread safe.

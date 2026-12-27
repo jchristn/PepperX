@@ -6,7 +6,7 @@ namespace PepperX.Core.Smb
     using PepperX.Core.Models;
 
     /// <summary>
-    /// An open file or folder of a snapshot (FILE_PROTOCOLS_PLAN.md FP25). It holds nothing: a deleted snapshot takes its files from
+    /// An open file or folder of a snapshot (archive/FILE_PROTOCOLS_PLAN.md FP25). It holds nothing: a deleted snapshot takes its files from
     /// under its opens.
     /// </summary>
     public sealed class SmbVersionHandle : IOpenCifsFileHandle

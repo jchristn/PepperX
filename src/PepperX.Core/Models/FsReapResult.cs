@@ -1,7 +1,7 @@
 namespace PepperX.Core.Models
 {
     /// <summary>
-    /// What one pass of the deferred-delete reaper did (FILE_PROTOCOLS_PLAN.md F26).
+    /// What one pass of the deferred-delete reaper did (archive/FILE_PROTOCOLS_PLAN.md F26).
     /// </summary>
     public sealed class FsReapResult
     {

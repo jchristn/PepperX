@@ -25,7 +25,7 @@ namespace PepperX.Core
 
         /// <summary>
         /// The capability a controller reports in its heartbeat when it reads every content form (inline content and piece
-        /// lists, FILE_PROTOCOLS_PLAN.md FP1.7). Multi-piece and inline content is written only once every live controller
+        /// lists, archive/FILE_PROTOCOLS_PLAN.md FP1.7). Multi-piece and inline content is written only once every live controller
         /// reports it.
         /// </summary>
         public const string CapabilityContentForms = "content-forms-1";
@@ -38,7 +38,7 @@ namespace PepperX.Core
 
         /// <summary>
         /// The longest symbolic link target, in bytes, that a restore reads back to mark a restored link (PATH_MAX, 4096): a link
-        /// is a string whose content is its target (FILE_PROTOCOLS_PLAN.md FP4.6).
+        /// is a string whose content is its target (archive/FILE_PROTOCOLS_PLAN.md FP4.6).
         /// </summary>
         public const int MaxSymlinkTargetBytes = 4096;
 
@@ -67,7 +67,7 @@ namespace PepperX.Core
         public const string LeaseIdPrefix = "lse_";
 
         /// <summary>
-        /// Prefix of an open handle a file protocol host records (FILE_PROTOCOLS_PLAN.md F26).
+        /// Prefix of an open handle a file protocol host records (archive/FILE_PROTOCOLS_PLAN.md F26).
         /// </summary>
         public const string HandleIdPrefix = "hdl_";
 
@@ -127,7 +127,7 @@ namespace PepperX.Core
         public const string StorageJobIdPrefix = "job_";
 
         /// <summary>
-        /// Job schedule identifier prefix (FILE_PROTOCOLS_PLAN.md F27).
+        /// Job schedule identifier prefix (archive/FILE_PROTOCOLS_PLAN.md F27).
         /// </summary>
         public const string JobScheduleIdPrefix = "jsc_";
 
@@ -142,7 +142,7 @@ namespace PepperX.Core
         public const string RebalanceMoveIdPrefix = "rbm_";
 
         /// <summary>
-        /// Prefix for SMB share identifiers (FILE_PROTOCOLS_PLAN.md FP8).
+        /// Prefix for SMB share identifiers (archive/FILE_PROTOCOLS_PLAN.md FP8).
         /// </summary>
         public const string SmbShareIdPrefix = "shr_";
 
@@ -216,7 +216,7 @@ namespace PepperX.Core
         public const string ExtentIdHeader = "x-pepperx-extent-id";
 
         /// <summary>
-        /// Response header carrying the object ID (FILE_PROTOCOLS_PLAN.md FP1.6, design/files/DX.md).
+        /// Response header carrying the object ID (archive/FILE_PROTOCOLS_PLAN.md FP1.6, design/files/DX.md).
         /// </summary>
         public const string ObjectIdHeader = "x-pepperx-object-id";
 

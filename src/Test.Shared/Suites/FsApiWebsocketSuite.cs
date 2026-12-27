@@ -11,7 +11,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// T-FSWS-01 to T-FSWS-06 (FILE_PROTOCOLS_PLAN.md FP6.6): the filesystem operations over WebSockets, in
+    /// T-FSWS-01 to T-FSWS-06 (archive/FILE_PROTOCOLS_PLAN.md FP6.6): the filesystem operations over WebSockets, in
     /// <c>WsOperationEnum</c>, answer the REST bodies: resolve, attributes, listing pages, create, delete, rename, link,
     /// byte reads and writes in <c>DataBase64</c>, commit, and the errors with their codes. Durable and Memory.
     /// </summary>

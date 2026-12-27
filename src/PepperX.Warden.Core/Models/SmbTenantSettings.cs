@@ -5,7 +5,7 @@ namespace PepperX.Warden.Core.Models
     using PepperX.Warden.Core.Enums;
 
     /// <summary>
-    /// Whether a tenant offers SMB through Warden and how its clients authenticate (FILE_PROTOCOLS_PLAN.md F8, FP10.2c). SMB and
+    /// Whether a tenant offers SMB through Warden and how its clients authenticate (archive/FILE_PROTOCOLS_PLAN.md F8, FP10.2c). SMB and
     /// every method start off. Signing is always required and is not a setting.
     /// </summary>
     public class SmbTenantSettings

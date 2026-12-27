@@ -15,7 +15,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using PepperX.Core.Storage.Manifest;
 
     /// <summary>
-    /// PostgreSQL manifest queue, segments, and rebuild restores (FILE_PROTOCOLS_PLAN.md FP1.5, migration 22). Thread safe.
+    /// PostgreSQL manifest queue, segments, and rebuild restores (archive/FILE_PROTOCOLS_PLAN.md FP1.5, migration 22). Thread safe.
     /// </summary>
     internal sealed class PostgresqlManifestMethods : IManifestMethods
     {

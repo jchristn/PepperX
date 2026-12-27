@@ -10,7 +10,7 @@ namespace PepperX.Server.Api.Websockets
     using PepperX.Core.Smb;
 
     /// <summary>
-    /// SMB shares and accounts over WebSockets (FILE_PROTOCOLS_PLAN.md FP8.2, design/files/DX.md "WebSocket operations"):
+    /// SMB shares and accounts over WebSockets (archive/FILE_PROTOCOLS_PLAN.md FP8.2, design/files/DX.md "WebSocket operations"):
     /// the envelope's <c>Key</c> is the share ID or account name and <c>Body</c> the REST body; <c>Result</c> is the REST
     /// answer. Stateless apart from its dependencies; safe for concurrent use.
     /// </summary>

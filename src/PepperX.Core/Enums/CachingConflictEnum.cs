@@ -3,7 +3,7 @@ namespace PepperX.Core.Enums
     using System.Text.Json.Serialization;
 
     /// <summary>
-    /// What an access does to what file protocol clients cache (FILE_PROTOCOLS_PLAN.md FP13): it decides which delegations, oplocks,
+    /// What an access does to what file protocol clients cache (archive/FILE_PROTOCOLS_PLAN.md FP13): it decides which delegations, oplocks,
     /// and leases are in its way.
     /// </summary>
     [JsonConverter(typeof(JsonStringEnumConverter))]

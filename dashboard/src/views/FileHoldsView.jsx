@@ -1,5 +1,5 @@
 /**
- * File sharing > Open files and locks (FILE_PROTOCOLS_PLAN.md FP16.6): what the clients of every controller hold.
+ * File sharing > Open files and locks (archive/FILE_PROTOCOLS_PLAN.md FP16.6): what the clients of every controller hold.
  */
 
 import React, { useMemo } from 'react';

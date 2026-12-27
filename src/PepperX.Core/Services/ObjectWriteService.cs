@@ -37,12 +37,12 @@ namespace PepperX.Core.Services
 
         /// <summary>
         /// The refusal the object operations of REST, S3, WebSockets, and MCP return for the empty key. Keys must be file paths
-        /// (FILE_PROTOCOLS_PLAN.md F15), so the empty key is refused on every protocol, RESP and the command interface included.
+        /// (archive/FILE_PROTOCOLS_PLAN.md F15), so the empty key is refused on every protocol, RESP and the command interface included.
         /// </summary>
         public static string EmptyKeyMessage => "Keys must be file paths, so the empty key is refused on every protocol.";
 
         /// <summary>
-        /// The <c>Command</c> of the <c>MetadataUpdated</c> event a change of file attributes publishes (FILE_PROTOCOLS_PLAN.md
+        /// The <c>Command</c> of the <c>MetadataUpdated</c> event a change of file attributes publishes (archive/FILE_PROTOCOLS_PLAN.md
         /// FP4.4), whatever protocol made it: <c>setattr</c>.
         /// </summary>
         public const string SetAttributesEventCommand = "setattr";

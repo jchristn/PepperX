@@ -17,7 +17,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// The unified storage model (FILE_PROTOCOLS_PLAN.md FP1): object identity, container file settings, POSIX attributes,
+    /// The unified storage model (archive/FILE_PROTOCOLS_PLAN.md FP1): object identity, container file settings, POSIX attributes,
     /// and the content forms (one extent, inline, piece list) behind the read and write services.
     /// </summary>
     public static class UnifiedStorageSuite

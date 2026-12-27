@@ -5,7 +5,7 @@ namespace PepperX.Core.Services
     using System.Threading;
 
     /// <summary>
-    /// The dirty byte ranges of one object in a write-back buffer (FILE_PROTOCOLS_PLAN.md FP2.2): non-overlapping, sorted by
+    /// The dirty byte ranges of one object in a write-back buffer (archive/FILE_PROTOCOLS_PLAN.md FP2.2): non-overlapping, sorted by
     /// offset. A later write replaces what it overlaps. The bytes are never changed in place (a write trims or splits the
     /// ranges it covers by slicing), so a slice handed to a reader or a flush stays valid. Not thread safe: the owner
     /// serializes access. Only <see cref="End"/> may be read at any time, because the size of a file is asked for while it is flushed.

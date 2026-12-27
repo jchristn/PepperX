@@ -8,7 +8,7 @@ namespace PepperX.Core.Database
     using PepperX.Core.Models;
 
     /// <summary>
-    /// Namespace methods (FILE_PROTOCOLS_PLAN.md FP3) a metadata driver offers beyond keys: names, links, and folders. Paths are
+    /// Namespace methods (archive/FILE_PROTOCOLS_PLAN.md FP3) a metadata driver offers beyond keys: names, links, and folders. Paths are
     /// keys without a trailing '/'; the empty path is the root. Implementations must be thread-safe.
     /// </summary>
     public interface INamespaceMethods
@@ -79,7 +79,7 @@ namespace PepperX.Core.Database
         Task<long> RenameAsync(string containerId, string sourcePath, string targetPath, CancellationToken token = default);
 
         /// <summary>
-        /// Move a name over an existing target in one transaction (FILE_PROTOCOLS_PLAN.md FP3.12, atomic rename with replace): the
+        /// Move a name over an existing target in one transaction (archive/FILE_PROTOCOLS_PLAN.md FP3.12, atomic rename with replace): the
         /// target goes (its last name deletes its object as a delete of its key does; a versioned container keeps its versions; a
         /// name of an object with other names goes alone) and the source takes its name, so no reader sees the target missing. A
         /// file replaces a file and a folder replaces an empty folder. Only where <see cref="RenamesInPlace"/>.
@@ -97,7 +97,7 @@ namespace PepperX.Core.Database
         }
 
         /// <summary>
-        /// The names of a folder after a name, in unsigned byte order (FILE_PROTOCOLS_PLAN.md FP6.7).
+        /// The names of a folder after a name, in unsigned byte order (archive/FILE_PROTOCOLS_PLAN.md FP6.7).
         /// </summary>
         /// <param name="containerId">Container ID.</param>
         /// <param name="path">Folder path; empty for the root.</param>
@@ -154,7 +154,7 @@ namespace PepperX.Core.Database
         Task<List<string>> KeysUnderAsync(string containerId, string folderPrefix, string? afterKey, int limit, CancellationToken token = default);
 
         /// <summary>
-        /// Every live name of an object in a container, as full keys in byte order (FILE_PROTOCOLS_PLAN.md FP4.6): one for most
+        /// Every live name of an object in a container, as full keys in byte order (archive/FILE_PROTOCOLS_PLAN.md FP4.6): one for most
         /// objects, more for a file with hard links. Empty when the object has no name there.
         /// </summary>
         /// <param name="containerId">Container ID.</param>
@@ -186,7 +186,7 @@ namespace PepperX.Core.Database
         Task<FsEntry?> FindAsync(string containerId, long objectId, CancellationToken token = default);
 
         /// <summary>
-        /// The attributes of the container's root folder that differ from the container's defaults (FILE_PROTOCOLS_PLAN.md
+        /// The attributes of the container's root folder that differ from the container's defaults (archive/FILE_PROTOCOLS_PLAN.md
         /// FP3.12), or null when nothing changed them.
         /// </summary>
         /// <param name="containerId">Container ID.</param>
@@ -217,7 +217,7 @@ namespace PepperX.Core.Database
         Task TouchRootAsync(string containerId, DateTime nowUtc, CancellationToken token = default);
 
         /// <summary>
-        /// Record a change of the names in folders (FILE_PROTOCOLS_PLAN.md FP12.2): each folder's modification time becomes
+        /// Record a change of the names in folders (archive/FILE_PROTOCOLS_PLAN.md FP12.2): each folder's modification time becomes
         /// <paramref name="nowUtc"/>, its change time moves forward, and its change counter goes up by one.
         /// </summary>
         /// <param name="containerId">Container ID.</param>

@@ -7,7 +7,7 @@ namespace PepperX.Core.Jobs
     using PepperX.Core.Models;
 
     /// <summary>
-    /// How a job that a request waited for ended (FILE_PROTOCOLS_PLAN.md F27).
+    /// How a job that a request waited for ended (archive/FILE_PROTOCOLS_PLAN.md F27).
     /// </summary>
     public sealed class JobRun
     {

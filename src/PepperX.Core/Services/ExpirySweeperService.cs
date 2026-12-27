@@ -19,7 +19,7 @@ namespace PepperX.Core.Services
 
     /// <summary>
     /// The expiry sweep, which reclaims expired objects. It has no timer of its own: the <c>expiry-sweep</c> schedule
-    /// (FILE_PROTOCOLS_PLAN.md F27) runs a pass as an <c>ExpirySweep</c> job every
+    /// (archive/FILE_PROTOCOLS_PLAN.md F27) runs a pass as an <c>ExpirySweep</c> job every
     /// <see cref="ExpirySettings.SweepIntervalSeconds"/>, once for the cluster. Each pass claims expired rows in batches (atomically
     /// moving them to the Deleting state and releasing their container counters), then destroys each claimed
     /// extent's file and row, publishing an <c>Expired</c> event for it. Expired objects are already invisible

@@ -21,7 +21,7 @@ namespace PepperX.Core.Smb
     using SyslogLogging;
 
     /// <summary>
-    /// SMB on a controller (FILE_PROTOCOLS_PLAN.md FP8.1): an OpenCIFS direct-TCP server behind <c>Smb.Enabled</c>, one
+    /// SMB on a controller (archive/FILE_PROTOCOLS_PLAN.md FP8.1): an OpenCIFS direct-TCP server behind <c>Smb.Enabled</c>, one
     /// <see cref="SmbFileSystem"/> per share, accounts from <see cref="SmbAccountService"/>, and opens, share modes,
     /// byte-range locks, oplocks, leases, and delete-pending state in the cluster file state store (FP5), so two controllers
     /// over one database see each other's opens. Each connection gets its own OpenCIFS host with the shares and settings of

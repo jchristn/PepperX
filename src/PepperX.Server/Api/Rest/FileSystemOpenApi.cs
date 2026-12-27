@@ -30,7 +30,7 @@ namespace PepperX.Server.Api.Rest
         public static void Register(OpenApiSettings api)
         {
             ArgumentNullException.ThrowIfNull(api);
-            api.Tags.Add(new OpenApiTag { Name = Tag, Description = "Node filesystem API: paths, folders, names, attributes, byte ranges, and commits over the same objects the other protocols serve (FILE_PROTOCOLS_PLAN.md FP6)" });
+            api.Tags.Add(new OpenApiTag { Name = Tag, Description = "Node filesystem API: paths, folders, names, attributes, byte ranges, and commits over the same objects the other protocols serve" });
             if (api.Schemas == null) api.Schemas = new Dictionary<string, OpenApiSchemaMetadata>();
             Dictionary<string, OpenApiSchemaMetadata> s = api.Schemas;
 

@@ -10,7 +10,7 @@ namespace PepperX.Warden.Core.Services
     using PepperX.Warden.Core.Models;
 
     /// <summary>
-    /// The open files and locks of NFS and SMB clients in one tenant's containers (FILE_PROTOCOLS_PLAN.md FP16.6). The nodes know no
+    /// The open files and locks of NFS and SMB clients in one tenant's containers (archive/FILE_PROTOCOLS_PLAN.md FP16.6). The nodes know no
     /// tenants, so every request to them names the tenant's containers from the registry, and the nodes leave out all else. Safe for
     /// concurrent use.
     /// </summary>

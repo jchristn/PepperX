@@ -3,7 +3,7 @@ namespace PepperX.Core.Memory
     using System;
 
     /// <summary>
-    /// One case-folded name (a key or a folder of keys) of a case-insensitive Memory container (FILE_PROTOCOLS_PLAN.md F14):
+    /// One case-folded name (a key or a folder of keys) of a case-insensitive Memory container (archive/FILE_PROTOCOLS_PLAN.md F14):
     /// the spelling in use and how many keys use it. Guarded by the container's lock.
     /// </summary>
     internal sealed class MemoryFoldedName

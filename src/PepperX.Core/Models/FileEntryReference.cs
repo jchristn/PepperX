@@ -4,7 +4,7 @@ namespace PepperX.Core.Models
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// A file, link, or folder of a container, named by its folder and name, or by its path (FILE_PROTOCOLS_PLAN.md FP28).
+    /// A file, link, or folder of a container, named by its folder and name, or by its path (archive/FILE_PROTOCOLS_PLAN.md FP28).
     /// </summary>
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public class FileEntryReference

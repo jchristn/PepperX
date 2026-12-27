@@ -33,7 +33,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// NFSv4 delegations, cluster-wide (FILE_PROTOCOLS_PLAN.md FP13): given out to clients that can be called back, when no conflicting
+    /// NFSv4 delegations, cluster-wide (archive/FILE_PROTOCOLS_PLAN.md FP13): given out to clients that can be called back, when no conflicting
     /// state exists on any node; returned before a change over any protocol, on any node, is answered; clients that do not answer, dead
     /// nodes, withdrawn exports; and what a write costs when nothing is delegated.
     /// </summary>

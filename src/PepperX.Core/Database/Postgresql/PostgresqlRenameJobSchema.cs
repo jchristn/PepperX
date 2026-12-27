@@ -3,7 +3,7 @@ namespace PepperX.Core.Database.Postgresql
     using System.Collections.Generic;
 
     /// <summary>
-    /// Migration 29: the unified job table and schedules (FILE_PROTOCOLS_PLAN.md F27) and the partly asynchronous folder rename
+    /// Migration 29: the unified job table and schedules (archive/FILE_PROTOCOLS_PLAN.md F27) and the partly asynchronous folder rename
     /// (F25), the first new kind on it (FP3.10). <c>storage_jobs</c> becomes the table of every job kind: it gains scope, payload,
     /// cursor, generic progress, purpose key, cancel, and lease epoch columns, and <c>job_schedules</c> holds recurring work. A
     /// rename updates the moved entry (and the moved object's own rows) in its transaction and records a <c>Rename</c> job; workers

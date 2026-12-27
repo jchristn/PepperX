@@ -15,7 +15,7 @@ namespace PepperX.Core.DataTypes.Engine
 
     /// <summary>
     /// The keys that data type commands, transactions, and scripts change, so that what file protocol clients cache of them is taken
-    /// back first (FILE_PROTOCOLS_PLAN.md FP13). Of a transaction or a script it is taken back again once all of it has committed.
+    /// back first (archive/FILE_PROTOCOLS_PLAN.md FP13). Of a transaction or a script it is taken back again once all of it has committed.
     /// </summary>
     internal sealed class CommandCaching : IAsyncDisposable
     {

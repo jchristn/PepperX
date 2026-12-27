@@ -7,7 +7,7 @@ namespace PepperX.Core.Database.Interfaces
     using PepperX.Core.Models;
 
     /// <summary>
-    /// SMB shares and API accounts of the controllers (FILE_PROTOCOLS_PLAN.md FP8.2). Durable mode keeps them in PostgreSQL, shared
+    /// SMB shares and API accounts of the controllers (archive/FILE_PROTOCOLS_PLAN.md FP8.2). Durable mode keeps them in PostgreSQL, shared
     /// by every controller; Memory mode keeps them in process memory, lost on restart. Shares and accounts are configuration,
     /// at most <see cref="MaxRecords"/> of each, so they list whole and the service pages them.
     /// </summary>

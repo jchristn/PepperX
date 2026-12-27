@@ -345,7 +345,7 @@ namespace PepperX.Core.Models
 
         /// <summary>
         /// Read only: what opens of the object over NFS or SMB deny to others, as bits of <see cref="PepperX.Core.Enums.FileShareAccessEnum"/>
-        /// (FILE_PROTOCOLS_PLAN.md FP6.8). Set by the reads that a request over an object protocol acts on. A bit says that somebody
+        /// (archive/FILE_PROTOCOLS_PLAN.md FP6.8). Set by the reads that a request over an object protocol acts on. A bit says that somebody
         /// may have to be asked for, not that the access is refused: the open may be the caller's own, or left by a dead client.
         /// </summary>
         internal int ShareDenied { get; set; } = 0;
@@ -377,7 +377,7 @@ namespace PepperX.Core.Models
         public DateTime? NoncurrentSinceUtc { get; set; } = null;
 
         /// <summary>
-        /// Stable identity of the object this row is a version of (FILE_PROTOCOLS_PLAN.md, "Identity"): allocated from the
+        /// Stable identity of the object this row is a version of (archive/FILE_PROTOCOLS_PLAN.md, "Identity"): allocated from the
         /// cluster-wide sequence when the object is created, kept by every later version, and never reused. It is the NFS
         /// fileid and the SMB file ID. Zero until the database assigns it.
         /// </summary>
@@ -406,7 +406,7 @@ namespace PepperX.Core.Models
 
         /// <summary>
         /// The freeform metadata object as UTF-8 JSON, for a version whose content is inline or a piece list: it has no file whose
-        /// header could hold it (FILE_PROTOCOLS_PLAN.md FP4.9). Null for any other version and when there is none.
+        /// header could hold it (archive/FILE_PROTOCOLS_PLAN.md FP4.9). Null for any other version and when there is none.
         /// </summary>
         [System.Text.Json.Serialization.JsonIgnore]
         internal byte[]? MetadataObjectJson { get; set; } = null;
@@ -529,7 +529,7 @@ namespace PepperX.Core.Models
 
         /// <summary>
         /// A new version of an existing object keeps the object's identity and, unless its writer set them, the object's
-        /// POSIX attributes and birth time (FILE_PROTOCOLS_PLAN.md, "Identity", "Attributes"). Its access, modification, and
+        /// POSIX attributes and birth time (archive/FILE_PROTOCOLS_PLAN.md, "Identity", "Attributes"). Its access, modification, and
         /// change times are its own creation.
         /// </summary>
         /// <param name="prior">The object's previous current version, or null for a new object.</param>

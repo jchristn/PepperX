@@ -26,7 +26,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// The partly asynchronous folder rename (FILE_PROTOCOLS_PLAN.md F25, FP3.10): a folder rename moves the folder's entry at once
+    /// The partly asynchronous folder rename (archive/FILE_PROTOCOLS_PLAN.md F25, FP3.10): a folder rename moves the folder's entry at once
     /// and a <c>Rename</c> job (a kind of the unified job framework, F27) rewrites the stored keys under it in the background. Every reader is checked at every step of the job,
     /// with names chosen to sort around the folder's own key; concurrent, overlapping, and back-and-forth renames, writes and
     /// deletes under a moving folder, two controllers on one database, and a controller killed in the middle of a job are

@@ -11,7 +11,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.Settings;
 
     /// <summary>
-    /// What the 0.7.0 migration would rename (FILE_PROTOCOLS_PLAN.md F20), read from a database of any version without changing
+    /// What the 0.7.0 migration would rename (archive/FILE_PROTOCOLS_PLAN.md F20), read from a database of any version without changing
     /// it: the migration's own rename functions are created in a transaction that is rolled back.
     /// </summary>
     internal static class PostgresqlKeyCheck

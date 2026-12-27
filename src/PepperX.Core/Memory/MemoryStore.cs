@@ -53,7 +53,7 @@ namespace PepperX.Core.Memory
         public event EventHandler<MemoryFieldsExpiredEventArgs>? SetMembersExpired;
 
         /// <summary>
-        /// Unlink while open (FILE_PROTOCOLS_PLAN.md F26): open handles by object ID and objects whose last name went while one
+        /// Unlink while open (archive/FILE_PROTOCOLS_PLAN.md F26): open handles by object ID and objects whose last name went while one
         /// was open.
         /// </summary>
         public MemoryUnlinkedObjects Unlinked { get; } = new MemoryUnlinkedObjects();
@@ -1981,7 +1981,7 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
-        /// Remove a key's entry whose object a file client holds open (FILE_PROTOCOLS_PLAN.md F26): the name goes as a delete's
+        /// Remove a key's entry whose object a file client holds open (archive/FILE_PROTOCOLS_PLAN.md F26): the name goes as a delete's
         /// does, and the object stays, as an <c>Unlinked</c> row in <see cref="Unlinked"/>, with its payload kept. Caller holds
         /// the key's stripe.
         /// </summary>
@@ -2186,7 +2186,7 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
-        /// Where an object ID was last committed (FILE_PROTOCOLS_PLAN.md FP2.1), or null. A hint: the caller checks the entry.
+        /// Where an object ID was last committed (archive/FILE_PROTOCOLS_PLAN.md FP2.1), or null. A hint: the caller checks the entry.
         /// </summary>
         /// <param name="objectId">Object ID.</param>
         /// <returns>The location, or null.</returns>
@@ -2197,7 +2197,7 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
-        /// Allocate an object ID (FILE_PROTOCOLS_PLAN.md, "Identity"): process-wide, never reused while the store lives.
+        /// Allocate an object ID (archive/FILE_PROTOCOLS_PLAN.md, "Identity"): process-wide, never reused while the store lives.
         /// </summary>
         /// <returns>A new object ID, 1 or greater.</returns>
         public long NextObjectId()

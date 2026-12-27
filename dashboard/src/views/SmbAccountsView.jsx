@@ -1,5 +1,5 @@
 /**
- * File sharing > SMB accounts (FILE_PROTOCOLS_PLAN.md F9, design/files/UX.md "SMB accounts"): user names and passwords
+ * File sharing > SMB accounts (archive/FILE_PROTOCOLS_PLAN.md F9, design/files/UX.md "SMB accounts"): user names and passwords
  * for SMB on this controller. Accounts made here (source `Api`, shown as Dashboard) can be edited, given a password, and
  * deleted; accounts from `Smb.Accounts` (source `Settings`) are read-only here, because they are defined in pepperx.json
  * and the environment. Filters (name prefix, source) live in the query string; `?add=1` opens the add dialog.

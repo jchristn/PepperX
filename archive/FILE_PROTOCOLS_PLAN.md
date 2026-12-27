@@ -1,6 +1,7 @@
 # PepperX File Protocols Plan: NFS and SMB
 
-Status: **In progress** on `feature/v0.7.0` (OpenNFS 0.3.1 released 2026-12-23, OpenCIFS 0.4.0 released 2026-12-26) (drafted 2026-12-18; storage model rewritten 2026-12-23). The library gates
+Status: **Built**, for 0.7.0 (archived 2026-12-27). Open: the benchmarks (FP14.4, FP17.2), the checks by hand on Windows and macOS (FP15.5, FP16.4,
+FP25.4), and what waits for the libraries (FP8.6, FP10.6). (OpenNFS 0.3.1 released 2026-12-23, OpenCIFS 0.4.0 released 2026-12-26) (drafted 2026-12-18; storage model rewritten 2026-12-23). The library gates
 L1 to L7 shipped in OpenNFS 0.3.0 and OpenCIFS 0.3.0 on 2026-12-23. [Decisions](#decisions) F1 to F20 are answered; library gates L8 to L11 (OpenNFS and OpenCIFS 0.4.0) were added.
 
 This plan adds NFS and SMB (CIFS) as frontends to PepperX, on a node (the unauthenticated part of the system, where

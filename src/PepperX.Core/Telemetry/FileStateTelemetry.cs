@@ -9,7 +9,7 @@ namespace PepperX.Core.Telemetry
     using PepperX.Core.FileState;
 
     /// <summary>
-    /// Instruments for the state of file clients: opens, locks, caching grants, and grace periods (FILE_PROTOCOLS_PLAN.md FP14),
+    /// Instruments for the state of file clients: opens, locks, caching grants, and grace periods (archive/FILE_PROTOCOLS_PLAN.md FP14),
     /// on <see cref="PepperXTelemetry.Meter"/>. Each has <c>pepperx.protocol</c>. OpenCIFS decides SMB conflicts and breaks itself:
     /// those are <c>opencifs.server.command.duration</c> by <c>smb.status</c>, and <c>opencifs.server.shared_state.breaks</c>.
     /// <list type="bullet">

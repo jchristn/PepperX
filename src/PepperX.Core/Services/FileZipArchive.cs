@@ -5,7 +5,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Models;
 
     /// <summary>
-    /// A zip archive that can be written (FILE_PROTOCOLS_PLAN.md FP28): what goes into it was found.
+    /// A zip archive that can be written (archive/FILE_PROTOCOLS_PLAN.md FP28): what goes into it was found.
     /// </summary>
     public sealed class FileZipArchive
     {

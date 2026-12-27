@@ -1,5 +1,5 @@
 /**
- * File sharing > SMB shares (FILE_PROTOCOLS_PLAN.md FP8.2, design/files/UX.md "SMB shares"): the containers, or folders
+ * File sharing > SMB shares (archive/FILE_PROTOCOLS_PLAN.md FP8.2, design/files/UX.md "SMB shares"): the containers, or folders
  * in them, that Windows, macOS, and Linux can connect to over SMB. Filters (container, name prefix) live in the query
  * string, so `/files/shares?container=shop` opens a filtered list; `?add=shop` opens the add dialog for that container.
  * Server paging. Shares can be made while SMB is off (U14): a banner then says which setting turns it on.

@@ -11,7 +11,7 @@ namespace PepperX.Server.Api.Websockets
     using PepperX.Core.Services;
 
     /// <summary>
-    /// NFS export management over WebSockets (FILE_PROTOCOLS_PLAN.md FP7): the same operations and bodies as
+    /// NFS export management over WebSockets (archive/FILE_PROTOCOLS_PLAN.md FP7): the same operations and bodies as
     /// <c>/v1.0/admin/nfs/exports</c>, with the export ID in <c>Body.Id</c>. Safe for concurrent use.
     /// </summary>
     public sealed class WsNfsExportOperations

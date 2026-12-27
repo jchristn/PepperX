@@ -3,7 +3,7 @@ namespace PepperX.Core.Database.Postgresql
     using System.Collections.Generic;
 
     /// <summary>
-    /// Migration 26: namespace operations over the entry tree (FILE_PROTOCOLS_PLAN.md FP3.2 to FP3.8): the entry cache check,
+    /// Migration 26: namespace operations over the entry tree (archive/FILE_PROTOCOLS_PLAN.md FP3.2 to FP3.8): the entry cache check,
     /// file operations, rename, the listing walk, and attributes. Migration 23 built the tree; databases already at 25 get the
     /// rest here. This type is thread-safe.
     /// </summary>

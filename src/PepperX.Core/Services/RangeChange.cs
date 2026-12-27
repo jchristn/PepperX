@@ -5,7 +5,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Models;
 
     /// <summary>
-    /// One content change committed as one new version (FILE_PROTOCOLS_PLAN.md FP1.3, FP2): a new size, holes punched, ranges
+    /// One content change committed as one new version (archive/FILE_PROTOCOLS_PLAN.md FP1.3, FP2): a new size, holes punched, ranges
     /// of another object's pieces placed, and runs of new bytes, applied in that order over the current content (or over
     /// nothing, for a replacement). Not thread safe.
     /// </summary>

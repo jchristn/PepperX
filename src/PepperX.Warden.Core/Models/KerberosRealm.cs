@@ -8,7 +8,7 @@ namespace PepperX.Warden.Core.Models
 
     /// <summary>
     /// A Kerberos realm a tenant registered for NFS (and, with FP10, SMB): its KDCs, the service keytab Warden accepts tickets
-    /// with (encrypted at rest like credential secrets), and the rule that maps principals to users (FILE_PROTOCOLS_PLAN.md
+    /// with (encrypted at rest like credential secrets), and the rule that maps principals to users (archive/FILE_PROTOCOLS_PLAN.md
     /// "Kerberos per tenant", FP9.2a). A realm belongs to one tenant in the whole system, so a ticket's realm names its tenant.
     /// </summary>
     public class KerberosRealm

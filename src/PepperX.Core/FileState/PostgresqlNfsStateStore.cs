@@ -9,7 +9,7 @@ namespace PepperX.Core.FileState
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// <see cref="INfsStateStore"/> on PostgreSQL (FILE_PROTOCOLS_PLAN.md F11, FP5.3): client records, opens with their share
+    /// <see cref="INfsStateStore"/> on PostgreSQL (archive/FILE_PROTOCOLS_PLAN.md F11, FP5.3): client records, opens with their share
     /// reservations, byte-range locks, lock owners, delegations, reclaim records, and the grace period, shared by every
     /// controller of a cluster. Every check-and-record (<c>TryAddOpenAsync</c>, <c>TryAcquireLockAsync</c>,
     /// <see cref="TryAddDelegationAsync"/>) runs in one transaction under the file's advisory lock, so of two conflicting

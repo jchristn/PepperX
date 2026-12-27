@@ -108,13 +108,13 @@ namespace PepperX.Core.Database
         IStorageJobMethods? StorageJobs => null;
 
         /// <summary>
-        /// Background jobs of every kind and the schedules that enqueue recurring ones (FILE_PROTOCOLS_PLAN.md F27). Both modes
+        /// Background jobs of every kind and the schedules that enqueue recurring ones (archive/FILE_PROTOCOLS_PLAN.md F27). Both modes
         /// have it; null only in drivers that run no jobs.
         /// </summary>
         IJobMethods? Jobs => null;
 
         /// <summary>
-        /// The database side of the <c>Rename</c> job kind (FILE_PROTOCOLS_PLAN.md F25). Null in Memory mode, where a rename is
+        /// The database side of the <c>Rename</c> job kind (archive/FILE_PROTOCOLS_PLAN.md F25). Null in Memory mode, where a rename is
         /// synchronous.
         /// </summary>
         IRenameJobMethods? RenameJobs => null;
@@ -150,7 +150,7 @@ namespace PepperX.Core.Database
         ISmbMethods? Smb => null;
 
         /// <summary>
-        /// Takes back what file protocol clients cache of an object before it changes (FILE_PROTOCOLS_PLAN.md FP13). Null until the node
+        /// Takes back what file protocol clients cache of an object before it changes (archive/FILE_PROTOCOLS_PLAN.md FP13). Null until the node
         /// has file protocol state, and then every change of an object asks it.
         /// </summary>
         CachingGrantService? CachingGrants { get; set; }
@@ -166,7 +166,7 @@ namespace PepperX.Core.Database
         INamespaceMethods? Namespace => null;
 
         /// <summary>
-        /// Unlink while open (FILE_PROTOCOLS_PLAN.md F26): open handles by object ID and deferred deletes, or null where file
+        /// Unlink while open (archive/FILE_PROTOCOLS_PLAN.md F26): open handles by object ID and deferred deletes, or null where file
         /// protocol hosts cannot hold objects open.
         /// </summary>
         IDeferredDeleteMethods? DeferredDeletes => null;

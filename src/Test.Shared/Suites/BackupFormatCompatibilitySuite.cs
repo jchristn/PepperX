@@ -14,7 +14,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// FILE_PROTOCOLS_PLAN.md FP4.6: backups written by an older release restore unchanged. Each case brings up the 0.6.0
+    /// archive/FILE_PROTOCOLS_PLAN.md FP4.6: backups written by an older release restore unchanged. Each case brings up the 0.6.0
     /// fixture (<see cref="V060Fixture"/>: its database, migrated at startup, and its storage volume), reads its backup
     /// (export format 1), and restores it under this release. Durable mode only: backups are a Durable feature.
     /// </summary>

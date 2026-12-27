@@ -16,7 +16,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// T-MFILE: what a Memory-mode node does with files (FILE_PROTOCOLS_PLAN.md FP19.2): the accounted size follows the content held,
+    /// T-MFILE: what a Memory-mode node does with files (archive/FILE_PROTOCOLS_PLAN.md FP19.2): the accounted size follows the content held,
     /// eviction leaves files in use alone, and names, folders, and content hold together under concurrent use.
     /// </summary>
     public static class MemoryFileSuite

@@ -17,7 +17,7 @@ namespace PepperX.Core.Database.Memory
     using PepperX.Core.Telemetry;
 
     /// <summary>
-    /// <see cref="INamespaceMethods"/> over the Memory key index (FILE_PROTOCOLS_PLAN.md FP3, F6): the keys are the namespace,
+    /// <see cref="INamespaceMethods"/> over the Memory key index (archive/FILE_PROTOCOLS_PLAN.md FP3, F6): the keys are the namespace,
     /// a folder is a key ending in '/' or the keys under it, and a symbolic link is a string whose content type is
     /// <see cref="SymlinkContentType"/>. A hard link is a second key holding the same object (FP3.12): same object ID, shared
     /// content and attributes, kept in step by every object write. Links, unlinks, and renames run under the container's gate on
@@ -143,7 +143,7 @@ namespace PepperX.Core.Database.Memory
         }
 
         /// <summary>
-        /// Move a name to a new path in place, in one step under the container's gate (FILE_PROTOCOLS_PLAN.md FP3.12, F25): a file,
+        /// Move a name to a new path in place, in one step under the container's gate (archive/FILE_PROTOCOLS_PLAN.md FP3.12, F25): a file,
         /// link, structured value, or a folder with everything under it, with the version history of each moved key. An existing
         /// target fails with AlreadyExists unless <paramref name="replace"/> is set; then a file replaces a file and a folder an
         /// empty folder, and no reader sees neither name. Two names of one object are left as they are.

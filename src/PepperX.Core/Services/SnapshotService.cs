@@ -735,7 +735,7 @@ namespace PepperX.Core.Services
         /// <summary>
         /// Whether a live name the snapshot does not hold is another name (a hard link) of an object the snapshot holds, and the
         /// snapshot cannot say whether that name existed: its record counts several names but lists none (a snapshot taken before
-        /// names were recorded, FILE_PROTOCOLS_PLAN.md FP4.9). A rollback keeps such a name rather than deleting it.
+        /// names were recorded, archive/FILE_PROTOCOLS_PLAN.md FP4.9). A rollback keeps such a name rather than deleting it.
         /// </summary>
         private async Task<bool> IsLinkToHeldObjectAsync(ISnapshotMethods methods, Container container, Snapshot snapshot, Extent live, string key, CancellationToken token)
         {

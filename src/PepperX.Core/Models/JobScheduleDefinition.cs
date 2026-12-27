@@ -4,7 +4,7 @@ namespace PepperX.Core.Models
     using System.Text.Json.Nodes;
 
     /// <summary>
-    /// A schedule as the code that owns it defines it (FILE_PROTOCOLS_PLAN.md F27): its defaults, which an operator's changes
+    /// A schedule as the code that owns it defines it (archive/FILE_PROTOCOLS_PLAN.md F27): its defaults, which an operator's changes
     /// override.
     /// </summary>
     public class JobScheduleDefinition

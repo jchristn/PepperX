@@ -14,7 +14,7 @@ namespace PepperX.Core.Models
 
         /// <summary>
         /// The format version this release writes. Version 2 (0.7.0) adds the bytes of inline versions and the piece lists
-        /// of piece-list versions to their records; version 3 (0.7.0, FILE_PROTOCOLS_PLAN.md FP4.6) adds the other names of
+        /// of piece-list versions to their records; version 3 (0.7.0, archive/FILE_PROTOCOLS_PLAN.md FP4.6) adds the other names of
         /// hard-linked files, and a restore gives each object the object ID its record holds when that ID is free. Exports of
         /// versions 1 and 2 still restore unchanged.
         /// </summary>

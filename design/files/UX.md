@@ -1,6 +1,6 @@
 # File protocols: UX design
 
-Work item FP20 of `FILE_PROTOCOLS_PLAN.md`. Build the node dashboard, the Warden dashboard, the Connect pages, and every
+Work item FP20 of `archive/FILE_PROTOCOLS_PLAN.md`. Build the node dashboard, the Warden dashboard, the Connect pages, and every
 message a person reads about NFS and SMB from this file. Where it and the plan disagree, this file holds for what people
 see, and [Changes to the plan](#changes-to-the-plan) lists the plan text to change. Choices the plan does not make are
 marked **Proposed**; each needs the maintainer's nod in FP20.4.
@@ -1878,7 +1878,7 @@ Fields the pages use that DX.md defines; build against DX.md and recheck names b
 
 ## Changes to the plan
 
-Each is to be folded into `FILE_PROTOCOLS_PLAN.md` in FP20.4, striking out what it replaces.
+Each is to be folded into `archive/FILE_PROTOCOLS_PLAN.md` in FP20.4, striking out what it replaces.
 
 1. **FP15.2** gains: the File sharing section with SMB accounts and Renamed keys; the Files section in container
    create and detail; the Home line for renamed keys; Settings cards. **FP15.3** gains: Access > File protocols,

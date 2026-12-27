@@ -9,7 +9,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.FileState;
 
     /// <summary>
-    /// Share modes for the object protocols in Durable mode (FILE_PROTOCOLS_PLAN.md FP6.8). The statements an object read, write, or
+    /// Share modes for the object protocols in Durable mode (archive/FILE_PROTOCOLS_PLAN.md FP6.8). The statements an object read, write, or
     /// delete makes anyway also say whether some open denies an access to the file, with a probe of the partial index
     /// <c>ix_fs_share_reservations_deny</c>, so a file nobody has open costs no round trip. Only when one does is the holder read. This type is thread-safe.
     /// </summary>

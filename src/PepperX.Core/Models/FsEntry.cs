@@ -4,7 +4,7 @@ namespace PepperX.Core.Models
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// A name in a container's namespace (FILE_PROTOCOLS_PLAN.md FP3): which object it names and what kind of object that is.
+    /// A name in a container's namespace (archive/FILE_PROTOCOLS_PLAN.md FP3): which object it names and what kind of object that is.
     /// </summary>
     public class FsEntry
     {

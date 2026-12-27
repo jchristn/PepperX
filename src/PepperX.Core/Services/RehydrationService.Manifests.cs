@@ -12,7 +12,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Storage.Manifest;
 
     /// <summary>
-    /// The manifest step of a rebuild (FILE_PROTOCOLS_PLAN.md FP1.5, docs/MULTIPROTOCOL_STORAGE_LAYOUT.md 8.5):
+    /// The manifest step of a rebuild (archive/FILE_PROTOCOLS_PLAN.md FP1.5, docs/MULTIPROTOCOL_STORAGE_LAYOUT.md 8.5):
     /// object versions that extent headers cannot describe (inline content, piece lists, attribute changes) come back from
     /// the manifest records, with their object IDs; data extents only a record places are set aside during the scan and
     /// restored with the versions that name them. For each version row the record with the highest change counter wins;

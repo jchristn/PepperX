@@ -3,7 +3,7 @@ namespace PepperX.Core.Database.Postgresql
     using System.Collections.Generic;
 
     /// <summary>
-    /// Migration 48 (FILE_PROTOCOLS_PLAN.md L12): the NFSv3 clients to tell when the server that holds their locks loses them, and
+    /// Migration 48 (archive/FILE_PROTOCOLS_PLAN.md L12): the NFSv3 clients to tell when the server that holds their locks loses them, and
     /// what they are still to be told. Additive; moves no data. Migration 47 belongs to another change.
     /// </summary>
     internal static class PostgresqlNfsMonitorSchema

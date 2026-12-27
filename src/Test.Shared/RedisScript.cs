@@ -53,7 +53,7 @@ namespace Test.Shared
 
         /// <summary>
         /// Why the script is a known incompatibility with Redis, or null when it is compared. A script that names a key
-        /// PepperX refuses on purpose (since 0.7.0 every key is a file path, FILE_PROTOCOLS_PLAN.md F15) gets the reason
+        /// PepperX refuses on purpose (since 0.7.0 every key is a file path, archive/FILE_PROTOCOLS_PLAN.md F15) gets the reason
         /// from <see cref="RedisParityRunner.KnownIncompatibilityReason"/>; <see cref="RedisParityRunner.Case(string, string, string, RedisScript[])"/>
         /// then reports its case as skipped with that reason instead of failing it, and
         /// <see cref="RedisParityRunner.CheckAsync"/> refuses to compare it.

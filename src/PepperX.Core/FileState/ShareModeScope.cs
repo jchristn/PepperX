@@ -4,7 +4,7 @@ namespace PepperX.Core.FileState
     using System.Threading;
 
     /// <summary>
-    /// The share mode checks of a request over an object protocol (FILE_PROTOCOLS_PLAN.md FP6.8). While one is begun, the object
+    /// The share mode checks of a request over an object protocol (archive/FILE_PROTOCOLS_PLAN.md FP6.8). While one is begun, the object
     /// reads, writes, and deletes made in this call context refuse a file that an NFS or SMB client has open without sharing the
     /// access. Everything else is not checked: the file servers check when they open, the filesystem API checks itself, and
     /// background work must not stop at a client's open. Holds until it is disposed, also for work the request left behind.

@@ -6,7 +6,7 @@ namespace PepperX.Core.Exceptions
 
     /// <summary>
     /// Thrown when a case-insensitive container already holds a name that differs from a new one only in case
-    /// (FILE_PROTOCOLS_PLAN.md F14). Maps to HTTP 409.
+    /// (archive/FILE_PROTOCOLS_PLAN.md F14). Maps to HTTP 409.
     /// </summary>
     public class NameCaseConflictException : PepperXException
     {

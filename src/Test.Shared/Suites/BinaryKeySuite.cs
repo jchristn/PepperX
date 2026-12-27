@@ -14,7 +14,7 @@ namespace Test.Shared.Suites
     /// Redis 8.12.1 in RESP2 and RESP3 for every family. Every key starts with the run's <c>{p}</c> and then holds
     /// bytes from the "nasty key set" (a control byte, lone continuation bytes, <c>\xff</c>, the U+FFFD encoding, an
     /// overlong and a surrogate encoding, a truncated sequence, valid two- to four-byte characters, and whitespace).
-    /// Since 0.7.0 a key is a file path (FILE_PROTOCOLS_PLAN.md F15) and cannot hold NUL, so the scripts that wrote keys
+    /// Since 0.7.0 a key is a file path (archive/FILE_PROTOCOLS_PLAN.md F15) and cannot hold NUL, so the scripts that wrote keys
     /// holding NUL use <c>\x1f</c> in its place; T-BIN-13 checks that NUL keys are refused. T-BIN-45B (NOGROUP errors for
     /// missing keys) and T-BIN-60 (COMMAND GETKEYS) still name NUL keys: F15 refuses a key at write, and neither case writes
     /// one, so PepperX answers exactly as Redis does in both modes (FP3.12 ran both against redis:8.12.1, RESP2 and RESP3).

@@ -7,7 +7,7 @@ namespace PepperX.Core.Database
     using PepperX.Core.Events;
 
     /// <summary>
-    /// The per-controller entry cache (FILE_PROTOCOLS_PLAN.md FP3.2, MULTIPROTOCOL_STORAGE_LAYOUT.md 4.8): container and key to
+    /// The per-controller entry cache (archive/FILE_PROTOCOLS_PLAN.md FP3.2, MULTIPROTOCOL_STORAGE_LAYOUT.md 4.8): container and key to
     /// the object the key resolved to, with the container's namespace generation at that moment. The database trusts an entry
     /// only while the generation is unchanged (renames and the removal of a live object's name raise it, on any controller) and
     /// the object is still current, and otherwise resolves the path again; so a stale entry costs a lookup, never a wrong

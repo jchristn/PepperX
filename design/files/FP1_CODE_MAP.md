@@ -1,7 +1,7 @@
 # FP1 code map: how PepperX stores an object before the unified storage model
 
 This map was written before any FP1 change, against `feature/v0.7.0` at `2f28a936`. It is for reviewers of FP1
-(FILE_PROTOCOLS_PLAN.md, "Unified storage model"). Each statement names the file and symbol it rests on. Paths are
+(archive/FILE_PROTOCOLS_PLAN.md, "Unified storage model"). Each statement names the file and symbol it rests on. Paths are
 under `src/PepperX.Core/` unless they say otherwise.
 
 ## 1. An object version is one row in `extents`

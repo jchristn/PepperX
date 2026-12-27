@@ -18,7 +18,7 @@ namespace PepperX.Core.Services
     using SyslogLogging;
 
     /// <summary>
-    /// The file data path (FILE_PROTOCOLS_PLAN.md FP2, docs/MULTIPROTOCOL_STORAGE_LAYOUT.md 4.12 and 4.13): reads and
+    /// The file data path (archive/FILE_PROTOCOLS_PLAN.md FP2, docs/MULTIPROTOCOL_STORAGE_LAYOUT.md 4.12 and 4.13): reads and
     /// writes of byte ranges of an object named by its object ID, as NFS and SMB make them. A read maps the range to pieces
     /// (holes read as zeros) and lays this controller's uncommitted writes over them; an unstable write waits in this
     /// controller's write-back buffer; a flush writes an object's dirty ranges as one new data extent and commits, in one

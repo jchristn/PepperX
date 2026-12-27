@@ -208,7 +208,7 @@ export function ObjectDetailModal({ detail, container, onClose, onDelete = null,
 }
 
 /**
- * An object's file attributes (FILE_PROTOCOLS_PLAN.md FP1.6, FP4.7, FP4.9), read-only: object ID, mode, owner, group,
+ * An object's file attributes (archive/FILE_PROTOCOLS_PLAN.md FP1.6, FP4.7, FP4.9), read-only: object ID, mode, owner, group,
  * times, link count, change counter, and Windows attributes; one that the server leaves out is not shown. Renders
  * nothing when the metadata carries no `FileAttributes` block (a structured value, a delete marker, or an older server).
  */

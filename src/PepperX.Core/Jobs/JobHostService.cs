@@ -16,7 +16,7 @@ namespace PepperX.Core.Jobs
     using SyslogLogging;
 
     /// <summary>
-    /// A controller's job workers and scheduler (FILE_PROTOCOLS_PLAN.md F27). Each registered handler gets as many workers as its
+    /// A controller's job workers and scheduler (archive/FILE_PROTOCOLS_PLAN.md F27). Each registered handler gets as many workers as its
     /// kind's concurrency setting says; a worker claims a due job of its kind (or one whose lease lapsed: a takeover), runs its
     /// steps, saves the cursor and progress after each one (renewing the lease, fenced by the claim's epoch), retries a failed
     /// step after a backoff, and ends a job whose cancel was asked for. When the controller starts it releases the jobs it held

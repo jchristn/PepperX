@@ -8,7 +8,7 @@ namespace PepperX.Core.Jobs
     using PepperX.Core.Settings;
 
     /// <summary>
-    /// The code that does one kind of job (FILE_PROTOCOLS_PLAN.md F27). The host claims a job of the kind, calls
+    /// The code that does one kind of job (archive/FILE_PROTOCOLS_PLAN.md F27). The host claims a job of the kind, calls
     /// <see cref="RunStepAsync"/> until it reports Done (or Wait, or Lost), and saves the cursor and progress each step returns,
     /// renewing the lease. A step must be idempotent: a controller that takes over a job whose owner died repeats the step that
     /// was in hand, from the last saved cursor.

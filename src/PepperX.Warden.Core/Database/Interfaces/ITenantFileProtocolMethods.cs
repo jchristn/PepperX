@@ -6,7 +6,7 @@ namespace PepperX.Warden.Core.Database.Interfaces
     using PepperX.Warden.Core.Models;
 
     /// <summary>
-    /// Tenant file-protocol settings (<c>tenantfileprotocols</c>, FILE_PROTOCOLS_PLAN.md FP9.2b). Implementations are
+    /// Tenant file-protocol settings (<c>tenantfileprotocols</c>, archive/FILE_PROTOCOLS_PLAN.md FP9.2b). Implementations are
     /// thread-safe.
     /// </summary>
     public interface ITenantFileProtocolMethods

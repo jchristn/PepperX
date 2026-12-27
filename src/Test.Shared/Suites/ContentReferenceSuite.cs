@@ -13,7 +13,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// Reference accounting of the unified storage model (FILE_PROTOCOLS_PLAN.md FP1.4): an extent is held while any piece,
+    /// Reference accounting of the unified storage model (archive/FILE_PROTOCOLS_PLAN.md FP1.4): an extent is held while any piece,
     /// version, snapshot entry, backup, or restored row references a range of it, and released once nothing does. Durable
     /// cases look at rows; the Memory target checks that content survives the same histories.
     /// </summary>

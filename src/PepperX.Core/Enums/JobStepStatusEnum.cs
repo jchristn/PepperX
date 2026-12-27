@@ -1,7 +1,7 @@
 namespace PepperX.Core.Enums
 {
     /// <summary>
-    /// What one step of a job handler came to (FILE_PROTOCOLS_PLAN.md F27).
+    /// What one step of a job handler came to (archive/FILE_PROTOCOLS_PLAN.md F27).
     /// </summary>
     public enum JobStepStatusEnum
     {

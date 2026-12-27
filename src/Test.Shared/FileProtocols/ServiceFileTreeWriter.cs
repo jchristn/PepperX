@@ -9,7 +9,7 @@ namespace Test.Shared.FileProtocols
     using FileAttributes = PepperX.Core.Models.FileAttributes;
 
     /// <summary>
-    /// Writes a container through the controller's own namespace and file data services (FILE_PROTOCOLS_PLAN.md FP3, FP2),
+    /// Writes a container through the controller's own namespace and file data services (archive/FILE_PROTOCOLS_PLAN.md FP3, FP2),
     /// the calls the NFS and SMB frontends make, so the object protocols can be checked against file-written content before
     /// the frontends exist (FP4.8). Not thread safe across one path.
     /// </summary>

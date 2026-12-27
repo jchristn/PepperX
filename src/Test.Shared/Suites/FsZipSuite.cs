@@ -17,7 +17,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// Files and folders as one zip archive (FILE_PROTOCOLS_PLAN.md FP28), in both modes. The route is in <see cref="FsApiSuite"/>.
+    /// Files and folders as one zip archive (archive/FILE_PROTOCOLS_PLAN.md FP28), in both modes. The route is in <see cref="FsApiSuite"/>.
     /// </summary>
     public static class FsZipSuite
     {

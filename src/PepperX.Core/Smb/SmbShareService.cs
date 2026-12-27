@@ -18,7 +18,7 @@ namespace PepperX.Core.Smb
     using SyslogLogging;
 
     /// <summary>
-    /// SMB shares of the controllers (FILE_PROTOCOLS_PLAN.md FP8.2, design/files/DX.md "SMB shares"): validation, storage, and the
+    /// SMB shares of the controllers (archive/FILE_PROTOCOLS_PLAN.md FP8.2, design/files/DX.md "SMB shares"): validation, storage, and the
     /// current path of each shared folder. Every controller of a cluster serves every share. Thread-safe.
     /// </summary>
     public sealed class SmbShareService

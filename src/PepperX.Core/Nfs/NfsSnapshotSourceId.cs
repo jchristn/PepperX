@@ -5,7 +5,7 @@ namespace PepperX.Core.Nfs
     using PepperX.Core.Models;
 
     /// <summary>
-    /// Source identifier of what is under a live folder's <c>.snapshot</c> (FILE_PROTOCOLS_PLAN.md FP25): the folder that lists the
+    /// Source identifier of what is under a live folder's <c>.snapshot</c> (archive/FILE_PROTOCOLS_PLAN.md FP25): the folder that lists the
     /// snapshots (<c>s:{exportId}:{folderId}</c>), or a file or folder of one (<c>s:{exportId}:{folderId}:{snapshotId}:{nodeId}</c>).
     /// It names the live folder it was reached through, so that access follows that folder and its export.
     /// </summary>

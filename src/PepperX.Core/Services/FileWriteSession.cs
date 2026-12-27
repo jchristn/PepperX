@@ -3,7 +3,7 @@ namespace PepperX.Core.Services
     using System.Diagnostics;
 
     /// <summary>
-    /// A write session of one object on one controller (FILE_PROTOCOLS_PLAN.md FP2.8, docs/MULTIPROTOCOL_STORAGE_LAYOUT.md
+    /// A write session of one object on one controller (archive/FILE_PROTOCOLS_PLAN.md FP2.8, docs/MULTIPROTOCOL_STORAGE_LAYOUT.md
     /// 4.13, OQ14): in a versioned container its first commit adds a version and its later commits replace that version, so
     /// one save is one version. It ends when the last open handle closes, or, with no handle open (NFSv3), after
     /// <c>Files.WriteBackMaxAgeMs</c> without a write. Access is under the object's gate.

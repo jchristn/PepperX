@@ -4,7 +4,7 @@ namespace PepperX.Core.Enums
     using System.Text.Json.Serialization;
 
     /// <summary>
-    /// What a seek looks for (NFSv4.2 <c>SEEK</c>, <c>lseek</c> with <c>SEEK_DATA</c> and <c>SEEK_HOLE</c>; FILE_PROTOCOLS_PLAN.md
+    /// What a seek looks for (NFSv4.2 <c>SEEK</c>, <c>lseek</c> with <c>SEEK_DATA</c> and <c>SEEK_HOLE</c>; archive/FILE_PROTOCOLS_PLAN.md
     /// FP2.4).
     /// </summary>
     [JsonConverter(typeof(JsonStringEnumConverter))]

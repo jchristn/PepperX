@@ -17,7 +17,7 @@ namespace PepperX.Core.Smb
     using ProtocolFileAttributes = OpenCIFS.Protocol.FileAttributes;
 
     /// <summary>
-    /// Previous versions (FILE_PROTOCOLS_PLAN.md FP25): the snapshots that hold the share's folder, read-only. A client names the time
+    /// Previous versions (archive/FILE_PROTOCOLS_PLAN.md FP25): the snapshots that hold the share's folder, read-only. A client names the time
     /// in a create context (TWRP), as Windows, smbclient, and <c>mount -o snapshot=</c> do, or in the path
     /// (<c>folder\@GMT-2026.03.07-14.30.05\file</c>). Both open the same file, with the same share modes and locks. Whoever may read
     /// the share may read them.

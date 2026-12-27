@@ -1,7 +1,7 @@
 namespace PepperX.Core.Models
 {
     /// <summary>
-    /// Counters of one controller's file data path since it started (FILE_PROTOCOLS_PLAN.md FP2): what clients wrote, what the
+    /// Counters of one controller's file data path since it started (archive/FILE_PROTOCOLS_PLAN.md FP2): what clients wrote, what the
     /// write-back buffer holds and flushed, and what went to new data extents. Write amplification is
     /// <see cref="ExtentBytesWritten"/> over <see cref="ClientBytes"/>.
     /// </summary>

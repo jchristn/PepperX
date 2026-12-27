@@ -9,7 +9,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using PepperX.Core.Models;
 
     /// <summary>
-    /// Unlink while open (FILE_PROTOCOLS_PLAN.md F26, FP3.11): reads and commits of an object by its ID after its last name went
+    /// Unlink while open (archive/FILE_PROTOCOLS_PLAN.md F26, FP3.11): reads and commits of an object by its ID after its last name went
     /// while a file client held it open, and the deferral where a delete removes the last name.
     /// </summary>
     public sealed partial class PostgresqlExtentMethods

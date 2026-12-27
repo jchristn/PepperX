@@ -5,7 +5,7 @@ namespace PepperX.Warden.Core.Database.Interfaces
     using System.Threading.Tasks;
 
     /// <summary>
-    /// POSIX id allocation for users and credentials (<c>posixidcounters</c>, FILE_PROTOCOLS_PLAN.md FP9.3). Ids are unique
+    /// POSIX id allocation for users and credentials (<c>posixidcounters</c>, archive/FILE_PROTOCOLS_PLAN.md FP9.3). Ids are unique
     /// within a tenant, not across tenants: a tenant's NFS clients see only their own tenant's owners. Implementations are
     /// thread-safe and safe across replicas.
     /// </summary>

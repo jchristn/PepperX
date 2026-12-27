@@ -9,7 +9,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Models;
 
     /// <summary>
-    /// Write sessions (FILE_PROTOCOLS_PLAN.md FP2.8, F16, OQ14): in a versioned container one save adds one version. A session
+    /// Write sessions (archive/FILE_PROTOCOLS_PLAN.md FP2.8, F16, OQ14): in a versioned container one save adds one version. A session
     /// starts with an object's first commit on this controller; its later commits replace the version the first one made. It
     /// ends when the last handle opened with <see cref="Open"/> closes, or, with no handle open (NFSv3), after
     /// <c>Files.WriteBackMaxAgeMs</c> without a write or commit.

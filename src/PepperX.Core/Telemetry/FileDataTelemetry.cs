@@ -5,7 +5,7 @@ namespace PepperX.Core.Telemetry
     using System.Threading;
 
     /// <summary>
-    /// Instruments for the file data path (FILE_PROTOCOLS_PLAN.md FP2, "Telemetry and analytics"), on
+    /// Instruments for the file data path (archive/FILE_PROTOCOLS_PLAN.md FP2, "Telemetry and analytics"), on
     /// <see cref="PepperXTelemetry.Meter"/>:
     /// <list type="bullet">
     /// <item><c>pepperx.files.client_bytes</c> (By, counter): bytes written by file clients into the write-back buffer or straight to a commit</item>

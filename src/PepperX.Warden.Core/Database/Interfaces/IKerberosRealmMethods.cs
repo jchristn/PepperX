@@ -10,7 +10,7 @@ namespace PepperX.Warden.Core.Database.Interfaces
 
     /// <summary>
     /// Kerberos realms of tenants and their principal mappings (<c>kerberosrealms</c>, <c>kerberosprincipalmaps</c>,
-    /// FILE_PROTOCOLS_PLAN.md FP9.2a). Every write publishes the tenant's authorization version. Implementations are
+    /// archive/FILE_PROTOCOLS_PLAN.md FP9.2a). Every write publishes the tenant's authorization version. Implementations are
     /// thread-safe.
     /// </summary>
     public interface IKerberosRealmMethods

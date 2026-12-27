@@ -11,7 +11,7 @@ namespace PepperX.Core.Memory
         Removed,
 
         /// <summary>
-        /// The name goes, removed by a file protocol: a folder left with no name under it stays (FILE_PROTOCOLS_PLAN.md OQ10).
+        /// The name goes, removed by a file protocol: a folder left with no name under it stays (archive/FILE_PROTOCOLS_PLAN.md OQ10).
         /// </summary>
         RemovedByFileProtocol,
 

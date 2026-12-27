@@ -8,7 +8,7 @@ namespace PepperX.Warden.Core.Services
     using PepperX.Warden.Core.Models;
 
     /// <summary>
-    /// POSIX uids and gids of users and credentials (FILE_PROTOCOLS_PLAN.md FP9.3). Uids are unique within a tenant and
+    /// POSIX uids and gids of users and credentials (archive/FILE_PROTOCOLS_PLAN.md FP9.3). Uids are unique within a tenant and
     /// allocated from the tenant's counter inside the configured range, skipping any an administrator set by hand. A user's
     /// gid is its own uid (a personal group) and a credential's gid is its owner's, unless an administrator set them. Ids
     /// are allocated when a user or credential is created through the management API, and on first NFS use for older

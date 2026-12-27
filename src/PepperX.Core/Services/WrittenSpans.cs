@@ -5,7 +5,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Models;
 
     /// <summary>
-    /// The one data extent a content commit wrote for its new bytes (FILE_PROTOCOLS_PLAN.md FP2.1), and the pieces of each
+    /// The one data extent a content commit wrote for its new bytes (archive/FILE_PROTOCOLS_PLAN.md FP2.1), and the pieces of each
     /// span inside it, with object offsets relative to the span's start. Not thread safe.
     /// </summary>
     internal sealed class WrittenSpans

@@ -108,7 +108,7 @@ namespace PepperX.Core.Helpers
         }
 
         /// <summary>
-        /// Generate the identifier of a job of any kind (FILE_PROTOCOLS_PLAN.md F27). K-sortable, prefix job_ like a storage job's.
+        /// Generate the identifier of a job of any kind (archive/FILE_PROTOCOLS_PLAN.md F27). K-sortable, prefix job_ like a storage job's.
         /// </summary>
         /// <returns>Identifier.</returns>
         public static string GenerateJobId()
@@ -162,7 +162,7 @@ namespace PepperX.Core.Helpers
         }
 
         /// <summary>
-        /// Generate the key of an open handle (prefix <c>hdl_</c>, FILE_PROTOCOLS_PLAN.md F26).
+        /// Generate the key of an open handle (prefix <c>hdl_</c>, archive/FILE_PROTOCOLS_PLAN.md F26).
         /// </summary>
         /// <returns>Handle key.</returns>
         public static string GenerateHandleId()

@@ -10,7 +10,7 @@ namespace PepperX.Server.Api.Websockets
     using PepperX.Core.Services;
 
     /// <summary>
-    /// The open files and locks of NFS and SMB clients over WebSockets (FILE_PROTOCOLS_PLAN.md FP16.6): <c>Body</c> is the REST body and
+    /// The open files and locks of NFS and SMB clients over WebSockets (archive/FILE_PROTOCOLS_PLAN.md FP16.6): <c>Body</c> is the REST body and
     /// <c>Result</c> the REST answer. Stateless apart from its dependencies; safe for concurrent use.
     /// </summary>
     public sealed class WsFileHoldOperations

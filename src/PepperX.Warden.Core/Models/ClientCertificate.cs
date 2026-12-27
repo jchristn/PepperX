@@ -4,7 +4,7 @@ namespace PepperX.Warden.Core.Models
     using PepperX.Warden.Core.Helpers;
 
     /// <summary>
-    /// A TLS client certificate registered on a credential (FILE_PROTOCOLS_PLAN.md FP9.2). An NFS client that presents it
+    /// A TLS client certificate registered on a credential (archive/FILE_PROTOCOLS_PLAN.md FP9.2). An NFS client that presents it
     /// over RPC-with-TLS acts as the credential. Certificates are pinned by SHA-256 thumbprint, so one certificate names one
     /// credential in the whole system; only public data is stored.
     /// </summary>

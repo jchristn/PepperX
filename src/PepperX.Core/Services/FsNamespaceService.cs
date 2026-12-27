@@ -25,7 +25,7 @@ namespace PepperX.Core.Services
     using SyslogLogging;
 
     /// <summary>
-    /// Namespace operations by path (FILE_PROTOCOLS_PLAN.md FP3.5 to FP3.8) in both modes: create a file, folder, or symbolic link,
+    /// Namespace operations by path (archive/FILE_PROTOCOLS_PLAN.md FP3.5 to FP3.8) in both modes: create a file, folder, or symbolic link,
     /// hard link, remove, and remove an empty folder. A created object is an ordinary object (a folder is the zero-byte key
     /// <c>path/</c>, a link a string holding its target with content type <c>inode/symlink</c>), so every object protocol sees
     /// it. Paths are keys without a trailing '/'. This type is thread-safe.
@@ -435,7 +435,7 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
-        /// Change the attributes of the container's root folder (FILE_PROTOCOLS_PLAN.md FP3.12): mode, owner, group, access and
+        /// Change the attributes of the container's root folder (archive/FILE_PROTOCOLS_PLAN.md FP3.12): mode, owner, group, access and
         /// modification times, Windows attributes. The root has no version row; its attributes are kept apart, and the ones
         /// nobody changed stay the container's defaults.
         /// </summary>

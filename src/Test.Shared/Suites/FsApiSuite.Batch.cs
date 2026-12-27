@@ -15,7 +15,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// The routes that take several files and folders at once (FILE_PROTOCOLS_PLAN.md FP28).
+    /// The routes that take several files and folders at once (archive/FILE_PROTOCOLS_PLAN.md FP28).
     /// </summary>
     public static partial class FsApiSuite
     {

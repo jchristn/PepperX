@@ -15,7 +15,7 @@ namespace PepperX.Server.Api.Rest
     using WatsonWebserver.Core.OpenApi;
 
     /// <summary>
-    /// The node filesystem API (FILE_PROTOCOLS_PLAN.md FP6, design/files/DX.md "Node filesystem API") under
+    /// The node filesystem API (archive/FILE_PROTOCOLS_PLAN.md FP6, design/files/DX.md "Node filesystem API") under
     /// <c>/v1.0/containers/{container}/fs</c>: resolve a path, read and change an object's attributes, list a folder by page,
     /// create, remove, rename, and link names, read and write bytes by range, commit buffered writes, and the internal protocol
     /// state routes Warden uses. Data travels as raw bodies, never base64.

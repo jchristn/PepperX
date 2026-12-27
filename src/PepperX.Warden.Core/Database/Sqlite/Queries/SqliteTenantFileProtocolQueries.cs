@@ -1,7 +1,7 @@
 namespace PepperX.Warden.Core.Database.Sqlite.Queries
 {
     /// <summary>
-    /// Sqlite SQL for <c>tenantfileprotocols</c> (FILE_PROTOCOLS_PLAN.md FP9). Parameters are named after columns.
+    /// Sqlite SQL for <c>tenantfileprotocols</c> (archive/FILE_PROTOCOLS_PLAN.md FP9). Parameters are named after columns.
     /// </summary>
     public static class SqliteTenantFileProtocolQueries
     {

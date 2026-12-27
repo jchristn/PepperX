@@ -24,7 +24,7 @@ namespace PepperX.Core.Nfs
     using SyslogLogging;
 
     /// <summary>
-    /// PepperX as an OpenNFS file system (FILE_PROTOCOLS_PLAN.md FP7.1): exports, filehandles, attributes, data, and the
+    /// PepperX as an OpenNFS file system (archive/FILE_PROTOCOLS_PLAN.md FP7.1): exports, filehandles, attributes, data, and the
     /// namespace, over the filesystem API, the file data path, and the export service. Source identifiers are opaque
     /// (<see cref="NfsSourceId"/>), so OpenNFS keys open, lock, and delegation state by the object's stable identity,
     /// <c>pepperx:{containerId}/{objectId}</c>, the same key the filesystem API's state routes use, which makes NFS state

@@ -5,7 +5,7 @@ namespace PepperX.Warden.Server.Settings
     using PepperX.Core.Settings;
 
     /// <summary>
-    /// Warden's SMB listener (FILE_PROTOCOLS_PLAN.md FP10.1): SMB 2.0.2 to 3.1.1 over TCP. Every caller signs in as a credential
+    /// Warden's SMB listener (archive/FILE_PROTOCOLS_PLAN.md FP10.1): SMB 2.0.2 to 3.1.1 over TCP. Every caller signs in as a credential
     /// or user of a tenant that turned SMB on; guests and anonymous sessions are refused. Signing is always required, and each
     /// tenant sets its encryption policy for SMB 3. Off by default (F13). Restart, unless noted.
     /// </summary>

@@ -6,7 +6,7 @@ namespace PepperX.Core.Database.Interfaces
     using PepperX.Core.Models;
 
     /// <summary>
-    /// Reads of a snapshot as a tree of folders and files (FILE_PROTOCOLS_PLAN.md FP25): current entries only, in key order.
+    /// Reads of a snapshot as a tree of folders and files (archive/FILE_PROTOCOLS_PLAN.md FP25): current entries only, in key order.
     /// </summary>
     public interface ISnapshotTreeMethods
     {

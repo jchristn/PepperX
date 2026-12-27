@@ -1162,7 +1162,7 @@ namespace PepperX.Core.Database.Memory.Implementations
         }
 
         // A new value of a key keeps the key's object ID and, unless its writer set them, the object's attributes and birth
-        // time (FILE_PROTOCOLS_PLAN.md, "Identity", "Attributes"). Caller holds the key's stripe.
+        // time (archive/FILE_PROTOCOLS_PLAN.md, "Identity", "Attributes"). Caller holds the key's stripe.
         private void AssignIdentity(MemoryContainer container, Extent extent, MemoryEntry? old)
         {
             // As in Durable mode, the replaced value's attributes and birth time carry over even when the writer already knows the

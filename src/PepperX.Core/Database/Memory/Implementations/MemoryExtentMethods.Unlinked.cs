@@ -9,7 +9,7 @@ namespace PepperX.Core.Database.Memory.Implementations
     using PepperX.Core.Models;
 
     /// <summary>
-    /// Unlink while open in Memory mode (FILE_PROTOCOLS_PLAN.md F26, FP3.11): the deferral where a delete removes the last name,
+    /// Unlink while open in Memory mode (archive/FILE_PROTOCOLS_PLAN.md F26, FP3.11): the deferral where a delete removes the last name,
     /// and commits to an object by its ID after that.
     /// </summary>
     public sealed partial class MemoryExtentMethods

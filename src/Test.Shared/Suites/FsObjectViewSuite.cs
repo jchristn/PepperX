@@ -26,7 +26,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// FILE_PROTOCOLS_PLAN.md FP4.8: the object view of file-written content. A container written the way a file client writes
+    /// archive/FILE_PROTOCOLS_PLAN.md FP4.8: the object view of file-written content. A container written the way a file client writes
     /// (folders, partial writes, holes, truncation, modes, links; <see cref="FileTree"/>) by every registered
     /// <see cref="IFileTreeWriter"/> is listed and read over S3, REST, WebSockets, and MCP, with its attributes, entity tags and
     /// conditional requests (FP4.3), events (FP4.4), snapshots and clones (FP4.5), and backups (FP4.6). Runs on the Durable

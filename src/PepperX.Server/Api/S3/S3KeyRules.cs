@@ -37,7 +37,7 @@ namespace PepperX.Server.Api.S3
 
         /// <summary>
         /// Refuse a key S3 must not write: one containing NUL (400 <c>InvalidArgument</c>), or one that cannot be a file path
-        /// (400 <c>InvalidObjectName</c>, FILE_PROTOCOLS_PLAN.md F15).
+        /// (400 <c>InvalidObjectName</c>, archive/FILE_PROTOCOLS_PLAN.md F15).
         /// </summary>
         /// <param name="key">Key string from the request.</param>
         /// <exception cref="S3Exception">The key contains NUL or cannot be a file path.</exception>

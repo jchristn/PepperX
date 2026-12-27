@@ -7,7 +7,7 @@ namespace PepperX.Core.Helpers
     using PepperX.Core.Exceptions;
 
     /// <summary>
-    /// The rules every key meets so that it is also a file path (FILE_PROTOCOLS_PLAN.md F15): no empty part, no leading
+    /// The rules every key meets so that it is also a file path (archive/FILE_PROTOCOLS_PLAN.md F15): no empty part, no leading
     /// slash, no '.' or '..' part, no NUL byte, and no part over <see cref="MaxPartBytes"/> bytes. A key ending in '/' is a
     /// folder and holds no content. The checks that need the namespace (a folder that is a file, a name taken by a folder)
     /// are made where the key's entry is created. This type is thread-safe.

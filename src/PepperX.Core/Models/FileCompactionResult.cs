@@ -3,7 +3,7 @@ namespace PepperX.Core.Models
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// What a compaction of one object did (FILE_PROTOCOLS_PLAN.md FP2.5).
+    /// What a compaction of one object did (archive/FILE_PROTOCOLS_PLAN.md FP2.5).
     /// </summary>
     public class FileCompactionResult
     {

@@ -361,7 +361,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             _Logging?.Debug(_Header + message);
         }
 
-        // An administrator ordered it (FILE_PROTOCOLS_PLAN.md FP16.6).
+        // An administrator ordered it (archive/FILE_PROTOCOLS_PLAN.md FP16.6).
         private async Task<string?> ReleaseAsync(FileHoldOrder order)
         {
             string? openId = State.LocalOpenId(order.OpenId);

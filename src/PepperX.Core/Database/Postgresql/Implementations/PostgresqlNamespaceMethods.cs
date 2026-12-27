@@ -15,7 +15,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using PepperX.Core.Models;
 
     /// <summary>
-    /// <see cref="INamespaceMethods"/> over the entry tree (FILE_PROTOCOLS_PLAN.md FP3). This type is thread-safe.
+    /// <see cref="INamespaceMethods"/> over the entry tree (archive/FILE_PROTOCOLS_PLAN.md FP3). This type is thread-safe.
     /// </summary>
     internal sealed class PostgresqlNamespaceMethods : INamespaceMethods
     {

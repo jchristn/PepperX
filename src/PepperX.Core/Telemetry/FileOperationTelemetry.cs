@@ -6,7 +6,7 @@ namespace PepperX.Core.Telemetry
     using System.Diagnostics.Metrics;
 
     /// <summary>
-    /// The metric and span of each NFS and SMB operation (FILE_PROTOCOLS_PLAN.md FP14), on
+    /// The metric and span of each NFS and SMB operation (archive/FILE_PROTOCOLS_PLAN.md FP14), on
     /// <see cref="PepperXTelemetry.Meter"/> and <see cref="PepperXTelemetry.ActivitySource"/>:
     /// <list type="bullet">
     /// <item><c>pepperx.files.operation.duration</c> (s, histogram; <c>pepperx.protocol</c> nfs or smb, <c>pepperx.operation</c>

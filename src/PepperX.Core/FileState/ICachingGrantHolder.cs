@@ -5,7 +5,7 @@ namespace PepperX.Core.FileState
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// A file protocol that lets its clients cache, and takes that back when something else needs the file (FILE_PROTOCOLS_PLAN.md
+    /// A file protocol that lets its clients cache, and takes that back when something else needs the file (archive/FILE_PROTOCOLS_PLAN.md
     /// FP13). <see cref="CachingGrantService"/> asks every one before and after each change, whatever protocol the change came over.
     /// </summary>
     public interface ICachingGrantHolder

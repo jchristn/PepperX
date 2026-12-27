@@ -4,7 +4,7 @@ namespace PepperX.Core.Models
     using System.Text.Json.Serialization;
 
     /// <summary>
-    /// Delete files, links, and folders with everything in them (<c>POST .../fs/delete</c>, FILE_PROTOCOLS_PLAN.md FP28).
+    /// Delete files, links, and folders with everything in them (<c>POST .../fs/delete</c>, archive/FILE_PROTOCOLS_PLAN.md FP28).
     /// </summary>
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public class FileDeleteRequest

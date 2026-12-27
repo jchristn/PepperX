@@ -9,7 +9,7 @@ Benchmark scripts. Results, with the commit, images, and host they ran on, go to
 | `warden.sh` | `archive/WARDEN_PLAN.md` W19: what Warden costs, on the running Warden stack (`docker/compose.warden.yaml`) |
 | `s3.sh` | `S3_IMPROVEMENTS_PLAN.md` S27: the S3 endpoint before and after the S3 plan, direct to a node and through Warden |
 | `scripts.sh` | `archive/EVAL_SUPPORT_PLAN.md` E13: Lua scripts against Redis, and what scripting costs everybody else. One command for the whole pass |
-| `files.sh` | `FILE_PROTOCOLS_PLAN.md` FP17: NFS and SMB on a node and through Warden, against S3 and a Linux knfsd, and what they cost everybody else. One command per arm |
+| `files.sh` | `archive/FILE_PROTOCOLS_PLAN.md` FP17: NFS and SMB on a node and through Warden, against S3 and a Linux knfsd, and what they cost everybody else. One command per arm |
 
 ## Warden (W19)
 
@@ -304,7 +304,7 @@ None yet. The pass needs a quiet machine.
 ## Files (FP17)
 
 `files.sh` measures NFS and SMB. Each arm is one command and answers its own hypotheses, which are fixed in
-`FILE_PROTOCOLS_PLAN.md` (Performance targets).
+`archive/FILE_PROTOCOLS_PLAN.md` (Performance targets).
 
 ```bash
 bench/files.sh sequential            # the full measurement, on a quiet machine

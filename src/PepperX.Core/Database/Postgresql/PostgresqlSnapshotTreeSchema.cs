@@ -3,7 +3,7 @@ namespace PepperX.Core.Database.Postgresql
     using System.Collections.Generic;
 
     /// <summary>
-    /// Migration 44 (FILE_PROTOCOLS_PLAN.md FP25): what a file client needs to browse a snapshot. The folders of a snapshot with
+    /// Migration 44 (archive/FILE_PROTOCOLS_PLAN.md FP25): what a file client needs to browse a snapshot. The folders of a snapshot with
     /// their object IDs, so that a live folder finds itself in a snapshot under the name it had then, and an index that finds an
     /// entry by the hash of its key, which is what a file handle of a snapshot carries.
     /// </summary>

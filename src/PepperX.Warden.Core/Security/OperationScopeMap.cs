@@ -744,7 +744,7 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("POST", c + "/versions/enumerate", Authorized("ObjectVersionEnumerate", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("POST", c + "/object/restore", Authorized("ObjectVersionRestore", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container")));
 
-            // The node filesystem API (FILE_PROTOCOLS_PLAN.md FP6, design/files/DX.md): reads are Object:Read, creating a name is
+            // The node filesystem API (archive/FILE_PROTOCOLS_PLAN.md FP6, design/files/DX.md): reads are Object:Read, creating a name is
             // Object:Create, changing bytes, attributes, or a name is Object:Update, removing a name is Object:Delete, as are
             // reading and stopping a delete of several (FP28). The
             // protocol state routes are Warden's own (it keeps the NFS and SMB state it hosts there) and refused to tenants.
@@ -811,7 +811,7 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/object", Authorized("SnapshotObjectRead", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("HEAD", c + "/snapshots/{snapshot}/object", Authorized("SnapshotObjectHead", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/object/metadata", Authorized("SnapshotObjectReadMetadata", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));
-            // Snapshots as folders and files (FILE_PROTOCOLS_PLAN.md FP25); also what Warden's own NFS and SMB servers read.
+            // Snapshots as folders and files (archive/FILE_PROTOCOLS_PLAN.md FP25); also what Warden's own NFS and SMB servers read.
             r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/fs/entry", Authorized("SnapshotFileRead", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/fs/entries", Authorized("SnapshotFileList", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/fs/data", Authorized("SnapshotFileDataRead", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));

@@ -1,7 +1,7 @@
 # NFS through Warden
 
 PepperX.Warden serves a tenant's containers over NFSv3, NFSv4.0, v4.1, and v4.2, with authentication, roles, and audit
-(FILE_PROTOCOLS_PLAN.md FP9). It hosts the [OpenNFS](https://github.com/jchristn/OpenNFS) 0.4.0 server itself and reaches
+(archive/FILE_PROTOCOLS_PLAN.md FP9). It hosts the [OpenNFS](https://github.com/jchristn/OpenNFS) 0.4.0 server itself and reaches
 files through the nodes' [filesystem API](FILESYSTEM_API.md). NFS on a node, without Warden, is in [NFS.md](NFS.md),
 and [FILES.md](FILES.md#through-warden) has the steps for the Docker stack.
 

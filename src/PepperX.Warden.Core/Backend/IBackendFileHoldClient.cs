@@ -6,7 +6,7 @@ namespace PepperX.Warden.Core.Backend
     using PepperX.Core.Models;
 
     /// <summary>
-    /// The open files and locks of NFS and SMB clients on the nodes (FILE_PROTOCOLS_PLAN.md FP16.6).
+    /// The open files and locks of NFS and SMB clients on the nodes (archive/FILE_PROTOCOLS_PLAN.md FP16.6).
     /// </summary>
     public interface IBackendFileHoldClient
     {

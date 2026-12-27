@@ -62,7 +62,7 @@ namespace PepperX.Core.Enums
         /// </summary>
         Piece,
         /// <summary>
-        /// FILE_PROTOCOLS_PLAN.md F26: the current version of an object whose last name was removed while a file client held it
+        /// archive/FILE_PROTOCOLS_PLAN.md F26: the current version of an object whose last name was removed while a file client held it
         /// open. It has no name, so it is invisible to every key-based read, listing, search, <c>SCAN</c>, version listing, and
         /// counter, exactly like <see cref="Deleting"/>; it stays readable and writable by its object ID through the open handles
         /// and keeps its content (pieces, extents) until the last handle closes or the owning controller's lease lapses, when the

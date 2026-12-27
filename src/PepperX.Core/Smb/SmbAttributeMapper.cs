@@ -7,7 +7,7 @@ namespace PepperX.Core.Smb
     using ProtocolFileAttributes = OpenCIFS.Protocol.FileAttributes;
 
     /// <summary>
-    /// Windows attributes and times of an SMB file mapped to the object's attributes (FILE_PROTOCOLS_PLAN.md FP8.3, F11).
+    /// Windows attributes and times of an SMB file mapped to the object's attributes (archive/FILE_PROTOCOLS_PLAN.md FP8.3, F11).
     /// PepperX keeps the seven Windows attribute bits SMB clients set (ReadOnly, Hidden, System, Archive, Temporary, Offline,
     /// NotContentIndexed) with the bit values of [MS-FSCC] 2.6, so the mapping is the identity on those bits. Times: creation
     /// is the object's birth time, last access its access time, last write its modification time, and change its change

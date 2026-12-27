@@ -1,5 +1,5 @@
 /**
- * Open files and locks (FILE_PROTOCOLS_PLAN.md FP16.6): what NFS and SMB clients hold, as the page shows it, and the
+ * Open files and locks (archive/FILE_PROTOCOLS_PLAN.md FP16.6): what NFS and SMB clients hold, as the page shows it, and the
  * request that releases it. Warden's management API answers in camelCase; `toFileHold` and `toReleaseResult` turn either
  * form into the node's.
  */

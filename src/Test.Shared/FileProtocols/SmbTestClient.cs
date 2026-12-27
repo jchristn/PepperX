@@ -8,7 +8,7 @@ namespace Test.Shared.FileProtocols
 
     /// <summary>
     /// One SMB client connection to a PepperX SMB listener with one share connected, for the SMB suites
-    /// (FILE_PROTOCOLS_PLAN.md FP8.5). <see cref="Share"/> is the library's path-level facade; <see cref="Connection"/> and
+    /// (archive/FILE_PROTOCOLS_PLAN.md FP8.5). <see cref="Share"/> is the library's path-level facade; <see cref="Connection"/> and
     /// <see cref="Tree"/> are the request-level client for opens with share modes, oplocks, leases, and writes at offsets.
     /// </summary>
     public sealed class SmbTestClient : IAsyncDisposable

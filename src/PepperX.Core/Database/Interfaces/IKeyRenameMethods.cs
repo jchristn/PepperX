@@ -6,7 +6,7 @@ namespace PepperX.Core.Database.Interfaces
     using PepperX.Core.Models;
 
     /// <summary>
-    /// The keys the 0.7.0 migration renamed (FILE_PROTOCOLS_PLAN.md F20).
+    /// The keys the 0.7.0 migration renamed (archive/FILE_PROTOCOLS_PLAN.md F20).
     /// </summary>
     public interface IKeyRenameMethods
     {

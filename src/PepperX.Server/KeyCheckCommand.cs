@@ -12,7 +12,7 @@ namespace PepperX.Server
 
     /// <summary>
     /// <c>pepperx check-keys [--container NAME] [--format text|csv] [--settings FILE]</c>: prints what the 0.7.0 migration
-    /// would rename because a key cannot be a file path (FILE_PROTOCOLS_PLAN.md F20), and changes nothing. It reads a 0.6.x
+    /// would rename because a key cannot be a file path (archive/FILE_PROTOCOLS_PLAN.md F20), and changes nothing. It reads a 0.6.x
     /// database as well as a migrated one. Exit codes: 0 nothing would be renamed, 3 something would, 1 refused.
     /// </summary>
     public sealed class KeyCheckCommand

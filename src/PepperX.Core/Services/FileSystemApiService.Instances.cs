@@ -21,7 +21,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Telemetry;
 
     /// <summary>
-    /// File protocol state of servers outside the cluster (FILE_PROTOCOLS_PLAN.md FP9.8, FP10.6): Warden's NFS and SMB servers keep
+    /// File protocol state of servers outside the cluster (archive/FILE_PROTOCOLS_PLAN.md FP9.8, FP10.6): Warden's NFS and SMB servers keep
     /// their opens, locks, share modes, and pending deletes here, in the same state the controllers' own servers use. Each such
     /// server is an instance with a lease and a token; it can change only what it holds itself.
     /// </summary>

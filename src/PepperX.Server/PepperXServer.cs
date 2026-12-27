@@ -178,19 +178,19 @@ namespace PepperX.Server
         public BackupService? Backups { get; private set; }
 
         /// <summary>
-        /// File protocol state (FILE_PROTOCOLS_PLAN.md FP5): the NFS and SMB state stores, shared by every controller in Durable
+        /// File protocol state (archive/FILE_PROTOCOLS_PLAN.md FP5): the NFS and SMB state stores, shared by every controller in Durable
         /// mode. Null until started.
         /// </summary>
         public FileStateService? FileState { get; private set; }
 
         /// <summary>
-        /// Open handles by object ID and unlink while open (FILE_PROTOCOLS_PLAN.md F26): the API the NFS and SMB hosts call when
+        /// Open handles by object ID and unlink while open (archive/FILE_PROTOCOLS_PLAN.md F26): the API the NFS and SMB hosts call when
         /// they open and close objects, and the deferred-delete reaper. Null until started.
         /// </summary>
         public FsHandleService? FileHandles { get; private set; }
 
         /// <summary>
-        /// The file data path (FILE_PROTOCOLS_PLAN.md FP2): range reads and writes by object ID, the write-back buffer, and
+        /// The file data path (archive/FILE_PROTOCOLS_PLAN.md FP2): range reads and writes by object ID, the write-back buffer, and
         /// commits. The NFS and SMB frontends write through it. Null until started.
         /// </summary>
         public FileDataService? FileData
@@ -202,7 +202,7 @@ namespace PepperX.Server
         }
 
         /// <summary>
-        /// The background compactor of piece lists (FILE_PROTOCOLS_PLAN.md FP2.5). Null until started.
+        /// The background compactor of piece lists (archive/FILE_PROTOCOLS_PLAN.md FP2.5). Null until started.
         /// </summary>
         public FileCompactionService? Compactor
         {
@@ -213,19 +213,19 @@ namespace PepperX.Server
         }
 
         /// <summary>
-        /// Namespace operations by path (FILE_PROTOCOLS_PLAN.md FP3.5 to FP3.8): create, link, remove, rename, setattr, and
+        /// Namespace operations by path (archive/FILE_PROTOCOLS_PLAN.md FP3.5 to FP3.8): create, link, remove, rename, setattr, and
         /// readdir over the entry tree, as the file protocols see it. Null until started.
         /// </summary>
         public FsNamespaceService? Namespace { get; private set; }
 
         /// <summary>
-        /// The node filesystem API (FILE_PROTOCOLS_PLAN.md FP6) over the namespace (FP3), the file data path (FP2), and the
+        /// The node filesystem API (archive/FILE_PROTOCOLS_PLAN.md FP6) over the namespace (FP3), the file data path (FP2), and the
         /// protocol state (FP5). Null before start.
         /// </summary>
         public FileSystemApiService? FileSystem { get; private set; }
 
         /// <summary>
-        /// NFS exports (FILE_PROTOCOLS_PLAN.md FP7), managed whether or not this node serves NFS. Null before start.
+        /// NFS exports (archive/FILE_PROTOCOLS_PLAN.md FP7), managed whether or not this node serves NFS. Null before start.
         /// </summary>
         public NfsExportService? NfsExports { get; private set; }
 
@@ -235,7 +235,7 @@ namespace PepperX.Server
         public NfsFrontend? Nfs { get; private set; }
 
         /// <summary>
-        /// SMB accounts (FILE_PROTOCOLS_PLAN.md FP8.2, F9): settings accounts and API accounts. Null before start, and when the
+        /// SMB accounts (archive/FILE_PROTOCOLS_PLAN.md FP8.2, F9): settings accounts and API accounts. Null before start, and when the
         /// metadata driver keeps no SMB records.
         /// </summary>
         public SmbAccountService? SmbAccounts { get; private set; }

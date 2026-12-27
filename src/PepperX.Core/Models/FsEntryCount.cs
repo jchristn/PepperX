@@ -1,7 +1,7 @@
 namespace PepperX.Core.Models
 {
     /// <summary>
-    /// How many names a folder has (FILE_PROTOCOLS_PLAN.md FP6.7).
+    /// How many names a folder has (archive/FILE_PROTOCOLS_PLAN.md FP6.7).
     /// </summary>
     public class FsEntryCount
     {

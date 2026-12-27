@@ -1,5 +1,5 @@
 /**
- * Settings, SMB section (FILE_PROTOCOLS_PLAN.md FP8.4, design/files/UX.md "Settings", `#smb-settings`): the SMB listener
+ * Settings, SMB section (archive/FILE_PROTOCOLS_PLAN.md FP8.4, design/files/UX.md "Settings", `#smb-settings`): the SMB listener
  * (on or off, port, lowest and highest dialect, server name, connection limit) and guest and account rules. Each field
  * says whether it applies at once or at the next start, as the S3 card does; validation matches the server's, which
  * checks again. The listener address, the account key, and the accounts from pepperx.json are shown for reference.

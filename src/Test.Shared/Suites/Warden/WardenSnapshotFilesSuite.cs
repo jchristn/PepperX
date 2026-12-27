@@ -27,7 +27,7 @@ namespace Test.Shared.Suites.Warden
     using Touchstone.Core;
 
     /// <summary>
-    /// Snapshots for file clients through Warden (FILE_PROTOCOLS_PLAN.md FP25): <c>.snapshot</c> over NFS, previous versions over SMB,
+    /// Snapshots for file clients through Warden (archive/FILE_PROTOCOLS_PLAN.md FP25): <c>.snapshot</c> over NFS, previous versions over SMB,
     /// and the node routes they read, with the same tenant, container, and role checks as the live tree. The NFS cases need TLS 1.3:
     /// on macOS run tests/files/warden-nfs/run-suite-in-linux.sh WardenSnapshotFiles.
     /// </summary>

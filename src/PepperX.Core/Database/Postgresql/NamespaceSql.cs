@@ -3,7 +3,7 @@ namespace PepperX.Core.Database.Postgresql
     using System;
 
     /// <summary>
-    /// SQL fragments that name an object by key through the entry tree (FILE_PROTOCOLS_PLAN.md FP3.1, FP3.2). A key is never
+    /// SQL fragments that name an object by key through the entry tree (archive/FILE_PROTOCOLS_PLAN.md FP3.1, FP3.2). A key is never
     /// matched against <c>extents.object_key</c>, which holds the key a row was written under (OQ3): it is resolved to an object
     /// ID, and the object's rows are found by ID. Thread safe (constants only).
     /// </summary>

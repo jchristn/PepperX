@@ -16,7 +16,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Telemetry;
 
     /// <summary>
-    /// Content commits through the unified storage model (FILE_PROTOCOLS_PLAN.md FP1.3): a write of a byte range, a change
+    /// Content commits through the unified storage model (archive/FILE_PROTOCOLS_PLAN.md FP1.3): a write of a byte range, a change
     /// of size, and a small whole write that may be stored inline. Each commit is one new version row (copy on write) whose
     /// content is inline bytes or a piece list over immutable extents; earlier extents are referenced, never copied. The
     /// whole-object write paths do not come here and keep the single-extent fast path (FP1.2).
@@ -100,7 +100,7 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
-        /// Change an object's file attributes in place (FILE_PROTOCOLS_PLAN.md FP1.6): any of mode, owner, group, access and
+        /// Change an object's file attributes in place (archive/FILE_PROTOCOLS_PLAN.md FP1.6): any of mode, owner, group, access and
         /// modification times, and Windows attributes; the change time becomes now. The content, ETag, and version ID stay,
         /// and a rebuild keeps the change.
         /// </summary>
@@ -176,7 +176,7 @@ namespace PepperX.Core.Services
         #region Private-Methods
 
         /// <summary>
-        /// Announce a change to a name that no write of content made (FILE_PROTOCOLS_PLAN.md FP4.4): a hard link gives an object
+        /// Announce a change to a name that no write of content made (archive/FILE_PROTOCOLS_PLAN.md FP4.4): a hard link gives an object
         /// one more key (<c>Written</c>, created), and removing one of an object's names takes a key away (<c>Deleted</c>) while
         /// the object lives on under its other names.
         /// </summary>
@@ -192,7 +192,7 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
-        /// Commit a change to an object named by its ID (FILE_PROTOCOLS_PLAN.md FP2.1): the file data path's entry point. The
+        /// Commit a change to an object named by its ID (archive/FILE_PROTOCOLS_PLAN.md FP2.1): the file data path's entry point. The
         /// object's current row is found by its ID on each attempt, so the change lands on the object wherever its key is.
         /// </summary>
         /// <param name="objectId">Object ID.</param>

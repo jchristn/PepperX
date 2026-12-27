@@ -24,7 +24,7 @@ namespace Test.Shared.Suites.Warden
     using Touchstone.Core;
 
     /// <summary>
-    /// Warden's SMB data plane (FILE_PROTOCOLS_PLAN.md FP10) with the OpenCIFS client: sign-in, tenant policy, RBAC, isolation,
+    /// Warden's SMB data plane (archive/FILE_PROTOCOLS_PLAN.md FP10) with the OpenCIFS client: sign-in, tenant policy, RBAC, isolation,
     /// share modes and locks, and what is audited.
     /// </summary>
     public static class WardenSmbSuite

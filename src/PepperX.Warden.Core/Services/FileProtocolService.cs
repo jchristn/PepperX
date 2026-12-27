@@ -12,7 +12,7 @@ namespace PepperX.Warden.Core.Services
     using PepperX.Warden.Core.Security;
 
     /// <summary>
-    /// Tenant file-protocol settings (FILE_PROTOCOLS_PLAN.md F7, F8, FP9.2b, FP10.2c): reads them with the system's limits, applies a
+    /// Tenant file-protocol settings (archive/FILE_PROTOCOLS_PLAN.md F7, F8, FP9.2b, FP10.2c): reads them with the system's limits, applies a
     /// tenant administrator's change after checking it against those limits, and answers the data planes with the settings
     /// in force. In-force settings are cached per tenant and dropped when the tenant's authorization version moves (every
     /// write publishes it), so every replica follows a change within one version poll. Thread-safe.

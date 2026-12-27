@@ -5,7 +5,7 @@ namespace PepperX.Core.Jobs
     using PepperX.Core.Models;
 
     /// <summary>
-    /// A registered loop's link to the <see cref="LivenessRegistry"/> (FILE_PROTOCOLS_PLAN.md F27): <see cref="Tick"/> after each
+    /// A registered loop's link to the <see cref="LivenessRegistry"/> (archive/FILE_PROTOCOLS_PLAN.md F27): <see cref="Tick"/> after each
     /// pass that succeeded, <see cref="Fail"/> after one that did not, dispose when the loop stops. Thread-safe.
     /// </summary>
     public sealed class LivenessHandle : IDisposable

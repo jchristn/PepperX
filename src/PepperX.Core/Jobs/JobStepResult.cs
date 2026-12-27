@@ -5,7 +5,7 @@ namespace PepperX.Core.Jobs
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// The outcome of one step of a job handler (FILE_PROTOCOLS_PLAN.md F27).
+    /// The outcome of one step of a job handler (archive/FILE_PROTOCOLS_PLAN.md F27).
     /// </summary>
     public sealed class JobStepResult
     {

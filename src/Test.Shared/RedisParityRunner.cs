@@ -81,7 +81,7 @@ namespace Test.Shared
 
         /// <summary>
         /// The skip reason of a parity case that is a known incompatibility: it names a key form PepperX refuses on
-        /// purpose, because since 0.7.0 every key is a file path (FILE_PROTOCOLS_PLAN.md F15; see the "Keys that are
+        /// purpose, because since 0.7.0 every key is a file path (archive/FILE_PROTOCOLS_PLAN.md F15; see the "Keys that are
         /// not file paths" section of docs/RESP_COMPATIBILITY.md). Redis accepts the key, PepperX answers
         /// <c>ERR invalid key '&lt;key&gt;': &lt;reason&gt;</c>, so the replies cannot agree.
         /// </summary>

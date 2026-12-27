@@ -10,7 +10,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Models;
 
     /// <summary>
-    /// Truncate, extend, holes, and the NFSv4.2 space operations (FILE_PROTOCOLS_PLAN.md FP2.4) over pieces: a smaller size drops
+    /// Truncate, extend, holes, and the NFSv4.2 space operations (archive/FILE_PROTOCOLS_PLAN.md FP2.4) over pieces: a smaller size drops
     /// the pieces past it and trims the last one, a larger size adds a hole, <c>DEALLOCATE</c> punches a hole, <c>ALLOCATE</c>
     /// grows the size, and <c>SEEK</c> finds data and holes in the piece list and this controller's buffered writes.
     /// </summary>

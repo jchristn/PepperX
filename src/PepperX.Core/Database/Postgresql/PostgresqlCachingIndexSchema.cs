@@ -3,7 +3,7 @@ namespace PepperX.Core.Database.Postgresql
     using System.Collections.Generic;
 
     /// <summary>
-    /// Migration 49 (FILE_PROTOCOLS_PLAN.md FP13): the containers with caching grants of a protocol, found by one index probe each.
+    /// Migration 49 (archive/FILE_PROTOCOLS_PLAN.md FP13): the containers with caching grants of a protocol, found by one index probe each.
     /// Additive; moves no data.
     /// </summary>
     internal static class PostgresqlCachingIndexSchema

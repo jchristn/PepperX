@@ -15,7 +15,7 @@ namespace PepperX.Core.FileState
     using SyslogLogging;
 
     /// <summary>
-    /// <see cref="IOpenCifsSharedStateStore"/> on PostgreSQL (FILE_PROTOCOLS_PLAN.md F11, FP5.3): one versioned record per SMB
+    /// <see cref="IOpenCifsSharedStateStore"/> on PostgreSQL (archive/FILE_PROTOCOLS_PLAN.md F11, FP5.3): one versioned record per SMB
     /// file (<c>fs_smb_files</c>) with its opens (<c>fs_opens</c>), share reservations (<c>fs_share_reservations</c>), oplocks and
     /// leases (<c>fs_caching_grants</c>), and byte-range locks (<c>fs_locks</c>), replaced by compare-and-swap under the file's
     /// advisory lock; instance leases in <c>fs_state_instances</c>; break requests delivered to the owning controller through

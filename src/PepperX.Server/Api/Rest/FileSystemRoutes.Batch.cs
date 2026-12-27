@@ -13,7 +13,7 @@ namespace PepperX.Server.Api.Rest
     using WatsonWebserver.Core.OpenApi;
 
     /// <summary>
-    /// The routes that take several files and folders at once (FILE_PROTOCOLS_PLAN.md FP28): delete them with everything in them, and
+    /// The routes that take several files and folders at once (archive/FILE_PROTOCOLS_PLAN.md FP28): delete them with everything in them, and
     /// read them as one zip archive.
     /// </summary>
     public sealed partial class FileSystemRoutes

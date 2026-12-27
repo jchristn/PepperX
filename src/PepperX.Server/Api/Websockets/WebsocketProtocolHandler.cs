@@ -70,7 +70,7 @@ namespace PepperX.Server.Api.Websockets
         public NfsExportService? NfsExports { get; set; } = null;
 
         /// <summary>
-        /// SMB shares for the SmbShare operations (FILE_PROTOCOLS_PLAN.md FP8.2), or null where SMB records are not kept.
+        /// SMB shares for the SmbShare operations (archive/FILE_PROTOCOLS_PLAN.md FP8.2), or null where SMB records are not kept.
         /// </summary>
         public PepperX.Core.Smb.SmbShareService? SmbShares { get; set; } = null;
 

@@ -13,7 +13,7 @@ namespace PepperX.Core.FileState
     using PepperX.Core.Services;
 
     /// <summary>
-    /// <see cref="IClusterNfsStateStore"/> for Memory mode (FILE_PROTOCOLS_PLAN.md F6): the OpenNFS
+    /// <see cref="IClusterNfsStateStore"/> for Memory mode (archive/FILE_PROTOCOLS_PLAN.md F6): the OpenNFS
     /// <see cref="InMemoryNfsStateStore"/>, plus the instance leases and delegation recall requests that the library store does
     /// not keep. State lasts as long as the process; there is one node, so nothing is shared.
     /// </summary>

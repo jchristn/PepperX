@@ -1,4 +1,4 @@
-# The walkthroughs of docs/MULTIPROTOCOL_STORAGE_LAYOUT.md (FILE_PROTOCOLS_PLAN.md FP26): Python clients for every
+# The walkthroughs of docs/MULTIPROTOCOL_STORAGE_LAYOUT.md (archive/FILE_PROTOCOLS_PLAN.md FP26): Python clients for every
 # protocol. Build with tests/files/storage-layout as the context (run.sh does).
 FROM python:3.13-slim-bookworm
 

@@ -20,7 +20,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// The feature jobs (FILE_PROTOCOLS_PLAN.md FP27.7): each kind is killed at every point of its work that leaves a distinct state
+    /// The feature jobs (archive/FILE_PROTOCOLS_PLAN.md FP27.7): each kind is killed at every point of its work that leaves a distinct state
     /// behind, taken over by a second controller on the same database and storage, and must have exactly the intended effect. The
     /// killed controller's step is then let go on, as a paused process does, and must change nothing. Cancel, retry, and Memory
     /// mode are covered beside it.

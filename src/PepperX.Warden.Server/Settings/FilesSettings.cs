@@ -5,7 +5,7 @@ namespace PepperX.Warden.Server.Settings
     using PepperX.Warden.Core.Enums;
 
     /// <summary>
-    /// File protocols through Warden, system-wide (FILE_PROTOCOLS_PLAN.md "Settings", F7, F10): which NFS and SMB
+    /// File protocols through Warden, system-wide (archive/FILE_PROTOCOLS_PLAN.md "Settings", F7, F10): which NFS and SMB
     /// authentication methods tenant administrators may turn on, whether mode bits are checked, and the range POSIX ids are allocated from.
     /// Each tenant then decides for itself, within these limits, on its File protocols page. Live.
     /// </summary>

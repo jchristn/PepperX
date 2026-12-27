@@ -13,7 +13,7 @@ namespace PepperX.Core.Services
 
     /// <summary>
     /// Moves the modification and change times of a folder when the object protocols (S3, REST, RESP, WebSockets, MCP) add or
-    /// remove a name in it (FILE_PROTOCOLS_PLAN.md FP12.2). NFS clients compare a folder's change attribute, and SMB clients its
+    /// remove a name in it (archive/FILE_PROTOCOLS_PLAN.md FP12.2). NFS clients compare a folder's change attribute, and SMB clients its
     /// times, to decide whether a cached listing still holds. The filesystem operations move the times themselves, before they
     /// answer; here it happens within <see cref="FlushInterval"/> after the change, once per folder however many names changed,
     /// so that writing many objects to one folder does not write its row as often. Thread-safe.

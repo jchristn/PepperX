@@ -28,7 +28,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// Telemetry and analytics of the file protocols (FILE_PROTOCOLS_PLAN.md FP14): the metric and span of each NFS and SMB
+    /// Telemetry and analytics of the file protocols (archive/FILE_PROTOCOLS_PLAN.md FP14): the metric and span of each NFS and SMB
     /// operation, write amplification, conflicts, grace periods, recalls, the state gauges, bounded labels, and the analytics
     /// series both protocols record.
     /// </summary>

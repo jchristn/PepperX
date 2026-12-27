@@ -1,7 +1,7 @@
 namespace PepperX.Warden.Core.Database.Mysql.Queries
 {
     /// <summary>
-    /// Mysql SQL for <c>clientcertificates</c> (FILE_PROTOCOLS_PLAN.md FP9). Parameters are named after columns.
+    /// Mysql SQL for <c>clientcertificates</c> (archive/FILE_PROTOCOLS_PLAN.md FP9). Parameters are named after columns.
     /// </summary>
     public static class MysqlClientCertificateQueries
     {

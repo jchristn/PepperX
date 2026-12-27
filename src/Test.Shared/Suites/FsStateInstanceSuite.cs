@@ -17,7 +17,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// File protocol state of servers outside the cluster (FILE_PROTOCOLS_PLAN.md FP9.8, FP10.6): registration, tokens, and
+    /// File protocol state of servers outside the cluster (archive/FILE_PROTOCOLS_PLAN.md FP9.8, FP10.6): registration, tokens, and
     /// fencing over REST; order of late requests; restart and grace; and locks and share modes between NFS and SMB, whichever
     /// server holds them.
     /// </summary>

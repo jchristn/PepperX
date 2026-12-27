@@ -16,7 +16,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// FILE_PROTOCOLS_PLAN.md FP4.9: what a file change, a snapshot, a rollback, a clone, and a backup must not lose: the freeform
+    /// archive/FILE_PROTOCOLS_PLAN.md FP4.9: what a file change, a snapshot, a rollback, a clone, and a backup must not lose: the freeform
     /// metadata object and every name of a hard-linked file. Runs on the Durable target and, retargeted, on Memory.
     /// </summary>
     public static class FsRoundTripSuite

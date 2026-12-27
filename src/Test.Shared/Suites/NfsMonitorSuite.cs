@@ -19,7 +19,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// The NFSv3 clients a server tells that it lost their locks (FILE_PROTOCOLS_PLAN.md L12): their records and what they are still to
+    /// The NFSv3 clients a server tells that it lost their locks (archive/FILE_PROTOCOLS_PLAN.md L12): their records and what they are still to
     /// be told, in every store and through every wrapper of one, and that one server alone tells each client.
     /// </summary>
     public static class NfsMonitorSuite

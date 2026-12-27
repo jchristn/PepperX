@@ -3,7 +3,7 @@ namespace PepperX.Core.Database.Postgresql
     using System.Collections.Generic;
 
     /// <summary>
-    /// Migration 30: unlink while open (FILE_PROTOCOLS_PLAN.md F26, FP3.11). An object whose last name goes while a file client
+    /// Migration 30: unlink while open (archive/FILE_PROTOCOLS_PLAN.md F26, FP3.11). An object whose last name goes while a file client
     /// holds it open moves to the state <c>Unlinked</c>, which no key-based reader selects, and gets a row in
     /// <c>fs_deferred_deletes</c>, keyed by object ID, until the deferred-delete reaper frees it. Open handles are the rows of
     /// <c>fs_opens</c> that name the object (migration 25), on any controller and of any protocol. Every statement is idempotent.

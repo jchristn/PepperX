@@ -10,7 +10,7 @@ namespace PepperX.Core.Jobs.Handlers
     using PepperX.Core.Settings;
 
     /// <summary>
-    /// The <c>Rename</c> kind (FILE_PROTOCOLS_PLAN.md F25, F27): rewrites the stored keys under a renamed folder, in byte order of
+    /// The <c>Rename</c> kind (archive/FILE_PROTOCOLS_PLAN.md F25, F27): rewrites the stored keys under a renamed folder, in byte order of
     /// the key relative to the folder, <c>Files.RenameBatchKeys</c> names at a time. A rename of a folder with names under it
     /// creates the job in the rename's transaction (the database does); each step is one batch, which rewrites the keys,
     /// advances the cursor, and counts its progress in one transaction fenced by the lease epoch. Its payload has the old and

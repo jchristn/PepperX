@@ -1,7 +1,7 @@
 namespace PepperX.Core.Enums
 {
     /// <summary>
-    /// Why a key cannot be a file path (FILE_PROTOCOLS_PLAN.md F15). Every protocol refuses such a key at write.
+    /// Why a key cannot be a file path (archive/FILE_PROTOCOLS_PLAN.md F15). Every protocol refuses such a key at write.
     /// </summary>
     public enum InvalidKeyReasonEnum
     {

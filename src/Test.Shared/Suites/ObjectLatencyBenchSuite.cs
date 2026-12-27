@@ -16,7 +16,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// Latency measurements of the object hot path (FILE_PROTOCOLS_PLAN.md H-F5): PUT, GET, and a stored-key listing, p50 and p95,
+    /// Latency measurements of the object hot path (archive/FILE_PROTOCOLS_PLAN.md H-F5): PUT, GET, and a stored-key listing, p50 and p95,
     /// through the services a protocol calls. Runs only when <c>PEPPERX_BENCH</c> is set (it measures, it does not assert); the
     /// results go to standard output and to the file <c>PEPPERX_BENCH_OUT</c> names, if any.
     /// </summary>

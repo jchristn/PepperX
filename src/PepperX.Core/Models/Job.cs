@@ -5,7 +5,7 @@ namespace PepperX.Core.Models
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// A unit of background work that outlives the request that started it (FILE_PROTOCOLS_PLAN.md F27): one row of the cluster's
+    /// A unit of background work that outlives the request that started it (archive/FILE_PROTOCOLS_PLAN.md F27): one row of the cluster's
     /// job table, whatever its kind. Folder renames, deferred deletes, scheduled passes, and the storage jobs that keep data
     /// protected are all jobs.
     /// </summary>

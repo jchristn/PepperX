@@ -9,7 +9,7 @@ namespace PepperX.Core.Jobs
     using PepperX.Core.Models;
 
     /// <summary>
-    /// The lease of the job step that is running, carried with its execution context (FILE_PROTOCOLS_PLAN.md F27). A transaction
+    /// The lease of the job step that is running, carried with its execution context (archive/FILE_PROTOCOLS_PLAN.md F27). A transaction
     /// that writes user data checks it before it commits: the job row is locked for share, so a takeover waits for the commit, and
     /// a controller that lost the job (paused past its lease) rolls back instead of writing after its successor. Outside a job
     /// there is no fence and the check costs nothing.

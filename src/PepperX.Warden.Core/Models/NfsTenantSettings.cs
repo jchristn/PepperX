@@ -5,7 +5,7 @@ namespace PepperX.Warden.Core.Models
     using PepperX.Warden.Core.Enums;
 
     /// <summary>
-    /// Whether a tenant offers NFS through Warden and how its clients authenticate (FILE_PROTOCOLS_PLAN.md F7, FP9.2b). Every
+    /// Whether a tenant offers NFS through Warden and how its clients authenticate (archive/FILE_PROTOCOLS_PLAN.md F7, FP9.2b). Every
     /// field starts off: a new tenant offers no NFS until its administrator turns it on. AUTH_SYS alone is never accepted.
     /// </summary>
     public class NfsTenantSettings

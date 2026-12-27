@@ -9,7 +9,7 @@ namespace PepperX.Server.Api.Rest
     using WatsonWebserver.Core.OpenApi;
 
     /// <summary>
-    /// SMB shares and accounts of the controllers (FILE_PROTOCOLS_PLAN.md FP8.2, design/files/DX.md): <c>/v1.0/admin/smb/shares</c>
+    /// SMB shares and accounts of the controllers (archive/FILE_PROTOCOLS_PLAN.md FP8.2, design/files/DX.md): <c>/v1.0/admin/smb/shares</c>
     /// and <c>/v1.0/admin/smb/accounts</c>. They work whether or not <c>Smb.Enabled</c> is set; a change reaches this
     /// controller's listener at once and the other controllers within a third of <c>Files.LockLeaseSeconds</c>.
     /// </summary>
@@ -74,7 +74,7 @@ namespace PepperX.Server.Api.Rest
         public static void RegisterOpenApi(OpenApiSettings api)
         {
             ArgumentNullException.ThrowIfNull(api);
-            api.Tags.Add(new OpenApiTag { Name = Tag, Description = "SMB shares and accounts (FILE_PROTOCOLS_PLAN.md FP8)" });
+            api.Tags.Add(new OpenApiTag { Name = Tag, Description = "SMB shares and accounts" });
         }
 
         #endregion

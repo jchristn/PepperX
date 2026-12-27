@@ -1,5 +1,5 @@
 /**
- * File attributes in the copied object detail (FILE_PROTOCOLS_PLAN.md FP1.6): shown read-only when the metadata carries
+ * File attributes in the copied object detail (archive/FILE_PROTOCOLS_PLAN.md FP1.6): shown read-only when the metadata carries
  * a FileAttributes block, absent otherwise, and translated.
  */
 

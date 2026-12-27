@@ -1,5 +1,5 @@
 /**
- * SMB shares and accounts on this controller (FILE_PROTOCOLS_PLAN.md FP8, F9; design/files/UX.md "SMB shares" and "SMB
+ * SMB shares and accounts on this controller (archive/FILE_PROTOCOLS_PLAN.md FP8, F9; design/files/UX.md "SMB shares" and "SMB
  * accounts"): the values the server takes, the links other pages rely on, form drafts, validation that matches the
  * server's (which checks again), and the request bodies.
  *

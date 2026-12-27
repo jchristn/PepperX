@@ -182,7 +182,7 @@ namespace PepperX.Warden.Server.DataPlane
         }
 
         /// <summary>
-        /// Carry out what administrators order this instance to release (FILE_PROTOCOLS_PLAN.md FP16.6), until cancelled.
+        /// Carry out what administrators order this instance to release (archive/FILE_PROTOCOLS_PLAN.md FP16.6), until cancelled.
         /// </summary>
         /// <param name="release">Releases one open or lock; its answer is null when it is let go of, else why not.</param>
         /// <param name="token">Cancellation token.</param>

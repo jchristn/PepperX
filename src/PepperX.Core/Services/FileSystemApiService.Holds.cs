@@ -15,7 +15,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Telemetry;
 
     /// <summary>
-    /// The opens and locks clients hold, and their release by an administrator (FILE_PROTOCOLS_PLAN.md FP16.6). A client that vanished
+    /// The opens and locks clients hold, and their release by an administrator (archive/FILE_PROTOCOLS_PLAN.md FP16.6). A client that vanished
     /// keeps its NFSv3 locks, and behind some proxies its SMB opens, until somebody who knows that it is gone releases them.
     /// </summary>
     public sealed partial class FileSystemApiService

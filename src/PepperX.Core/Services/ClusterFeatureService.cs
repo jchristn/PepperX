@@ -12,7 +12,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Storage.Distributed;
 
     /// <summary>
-    /// Mixed-version safety for content forms (FILE_PROTOCOLS_PLAN.md FP1.7). Inline and multi-piece content is written only
+    /// Mixed-version safety for content forms (archive/FILE_PROTOCOLS_PLAN.md FP1.7). Inline and multi-piece content is written only
     /// once the cluster feature <see cref="Constants.FeatureContentForms"/> is on; it is turned on, for good, the first time
     /// every live controller reports <see cref="Constants.CapabilityContentForms"/> in its heartbeat and every storage node
     /// that is not retired reports a version no older than this one. Until then a write that needs it is refused with 409

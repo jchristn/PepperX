@@ -9,7 +9,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Settings;
 
     /// <summary>
-    /// Server-side copy and clone (FILE_PROTOCOLS_PLAN.md FP2.7): within a container the destination range names the source
+    /// Server-side copy and clone (archive/FILE_PROTOCOLS_PLAN.md FP2.7): within a container the destination range names the source
     /// range's pieces, so nothing is copied; across containers a copy moves the bytes and a clone is refused.
     /// </summary>
     public sealed partial class FileDataService

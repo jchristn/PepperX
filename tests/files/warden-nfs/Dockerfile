@@ -1,4 +1,4 @@
-# Linux kernel NFS client through Warden (FILE_PROTOCOLS_PLAN.md FP9.6): the .NET SDK (to build and run Warden and a
+# Linux kernel NFS client through Warden (archive/FILE_PROTOCOLS_PLAN.md FP9.6): the .NET SDK (to build and run Warden and a
 # node in process with the WardenNfsKernel suite), nfs-common and rpcbind (mount.nfs, statd for NFSv3 locks), iproute2
 # (the relay's network namespace), python3 (tls_relay.py, the lock check), and an MIT KDC with kinit. Runs privileged so it can mount and create
 # network namespaces. Build with tests/files/warden-nfs as the context (run.sh does).

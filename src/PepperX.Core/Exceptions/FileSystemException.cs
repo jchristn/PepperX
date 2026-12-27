@@ -5,7 +5,7 @@ namespace PepperX.Core.Exceptions
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// An error of the filesystem API (FILE_PROTOCOLS_PLAN.md FP6, design/files/DX.md "Errors") that carries a context for the
+    /// An error of the filesystem API (archive/FILE_PROTOCOLS_PLAN.md FP6, design/files/DX.md "Errors") that carries a context for the
     /// client: the missing part of a path, the existing object of a name, or the holder of a conflicting lock.
     /// </summary>
     public class FileSystemException : PepperXException

@@ -7,7 +7,7 @@ namespace PepperX.Server.Api
     using PepperX.Core.Models;
 
     /// <summary>
-    /// File attributes on REST and S3 requests and responses (FILE_PROTOCOLS_PLAN.md FP1.6, design/files/DX.md):
+    /// File attributes on REST and S3 requests and responses (archive/FILE_PROTOCOLS_PLAN.md FP1.6, design/files/DX.md):
     /// <c>x-pepperx-object-id</c>, <c>x-pepperx-file-mode</c>, <c>-uid</c>, <c>-gid</c>, <c>-mtime</c>, and
     /// <c>x-pepperx-change-counter</c>.
     /// </summary>

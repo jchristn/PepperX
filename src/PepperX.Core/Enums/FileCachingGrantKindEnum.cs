@@ -1,7 +1,7 @@
 namespace PepperX.Core.Enums
 {
     /// <summary>
-    /// The kind of a caching grant held in <c>fs_caching_grants</c> (FILE_PROTOCOLS_PLAN.md F11, FP13). Stored by name.
+    /// The kind of a caching grant held in <c>fs_caching_grants</c> (archive/FILE_PROTOCOLS_PLAN.md F11, FP13). Stored by name.
     /// </summary>
     public enum FileCachingGrantKindEnum
     {

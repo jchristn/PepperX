@@ -5,7 +5,7 @@ namespace PepperX.Core.Settings
     using System.Text.Json.Serialization;
 
     /// <summary>
-    /// NFS on a controller (FILE_PROTOCOLS_PLAN.md "Settings", design/files/DX.md "Settings: controller"). One listener serves
+    /// NFS on a controller (archive/FILE_PROTOCOLS_PLAN.md "Settings", design/files/DX.md "Settings: controller"). One listener serves
     /// NFSv3 and every enabled NFSv4 minor version (F4, F13); MOUNT and NLM listen on their own ports for NFSv3. Every field is
     /// clamped on assignment. Everything except <see cref="GracePeriodSeconds"/> and <see cref="SnapshotDirectory"/> is read when the controller starts.
     /// </summary>

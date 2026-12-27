@@ -10,7 +10,7 @@ namespace PepperX.Core.Events
 
     /// <summary>
     /// Every committed change of the cluster, one at a time, for a file protocol server on this controller
-    /// (FILE_PROTOCOLS_PLAN.md FP12). A change made through this controller arrives directly from the producer, with what the
+    /// (archive/FILE_PROTOCOLS_PLAN.md FP12). A change made through this controller arrives directly from the producer, with what the
     /// producer already did about it (<see cref="ChangeOrigin"/>), also when notifications are off; a change made through
     /// another controller arrives through the event bus's fan-out. The handler runs on the feed's own task, in order.
     /// </summary>

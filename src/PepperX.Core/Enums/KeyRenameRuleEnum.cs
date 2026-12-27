@@ -1,7 +1,7 @@
 namespace PepperX.Core.Enums
 {
     /// <summary>
-    /// Why the 0.7.0 migration renamed a key (FILE_PROTOCOLS_PLAN.md F20). The rule reported is the first that applied.
+    /// Why the 0.7.0 migration renamed a key (archive/FILE_PROTOCOLS_PLAN.md F20). The rule reported is the first that applied.
     /// </summary>
     public enum KeyRenameRuleEnum
     {

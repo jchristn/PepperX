@@ -8,7 +8,7 @@ namespace PepperX.Core.Models
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// A file or folder of a snapshot (FILE_PROTOCOLS_PLAN.md FP25). A snapshot never changes, so a node is the same whenever and
+    /// A file or folder of a snapshot (archive/FILE_PROTOCOLS_PLAN.md FP25). A snapshot never changes, so a node is the same whenever and
     /// wherever it is read.
     /// </summary>
     public sealed class SnapshotTreeNode

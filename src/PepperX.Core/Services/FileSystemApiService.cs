@@ -18,7 +18,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Settings;
 
     /// <summary>
-    /// The node filesystem API (FILE_PROTOCOLS_PLAN.md FP6, design/files/DX.md "Node filesystem API") over the namespace
+    /// The node filesystem API (archive/FILE_PROTOCOLS_PLAN.md FP6, design/files/DX.md "Node filesystem API") over the namespace
     /// (<see cref="FsNamespaceService"/>, FP3) and the file data path (<see cref="FileDataService"/>, FP2): objects addressed by
     /// ID, folders listed by page, names created, removed, renamed, and linked, bytes read and written by range, and the
     /// protocol state routes Warden uses (FP5). REST, WebSockets, and MCP share it, so every surface answers alike. This type

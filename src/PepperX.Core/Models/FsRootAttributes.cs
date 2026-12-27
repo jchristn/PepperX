@@ -3,7 +3,7 @@ namespace PepperX.Core.Models
     using System;
 
     /// <summary>
-    /// The attributes of a container's root folder that differ from the container's defaults (FILE_PROTOCOLS_PLAN.md FP3.12).
+    /// The attributes of a container's root folder that differ from the container's defaults (archive/FILE_PROTOCOLS_PLAN.md FP3.12).
     /// The root has no version row, so these are kept apart: a null property means the default (the container's default folder
     /// mode, owner, and group; Windows attributes 0; the container's creation time).
     /// </summary>

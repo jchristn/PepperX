@@ -12,7 +12,7 @@ namespace PepperX.Warden.Core.Services
     using PepperX.Warden.Core.Responses;
 
     /// <summary>
-    /// Client certificates registered on credentials (FILE_PROTOCOLS_PLAN.md FP9.2). An NFS client presenting a registered
+    /// Client certificates registered on credentials (archive/FILE_PROTOCOLS_PLAN.md FP9.2). An NFS client presenting a registered
     /// certificate over RPC-with-TLS acts as the credential. Registration pins the certificate by the SHA-256 of its DER
     /// bytes, so trust needs no certificate authority (one can be required as well with <c>DataPlane.Nfs.ClientCaPemFile</c>).
     /// Only public data is accepted and stored. Thread-safe.

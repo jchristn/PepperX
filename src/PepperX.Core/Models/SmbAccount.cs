@@ -5,7 +5,7 @@ namespace PepperX.Core.Models
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// An SMB account on this controller (FILE_PROTOCOLS_PLAN.md F9, design/files/DX.md "SMB accounts"). Neither the password
+    /// An SMB account on this controller (archive/FILE_PROTOCOLS_PLAN.md F9, design/files/DX.md "SMB accounts"). Neither the password
     /// nor its NT one-way function value is ever returned.
     /// </summary>
     public class SmbAccount

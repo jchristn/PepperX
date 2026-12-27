@@ -252,7 +252,7 @@ namespace PepperX.Core.Models
         public ObjectAttributes? Attributes { get; set; } = null;
 
         /// <summary>
-        /// The object's ID (FILE_PROTOCOLS_PLAN.md, "Identity"), or 0 (not written) in a record taken before 0.7.0.
+        /// The object's ID (archive/FILE_PROTOCOLS_PLAN.md, "Identity"), or 0 (not written) in a record taken before 0.7.0.
         /// </summary>
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
         public long ObjectId { get; set; } = 0;
@@ -265,7 +265,7 @@ namespace PepperX.Core.Models
         public ContentFormEnum? ContentForm { get; set; } = null;
 
         /// <summary>
-        /// The object's file attributes when the record was taken (FILE_PROTOCOLS_PLAN.md FP1.9), or null (not written) for
+        /// The object's file attributes when the record was taken (archive/FILE_PROTOCOLS_PLAN.md FP1.9), or null (not written) for
         /// the defaults and in a record taken before 0.7.0. A restore or clone gives the object these attributes.
         /// </summary>
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -288,13 +288,13 @@ namespace PepperX.Core.Models
 
         /// <summary>
         /// The freeform metadata object as UTF-8 JSON of an inline or piece-list version, which has no file whose header could
-        /// hold it (FILE_PROTOCOLS_PLAN.md FP4.9), or null (not written) otherwise.
+        /// hold it (archive/FILE_PROTOCOLS_PLAN.md FP4.9), or null (not written) otherwise.
         /// </summary>
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public byte[]? MetadataObjectJson { get; set; } = null;
 
         /// <summary>
-        /// The object's other names in its container (hard links, FILE_PROTOCOLS_PLAN.md FP4.6), as full keys, in an export of
+        /// The object's other names in its container (hard links, archive/FILE_PROTOCOLS_PLAN.md FP4.6), as full keys, in an export of
         /// format version 3 or later, or null (not written) for an object with one name. A restore of the record gives the
         /// restored object these names too, so a hard-linked file comes back as one object with every name.
         /// </summary>
@@ -303,7 +303,7 @@ namespace PepperX.Core.Models
 
         /// <summary>
         /// The pieces of a piece-list string a Memory-mode snapshot holds, each over the immutable in-memory payload it reads
-        /// (FILE_PROTOCOLS_PLAN.md FP4.5): the snapshot shares the bytes, as it shares a whole string's payload. Never
+        /// (archive/FILE_PROTOCOLS_PLAN.md FP4.5): the snapshot shares the bytes, as it shares a whole string's payload. Never
         /// serialized; null otherwise.
         /// </summary>
         [JsonIgnore]

@@ -3,7 +3,7 @@ namespace PepperX.Core.Database.Postgresql
     using System.Collections.Generic;
 
     /// <summary>
-    /// Migration 46 (FILE_PROTOCOLS_PLAN.md FP26): which format the manifest of a snapshot in storage has. Format 2 has the pieces of
+    /// Migration 46 (archive/FILE_PROTOCOLS_PLAN.md FP26): which format the manifest of a snapshot in storage has. Format 2 has the pieces of
     /// piece-list objects, without which a rebuild from storage cannot give them back to the snapshot. And purge records for deleted
     /// versions that only a snapshot or a backup keeps. And <c>manifest_waits</c>: replaced data that a rebuild from storage needs until
     /// the manifest records of its replacement are in storage.

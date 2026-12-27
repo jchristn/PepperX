@@ -13,7 +13,7 @@ namespace PepperX.Server.Api.Rest
     using WatsonWebserver.Core.OpenApi;
 
     /// <summary>
-    /// The keys the 0.7.0 migration renamed because they could not be file paths (FILE_PROTOCOLS_PLAN.md F20):
+    /// The keys the 0.7.0 migration renamed because they could not be file paths (archive/FILE_PROTOCOLS_PLAN.md F20):
     /// <c>GET /v1.0/admin/key-renames</c> and <c>POST /v1.0/admin/key-renames/enumerate</c>. With <c>Accept: text/csv</c> the
     /// GET answers every matching rename as CSV. A Memory-mode node has nothing to migrate and lists none.
     /// </summary>

@@ -3,7 +3,7 @@ namespace PepperX.Core.Models
     using System;
 
     /// <summary>
-    /// An object whose last name was removed while a file client held it open (FILE_PROTOCOLS_PLAN.md F26): it has no name on
+    /// An object whose last name was removed while a file client held it open (archive/FILE_PROTOCOLS_PLAN.md F26): it has no name on
     /// any protocol, keeps its content, and is freed by the deferred-delete reaper at its last close or when the controller
     /// holding its last open handle loses its lease.
     /// </summary>

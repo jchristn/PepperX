@@ -3,7 +3,7 @@ namespace PepperX.Core.Models
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// What to create at a path (FILE_PROTOCOLS_PLAN.md FP3.5).
+    /// What to create at a path (archive/FILE_PROTOCOLS_PLAN.md FP3.5).
     /// </summary>
     public class FsCreateRequest
     {

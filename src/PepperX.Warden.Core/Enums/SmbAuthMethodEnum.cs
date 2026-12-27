@@ -1,7 +1,7 @@
 namespace PepperX.Warden.Core.Enums
 {
     /// <summary>
-    /// The ways an SMB client authenticates to Warden (FILE_PROTOCOLS_PLAN.md F8). Guests and anonymous sessions are never
+    /// The ways an SMB client authenticates to Warden (archive/FILE_PROTOCOLS_PLAN.md F8). Guests and anonymous sessions are never
     /// accepted.
     /// </summary>
     public enum SmbAuthMethodEnum

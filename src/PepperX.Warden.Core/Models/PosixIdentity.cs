@@ -1,7 +1,7 @@
 namespace PepperX.Warden.Core.Models
 {
     /// <summary>
-    /// The POSIX owner NFS clients see for a user or credential (FILE_PROTOCOLS_PLAN.md FP9.3).
+    /// The POSIX owner NFS clients see for a user or credential (archive/FILE_PROTOCOLS_PLAN.md FP9.3).
     /// </summary>
     public class PosixIdentity
     {

@@ -7,7 +7,7 @@ namespace Test.Shared.FileProtocols
     using System.Threading.Tasks;
 
     /// <summary>
-    /// The standard tree a file client writes for the object-view checks (FILE_PROTOCOLS_PLAN.md FP4.8): nested folders, names
+    /// The standard tree a file client writes for the object-view checks (archive/FILE_PROTOCOLS_PLAN.md FP4.8): nested folders, names
     /// that sort around <c>/</c> (<c>a-b</c> before <c>a/c</c>), a space and non-ASCII letters, an empty folder and an empty
     /// file, a small file stored inline, a large file built by several partial writes over piece boundaries, a sparse file, files
     /// cut by truncation (one back to inline), a mode change, a symbolic link, and (where kept) a hard link. Each step is applied

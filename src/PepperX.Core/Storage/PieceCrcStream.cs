@@ -9,7 +9,7 @@ namespace PepperX.Core.Storage
 
     /// <summary>
     /// A read-only pass-through stream that computes the CRC-32C of each run of <c>pieceBytes</c> bytes read through it
-    /// (FILE_PROTOCOLS_PLAN.md FP2.6): a multipart part written as a data extent gets its piece checksums in the same pass that
+    /// (archive/FILE_PROTOCOLS_PLAN.md FP2.6): a multipart part written as a data extent gets its piece checksums in the same pass that
     /// stores it.
     /// </summary>
     internal sealed class PieceCrcStream : Stream

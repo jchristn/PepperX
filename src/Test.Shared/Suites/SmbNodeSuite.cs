@@ -30,7 +30,7 @@ namespace Test.Shared.Suites
     using FileAttributes = OpenCIFS.Protocol.FileAttributes;
 
     /// <summary>
-    /// SMB on a controller (FILE_PROTOCOLS_PLAN.md FP8.5): the listener, shares and accounts over REST, a Windows-style
+    /// SMB on a controller (archive/FILE_PROTOCOLS_PLAN.md FP8.5): the listener, shares and accounts over REST, a Windows-style
     /// copy, rename, and edit of a tree through a real SMB client, DOS attributes and Windows times, case-insensitive
     /// containers, share modes, byte-range locks, delete-on-close, guest and account access, F22 durability (buffered
     /// writes, FLUSH and close commit, WriteThroughAlways), cross-protocol visibility with the object API, the SMB file tree

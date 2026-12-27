@@ -12,7 +12,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// Folder rename measurements (FILE_PROTOCOLS_PLAN.md H-F5, decision F25): the rename call of a folder with many names under it, the
+    /// Folder rename measurements (archive/FILE_PROTOCOLS_PLAN.md H-F5, decision F25): the rename call of a folder with many names under it, the
     /// background job that rewrites their stored keys, the first stored-key listing read while the job is open (which drains it), and
     /// the same listing with no move open. Runs only when <c>PEPPERX_BENCH</c> is set; <c>PEPPERX_BENCH_RENAME_KEYS</c> sets the number
     /// of names (default 100,000).

@@ -19,7 +19,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// Snapshots of files after the database is lost (FILE_PROTOCOLS_PLAN.md FP26): a snapshot's manifest has the pieces of every file, a
+    /// Snapshots of files after the database is lost (archive/FILE_PROTOCOLS_PLAN.md FP26): a snapshot's manifest has the pieces of every file, a
     /// rebuild gives each back with content, attributes, holes, names, and entity tag, manifests of the first format are written again
     /// by a job, and what cannot be brought back is named. Durable mode only (a Memory-mode snapshot ends with its process).
     /// </summary>

@@ -3,7 +3,7 @@ namespace PepperX.Core.Memory
     using System;
 
     /// <summary>
-    /// Where an object ID was last committed in a memory store (FILE_PROTOCOLS_PLAN.md FP2.1): a hint for finding an object by
+    /// Where an object ID was last committed in a memory store (archive/FILE_PROTOCOLS_PLAN.md FP2.1): a hint for finding an object by
     /// its ID, checked against the entry before it is trusted.
     /// </summary>
     public sealed class MemoryObjectLocation

@@ -3,7 +3,7 @@ namespace PepperX.Core.Memory
     using System;
 
     /// <summary>
-    /// A folder that exists only because names are under it (an implicit folder, FILE_PROTOCOLS_PLAN.md F20, OQ10) and that a file
+    /// A folder that exists only because names are under it (an implicit folder, archive/FILE_PROTOCOLS_PLAN.md F20, OQ10) and that a file
     /// protocol has seen: its object ID and times. It is no key, so no object listing shows it. The record goes when an object
     /// protocol removes the last name under the folder, and becomes the folder's own key when a file protocol does.
     /// </summary>

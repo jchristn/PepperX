@@ -6,7 +6,7 @@ namespace PepperX.Core.Helpers
     using PepperX.Core.Models;
 
     /// <summary>
-    /// FIFOs, devices, and sockets (FILE_PROTOCOLS_PLAN.md FP6.7): zero-byte objects whose content type says what they are, as a
+    /// FIFOs, devices, and sockets (archive/FILE_PROTOCOLS_PLAN.md FP6.7): zero-byte objects whose content type says what they are, as a
     /// symbolic link's does (<c>inode/symlink</c>). The kind and a device's numbers travel with the content type, so every copy
     /// of the object (another hard link, a snapshot, a backup, a rebuild from storage) is the same kind of file. An object that
     /// gets content, or another content type, is an ordinary file.

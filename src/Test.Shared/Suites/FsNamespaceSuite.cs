@@ -18,7 +18,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// The namespace by reference (FILE_PROTOCOLS_PLAN.md FP3): the entry tree that names objects, keys that must be paths
+    /// The namespace by reference (archive/FILE_PROTOCOLS_PLAN.md FP3): the entry tree that names objects, keys that must be paths
     /// (F15), case-insensitive containers (F14), and the 0.7.0 key renames (F20). Cases that read the entry tree itself run
     /// in Durable mode only; the rest run in both modes.
     /// </summary>

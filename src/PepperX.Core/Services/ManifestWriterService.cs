@@ -15,7 +15,7 @@ namespace PepperX.Core.Services
     using SyslogLogging;
 
     /// <summary>
-    /// Writes queued object manifest records to the storage nodes (FILE_PROTOCOLS_PLAN.md FP1.5): every controller runs one;
+    /// Writes queued object manifest records to the storage nodes (archive/FILE_PROTOCOLS_PLAN.md FP1.5): every controller runs one;
     /// records are taken with <c>SKIP LOCKED</c>, so writers never write the same record twice at once. A pass runs every
     /// <c>Storage.StructuredSnapshotDelaySeconds</c> (at least <see cref="FilesSettings.ManifestMinimumIntervalSeconds"/>),
     /// so that bounds how far a rebuild can fall behind. After <c>Files.ManifestCheckpointEvery</c> segments a container

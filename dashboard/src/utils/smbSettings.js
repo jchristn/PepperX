@@ -1,5 +1,5 @@
 /**
- * The Settings SMB fields (FILE_PROTOCOLS_PLAN.md FP8.4, design/files/UX.md "Settings"): how each maps onto the settings
+ * The Settings SMB fields (archive/FILE_PROTOCOLS_PLAN.md FP8.4, design/files/UX.md "Settings"): how each maps onto the settings
  * response's `Smb` block and the partial update, whether it applies live, and validation that matches the server's.
  *
  * Live or restart mirrors `SettingsUpdateService.Classify`: the listener reads its port, dialects, server name, and

@@ -13,7 +13,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// Snapshot rollbacks and restores whose controller stops (FILE_PROTOCOLS_PLAN.md FP27.8): at every object, with hard links, another
+    /// Snapshot rollbacks and restores whose controller stops (archive/FILE_PROTOCOLS_PLAN.md FP27.8): at every object, with hard links, another
     /// controller finishes the work, counts each key once, and the stopped one changes nothing when it comes back.
     /// </summary>
     public static partial class JobKindsSuite

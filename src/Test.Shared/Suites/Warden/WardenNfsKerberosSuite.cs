@@ -24,7 +24,7 @@ namespace Test.Shared.Suites.Warden
     using Touchstone.Core;
 
     /// <summary>
-    /// Kerberos sign-in to Warden over NFS (FILE_PROTOCOLS_PLAN.md FP9.2a) with tickets made in the test. Tickets of an MIT KDC and the
+    /// Kerberos sign-in to Warden over NFS (archive/FILE_PROTOCOLS_PLAN.md FP9.2a) with tickets made in the test. Tickets of an MIT KDC and the
     /// Linux kernel's client are in tests/files/warden-nfs.
     /// </summary>
     public static class WardenNfsKerberosSuite

@@ -4,7 +4,7 @@ namespace PepperX.Core.Jobs
     using System.Globalization;
 
     /// <summary>
-    /// A five-field cron expression in UTC (FILE_PROTOCOLS_PLAN.md F27): minute (0-59), hour (0-23), day of month (1-31), month
+    /// A five-field cron expression in UTC (archive/FILE_PROTOCOLS_PLAN.md F27): minute (0-59), hour (0-23), day of month (1-31), month
     /// (1-12), and day of week (0-7, 0 and 7 both Sunday). Each field is <c>*</c>, a number, a range <c>a-b</c>, any of those with a
     /// step <c>/n</c>, or a comma-separated list of them. When both day fields are restricted, a day matching either matches (as
     /// in classic cron). Thread-safe once parsed.

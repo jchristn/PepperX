@@ -14,7 +14,7 @@ namespace Test.Shared.Suites
     using FileAttributes = PepperX.Core.Models.FileAttributes;
 
     /// <summary>
-    /// FILE_PROTOCOLS_PLAN.md FP1.9: the follow-ups to the unified storage model. File attributes named by a write are
+    /// archive/FILE_PROTOCOLS_PLAN.md FP1.9: the follow-ups to the unified storage model. File attributes named by a write are
     /// committed with it; copies, multipart completions, clones, and restores carry them; backups include every content
     /// form; repair never brings back a deleted version. Runs on the Durable target and, retargeted, on Memory.
     /// </summary>

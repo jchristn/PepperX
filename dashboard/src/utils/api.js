@@ -1413,7 +1413,7 @@ export default class ApiClient {
   // ------------------------------------------------------ SMB shares and accounts
 
   /**
-   * One page of SMB shares, ordered by name ignoring case (FILE_PROTOCOLS_PLAN.md FP8.2): `GET /v1.0/admin/smb/shares`.
+   * One page of SMB shares, ordered by name ignoring case (archive/FILE_PROTOCOLS_PLAN.md FP8.2): `GET /v1.0/admin/smb/shares`.
    * `container` is a container name; `prefix` filters on the share name, ignoring case.
    */
   async listSmbShares({ container, prefix, pageSize = 25, skip = 0, continuationToken } = {}) {

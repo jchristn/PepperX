@@ -285,7 +285,7 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
-        /// The RESP error for a key the entry triggers refused (FILE_PROTOCOLS_PLAN.md F14, F15), or null for any other error.
+        /// The RESP error for a key the entry triggers refused (archive/FILE_PROTOCOLS_PLAN.md F14, F15), or null for any other error.
         /// </summary>
         /// <param name="error">The error.</param>
         /// <returns>The command error, or null.</returns>

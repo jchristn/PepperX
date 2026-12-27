@@ -1,7 +1,7 @@
 namespace PepperX.Core.Enums
 {
     /// <summary>
-    /// State of a job (FILE_PROTOCOLS_PLAN.md F27).
+    /// State of a job (archive/FILE_PROTOCOLS_PLAN.md F27).
     /// </summary>
     public enum JobStateEnum
     {

@@ -8,7 +8,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.Helpers;
 
     /// <summary>
-    /// Turns the errors the entry triggers raise into the exceptions every protocol maps (FILE_PROTOCOLS_PLAN.md F14, F15).
+    /// Turns the errors the entry triggers raise into the exceptions every protocol maps (archive/FILE_PROTOCOLS_PLAN.md F14, F15).
     /// The trigger's message is the reason (<c>ParentIsFile</c> carries the number of the part that is a file after a colon)
     /// and its hint is the key's bytes in hex.
     /// </summary>

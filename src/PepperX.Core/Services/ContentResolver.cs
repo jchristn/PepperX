@@ -14,7 +14,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Storage.Format;
 
     /// <summary>
-    /// The one internal content abstraction (FILE_PROTOCOLS_PLAN.md FP1.3): opens the bytes of a string object version
+    /// The one internal content abstraction (archive/FILE_PROTOCOLS_PLAN.md FP1.3): opens the bytes of a string object version
     /// whatever its content form, one whole extent (the fast path, unchanged), inline bytes in the row, or a piece list over
     /// immutable extents with holes read as zeros, so no protocol handler sees the difference. Thread safe.
     /// </summary>

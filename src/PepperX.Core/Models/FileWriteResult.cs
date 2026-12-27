@@ -3,7 +3,7 @@ namespace PepperX.Core.Models
     using System;
 
     /// <summary>
-    /// The answer to a file write (FILE_PROTOCOLS_PLAN.md FP2): where it landed, the object's size as this controller sees it,
+    /// The answer to a file write (archive/FILE_PROTOCOLS_PLAN.md FP2): where it landed, the object's size as this controller sees it,
     /// whether it is committed, and the write verifier a client compares to know a restart did not lose its uncommitted
     /// writes.
     /// </summary>

@@ -1,5 +1,5 @@
 /**
- * SMB shares and accounts (FILE_PROTOCOLS_PLAN.md FP8, design/files/UX.md U3 to U5, U9, U11, U14): the client's routes,
+ * SMB shares and accounts (archive/FILE_PROTOCOLS_PLAN.md FP8, design/files/UX.md U3 to U5, U9, U11, U14): the client's routes,
  * validation and request bodies, the Connect commands per client (never with a secret), File sharing > SMB shares and
  * SMB accounts (banners, dialogs, field errors from `Context.Field`, a generated password shown once, read-only settings
  * accounts), the Connect SMB card, the Settings SMB card, the navigation, and the translations. Every server call goes

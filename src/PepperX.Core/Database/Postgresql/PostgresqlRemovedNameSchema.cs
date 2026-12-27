@@ -3,7 +3,7 @@ namespace PepperX.Core.Database.Postgresql
     using System.Collections.Generic;
 
     /// <summary>
-    /// Migration 47 (FILE_PROTOCOLS_PLAN.md FP28): the names of deleted files in a versioned container. A versioned delete left the
+    /// Migration 47 (archive/FILE_PROTOCOLS_PLAN.md FP28): the names of deleted files in a versioned container. A versioned delete left the
     /// name in its folder: file clients and the filesystem API still listed it, and the folder could not be removed. The name is a
     /// delete marker now, and a folder that holds nothing else becomes one too, with the histories in it: their versions keep their
     /// keys, and a file written there again continues its history. This type is thread-safe.

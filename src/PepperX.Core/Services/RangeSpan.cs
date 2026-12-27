@@ -4,7 +4,7 @@ namespace PepperX.Core.Services
     using System.Collections.Generic;
 
     /// <summary>
-    /// A run of new bytes at one offset of an object (FILE_PROTOCOLS_PLAN.md FP2.1): the parts, in order, make one contiguous
+    /// A run of new bytes at one offset of an object (archive/FILE_PROTOCOLS_PLAN.md FP2.1): the parts, in order, make one contiguous
     /// range. Not thread safe.
     /// </summary>
     internal sealed class RangeSpan

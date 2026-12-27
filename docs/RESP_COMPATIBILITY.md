@@ -201,7 +201,7 @@ Errors that only PepperX sends, beyond Redis's own:
 
 ## Keys that are not file paths
 
-Since 0.7.0 every key is also a file path, on every protocol, RESP included (`FILE_PROTOCOLS_PLAN.md` F15): the same
+Since 0.7.0 every key is also a file path, on every protocol, RESP included (`archive/FILE_PROTOCOLS_PLAN.md` F15): the same
 object is reachable as `a/b/c.txt` over REST, S3, NFS, and SMB, so a key has to be a name those protocols can hold.
 Redis accepts any byte string as a key. PepperX refuses the forms below on purpose. This is a deliberate incompatibility
 with Redis, not a gap that a later release will close.

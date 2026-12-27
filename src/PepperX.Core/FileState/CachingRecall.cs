@@ -4,7 +4,7 @@ namespace PepperX.Core.FileState
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// One object whose caching grants are in the way of an access (FILE_PROTOCOLS_PLAN.md FP13). Every protocol that lets its
+    /// One object whose caching grants are in the way of an access (archive/FILE_PROTOCOLS_PLAN.md FP13). Every protocol that lets its
     /// clients cache gets it (<see cref="ICachingGrantHolder"/>).
     /// </summary>
     public sealed class CachingRecall

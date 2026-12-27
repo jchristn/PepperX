@@ -1037,7 +1037,7 @@ avoid that: 24 `UNSTABLE` writes and one `COMMIT` in the example were one commit
 
 ## Appendix: the design questions and their answers
 
-The first draft of this document asked 29 questions (OQ1 to OQ29), which [FILE_PROTOCOLS_PLAN.md](../FILE_PROTOCOLS_PLAN.md) and
+The first draft of this document asked 29 questions (OQ1 to OQ29), which [archive/FILE_PROTOCOLS_PLAN.md](../archive/FILE_PROTOCOLS_PLAN.md) and
 comments in the code refer to. This is what was built.
 
 | | Question | Built |

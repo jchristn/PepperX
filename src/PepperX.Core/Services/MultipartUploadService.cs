@@ -121,7 +121,7 @@ namespace PepperX.Core.Services
         /// algorithm and type (S06; no checksum value and no part layout), or null for none. Checked as a write checks
         /// them, so a bad value fails here rather than at completion.</param>
         /// <param name="fileAttributes">The completed object's file attributes (the <c>x-pepperx-file-*</c> headers,
-        /// FILE_PROTOCOLS_PLAN.md FP1.9), or null for none. Checked now; applied at completion as a write applies them.</param>
+        /// archive/FILE_PROTOCOLS_PLAN.md FP1.9), or null for none. Checked now; applied at completion as a write applies them.</param>
         /// <returns>The created upload.</returns>
         /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
         /// <exception cref="ArgumentException">More than one expiry option is set, a value is out of range, or the

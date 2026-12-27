@@ -3,7 +3,7 @@ namespace PepperX.Core.Database.Postgresql
     using System.Collections.Generic;
 
     /// <summary>
-    /// Migration 27: NFS exports and the cluster's NFS filehandle secret (FILE_PROTOCOLS_PLAN.md FP7.2). New tables only.
+    /// Migration 27: NFS exports and the cluster's NFS filehandle secret (archive/FILE_PROTOCOLS_PLAN.md FP7.2). New tables only.
     /// </summary>
     internal static class PostgresqlNfsExportSchema
     {

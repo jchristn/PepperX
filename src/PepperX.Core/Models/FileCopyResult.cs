@@ -1,7 +1,7 @@
 namespace PepperX.Core.Models
 {
     /// <summary>
-    /// The answer to a server-side copy or clone (FILE_PROTOCOLS_PLAN.md FP2.7: NFS <c>COPY</c> and <c>CLONE</c>, SMB copychunk).
+    /// The answer to a server-side copy or clone (archive/FILE_PROTOCOLS_PLAN.md FP2.7: NFS <c>COPY</c> and <c>CLONE</c>, SMB copychunk).
     /// </summary>
     public class FileCopyResult
     {

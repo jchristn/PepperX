@@ -3,7 +3,7 @@ namespace PepperX.Core.Models
     using System;
 
     /// <summary>
-    /// An open handle a file protocol host holds on an object (FILE_PROTOCOLS_PLAN.md F26): an NFSv4 open (OpenNFS
+    /// An open handle a file protocol host holds on an object (archive/FILE_PROTOCOLS_PLAN.md F26): an NFSv4 open (OpenNFS
     /// <c>RetainObjectAsync</c>) or an SMB handle (OpenCIFS <c>CreateAsync</c>). While any handle on an object remains, on any
     /// controller, removing the object's last name defers its deletion: reads and writes by object ID keep working until the
     /// last handle closes. Returned by <see cref="PepperX.Core.Services.FsHandleService.OpenAsync"/> and given back to

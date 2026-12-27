@@ -9,7 +9,7 @@ namespace PepperX.Core.Jobs.Handlers
     using PepperX.Core.Settings;
 
     /// <summary>
-    /// The handler of a kind whose steps are methods of the service that owns the feature (FILE_PROTOCOLS_PLAN.md F27).
+    /// The handler of a kind whose steps are methods of the service that owns the feature (archive/FILE_PROTOCOLS_PLAN.md F27).
     /// </summary>
     public sealed class ServiceJobHandler : IJobHandler
     {

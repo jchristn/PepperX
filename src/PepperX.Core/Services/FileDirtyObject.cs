@@ -6,7 +6,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// One object's state in a controller's write-back buffer (FILE_PROTOCOLS_PLAN.md FP2.2): its dirty ranges, when the oldest
+    /// One object's state in a controller's write-back buffer (archive/FILE_PROTOCOLS_PLAN.md FP2.2): its dirty ranges, when the oldest
     /// of them was written, and what this controller last saw committed. The gate serializes this controller's writes, reads
     /// of dirty data, and flushes of the object.
     /// </summary>

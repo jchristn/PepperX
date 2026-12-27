@@ -13,7 +13,7 @@ namespace PepperX.Server.Api.Websockets
     using PepperX.Core.Services;
 
     /// <summary>
-    /// The node filesystem API over WebSockets (FILE_PROTOCOLS_PLAN.md FP6.6, design/files/DX.md "WebSocket operations"):
+    /// The node filesystem API over WebSockets (archive/FILE_PROTOCOLS_PLAN.md FP6.6, design/files/DX.md "WebSocket operations"):
     /// the envelope's <c>Container</c> names the container, object IDs and names go in <c>Body</c>, and bytes travel in
     /// <c>DataBase64</c> (the request envelope's for a write, the response's for a read). <c>Result</c> is the REST body.
     /// Stateless apart from its dependencies; safe for concurrent use.

@@ -16,7 +16,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
     using ProtocolFileAttributes = OpenCIFS.Protocol.FileAttributes;
 
     /// <summary>
-    /// Previous versions (FILE_PROTOCOLS_PLAN.md FP25). Every call is authorized as the same call on a live file is, and then for
+    /// Previous versions (archive/FILE_PROTOCOLS_PLAN.md FP25). Every call is authorized as the same call on a live file is, and then for
     /// <c>SnapshotContent:Read</c> on the container.
     /// </summary>
     internal sealed partial class WardenSmbFileSystem

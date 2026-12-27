@@ -661,7 +661,7 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
-        /// Free a row another operation tombstoned (an atomic rename with replace, FILE_PROTOCOLS_PLAN.md FP3.12): waits for the reads
+        /// Free a row another operation tombstoned (an atomic rename with replace, archive/FILE_PROTOCOLS_PLAN.md FP3.12): waits for the reads
         /// in flight, then destroys the payload and purges the row, as a delete does.
         /// </summary>
         /// <param name="tomb">The tombstoned row (state <c>Deleting</c>).</param>

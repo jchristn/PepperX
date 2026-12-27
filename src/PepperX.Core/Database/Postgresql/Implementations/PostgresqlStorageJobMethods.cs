@@ -23,7 +23,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             "id, parent_job_id, kind, reason, state, priority, storage_node_id, volume_id, container_id, container_name, policy_id, rebalance_plan_id, extent_id, older_than_utc, plan_after, node_id, " +
             "total_extents, completed_extents, failed_extents, total_bytes, completed_bytes, planned, attempts, error, next_attempt_utc, created_utc, started_utc, completed_utc, last_update_utc, error_code, error_context";
         private const string _IsOpen = "state IN ('Queued', 'Running')";
-        // storage_jobs holds every job kind (FILE_PROTOCOLS_PLAN.md F27); this type reads and changes only the data protection kinds.
+        // storage_jobs holds every job kind (archive/FILE_PROTOCOLS_PLAN.md F27); this type reads and changes only the data protection kinds.
         private const string _IsStorage = "kind IN ('Repair', 'Drain', 'Reprotect', 'Rebalance', 'OrphanPurge')";
         private const string _Current = "state IN ('Durable', 'Missing', 'Corrupt')";
         // Whether too few shards of s.extent_id are left on storage that can return. Null when the extent is gone.

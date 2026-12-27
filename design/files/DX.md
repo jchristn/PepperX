@@ -1,6 +1,6 @@
 # File protocols: developer experience design
 
-Work item FP21 of `FILE_PROTOCOLS_PLAN.md`: the contract for everything a developer or operator writes against for NFS
+Work item FP21 of `archive/FILE_PROTOCOLS_PLAN.md`: the contract for everything a developer or operator writes against for NFS
 and SMB. Build it literally. Where this file and the plan disagree, this file holds, and the difference is listed in
 [Changes to the plan](#changes-to-the-plan). Choices the plan does not make are marked **Proposed**; each needs the
 maintainer's nod in FP21.4.
@@ -1376,7 +1376,7 @@ Each new name against the nearest existing one.
 
 ## Changes to the plan
 
-Each is to be folded into `FILE_PROTOCOLS_PLAN.md` in FP21.4, striking out what it replaces.
+Each is to be folded into `archive/FILE_PROTOCOLS_PLAN.md` in FP21.4, striking out what it replaces.
 
 1. **Node filesystem API table.** `{name}` becomes `{container}`; `DELETE .../entries/{name}` becomes `?name=`; add the
    path forms of create and rename, `CreateParents`, the `offset` and `count` read form, `stable` defaulting to `true`;

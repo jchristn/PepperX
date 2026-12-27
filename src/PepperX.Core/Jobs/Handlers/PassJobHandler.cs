@@ -8,7 +8,7 @@ namespace PepperX.Core.Jobs.Handlers
     using PepperX.Core.Settings;
 
     /// <summary>
-    /// A recurring pass (FILE_PROTOCOLS_PLAN.md FP27.4): one schedule enqueues one job, and the job is one step that does everything
+    /// A recurring pass (archive/FILE_PROTOCOLS_PLAN.md FP27.4): one schedule enqueues one job, and the job is one step that does everything
     /// that is due. Each pass can be repeated, so a controller that takes one over starts it again and finds less to do.
     /// </summary>
     public sealed class PassJobHandler : IJobHandler

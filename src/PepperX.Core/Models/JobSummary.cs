@@ -4,7 +4,7 @@ namespace PepperX.Core.Models
     using System.Collections.Generic;
 
     /// <summary>
-    /// The cluster's open jobs by kind (FILE_PROTOCOLS_PLAN.md F27).
+    /// The cluster's open jobs by kind (archive/FILE_PROTOCOLS_PLAN.md F27).
     /// </summary>
     public class JobSummary
     {

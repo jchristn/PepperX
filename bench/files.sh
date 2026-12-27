@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# The benchmark of NFS and SMB (FILE_PROTOCOLS_PLAN.md FP17), one arm per call. The method is in bench/README.md.
+# The benchmark of NFS and SMB (archive/FILE_PROTOCOLS_PLAN.md FP17), one arm per call. The method is in bench/README.md.
 #
 #   bench/files.sh ARM            # the full measurement, on a quiet machine
 #   bench/files.sh ARM --smoke    # minutes: proves that the arm works end to end; its numbers are void

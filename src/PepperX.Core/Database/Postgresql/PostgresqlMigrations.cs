@@ -231,74 +231,74 @@ namespace PepperX.Core.Database.Postgresql
                     "ALTER TABLE snapshots ADD COLUMN IF NOT EXISTS search_catalog jsonb NULL;"
                 }),
 
-                // FILE_PROTOCOLS_PLAN.md FP1.1. Additive: every existing row is the single-extent form with default attributes and
+                // archive/FILE_PROTOCOLS_PLAN.md FP1.1. Additive: every existing row is the single-extent form with default attributes and
                 // gets an object ID (one per key), every existing container gets a root object ID, and no payload moves.
                 new SchemaMigration(22, "Unified storage model: object IDs, attributes, inline content, piece lists, manifests", UnifiedStorageModel()),
 
-                // FILE_PROTOCOLS_PLAN.md FP3.1. Keys that are not paths are renamed by the F20 rules (each recorded in key_renames),
+                // archive/FILE_PROTOCOLS_PLAN.md FP3.1. Keys that are not paths are renamed by the F20 rules (each recorded in key_renames),
                 // then the entry tree is built from the keys (no payload moves) and an object's current row is unique by object ID
                 // instead of by key. The key stays on each row as the key it was written under (OQ3).
                 new SchemaMigration(PostgresqlNamespaceSchema.MigrationVersion, "Namespace by reference: the entry tree, key renames, and object identity by ID", PostgresqlNamespaceSchema.Migration()),
 
-                // FILE_PROTOCOLS_PLAN.md FP1.9 and FP2.
+                // archive/FILE_PROTOCOLS_PLAN.md FP1.9 and FP2.
                 new SchemaMigration(24, "File data path: multipart file attributes", FileDataPath()),
 
-                // FILE_PROTOCOLS_PLAN.md FP5.1 and FP13.1. New tables only: file protocol state (NFS and SMB) held cluster-wide (F11).
+                // archive/FILE_PROTOCOLS_PLAN.md FP5.1 and FP13.1. New tables only: file protocol state (NFS and SMB) held cluster-wide (F11).
                 new SchemaMigration(25, "File protocol state: instances, clients, opens, share reservations, locks, caching grants, grace", FileProtocolState()),
                 new SchemaMigration(PostgresqlNamespaceOpsSchema.MigrationVersion, "Namespace operations: entry cache, file operations, rename, listing walk", PostgresqlNamespaceOpsSchema.Migration()),
 
-                // FILE_PROTOCOLS_PLAN.md FP7.2. New tables only: NFS exports and the filehandle secret.
+                // archive/FILE_PROTOCOLS_PLAN.md FP7.2. New tables only: NFS exports and the filehandle secret.
                 new SchemaMigration(PostgresqlNfsExportSchema.MigrationVersion, "NFS exports and the NFS filehandle secret", PostgresqlNfsExportSchema.Migration()),
 
-                // FILE_PROTOCOLS_PLAN.md FP8.2: SMB shares and accounts of the controllers.
+                // archive/FILE_PROTOCOLS_PLAN.md FP8.2: SMB shares and accounts of the controllers.
                 new SchemaMigration(28, "SMB shares and accounts", SmbSharesAndAccounts()),
 
-                // FILE_PROTOCOLS_PLAN.md F27, F25, FP3.10. storage_jobs becomes the table of every job kind (new columns and indexes,
+                // archive/FILE_PROTOCOLS_PLAN.md F27, F25, FP3.10. storage_jobs becomes the table of every job kind (new columns and indexes,
                 // no data moved) and job_schedules holds recurring work; a folder rename records a job that rewrites the stored keys
                 // under the folder in the background, and readers resolve keys under an old prefix through the entry tree meanwhile.
                 new SchemaMigration(PostgresqlRenameJobSchema.MigrationVersion, "Unified job table and schedules; partly asynchronous folder rename as its first kind", PostgresqlRenameJobSchema.Migration()),
 
-                // FILE_PROTOCOLS_PLAN.md FP3.11 (F26). Additive: the deferred-delete table, the 'Unlinked' row index, and the deferral functions.
+                // archive/FILE_PROTOCOLS_PLAN.md FP3.11 (F26). Additive: the deferred-delete table, the 'Unlinked' row index, and the deferral functions.
                 new SchemaMigration(PostgresqlDeferredDeleteSchema.MigrationVersion, "Unlink while open: deferred deletes keyed by object ID", PostgresqlDeferredDeleteSchema.Migration()),
 
-                // FILE_PROTOCOLS_PLAN.md FP3.12. A symbolic link overwritten by content becomes a file. Moves no data.
+                // archive/FILE_PROTOCOLS_PLAN.md FP3.12. A symbolic link overwritten by content becomes a file. Moves no data.
                 new SchemaMigration(PostgresqlSymlinkSchema.MigrationVersion, "Symbolic links overwritten by content become files", PostgresqlSymlinkSchema.Migration()),
 
-                // FILE_PROTOCOLS_PLAN.md FP3.12. New table only: the container root folder's attributes, so its times move like any folder's.
+                // archive/FILE_PROTOCOLS_PLAN.md FP3.12. New table only: the container root folder's attributes, so its times move like any folder's.
                 new SchemaMigration(PostgresqlRootAttributesSchema.MigrationVersion, "Container root folder attributes", PostgresqlRootAttributesSchema.Migration()),
 
-                // FILE_PROTOCOLS_PLAN.md FP12.2. A new table and a function: the times of folders when any protocol changes the names in them.
+                // archive/FILE_PROTOCOLS_PLAN.md FP12.2. A new table and a function: the times of folders when any protocol changes the names in them.
                 new SchemaMigration(PostgresqlFolderTimesSchema.MigrationVersion, "Folder times for changes made by every protocol", PostgresqlFolderTimesSchema.Migration()),
 
-                // FILE_PROTOCOLS_PLAN.md FP27. Additive: a rerun flag on jobs, and an index for the clones that still read a snapshot.
+                // archive/FILE_PROTOCOLS_PLAN.md FP27. Additive: a rerun flag on jobs, and an index for the clones that still read a snapshot.
                 new SchemaMigration(PostgresqlFeatureJobSchema.MigrationVersion, "Background work as jobs: reruns, and snapshots kept by open clones", PostgresqlFeatureJobSchema.Migration()),
 
-                // FILE_PROTOCOLS_PLAN.md FP4.9. A nullable column: the metadata object of a version without a file of its own. Moves no data.
+                // archive/FILE_PROTOCOLS_PLAN.md FP4.9. A nullable column: the metadata object of a version without a file of its own. Moves no data.
                 new SchemaMigration(PostgresqlMetadataObjectSchema.MigrationVersion, "Metadata object of inline and multi-piece versions", PostgresqlMetadataObjectSchema.Migration()),
 
-                // FILE_PROTOCOLS_PLAN.md FP6.7. A function: names in any case. Moves no data.
+                // archive/FILE_PROTOCOLS_PLAN.md FP6.7. A function: names in any case. Moves no data.
                 new SchemaMigration(PostgresqlDirectorySchema.MigrationVersion, "Case-insensitive names in the filesystem API", PostgresqlDirectorySchema.Migration()),
 
-                // FILE_PROTOCOLS_PLAN.md FP9.8, FP10.6. New tables and nullable columns: file protocol state Warden keeps on the nodes. Moves no data.
+                // archive/FILE_PROTOCOLS_PLAN.md FP9.8, FP10.6. New tables and nullable columns: file protocol state Warden keeps on the nodes. Moves no data.
                 new SchemaMigration(PostgresqlFileStateOwnerSchema.MigrationVersion, "File protocol state of servers outside the cluster", PostgresqlFileStateOwnerSchema.Migration()),
 
-                // FILE_PROTOCOLS_PLAN.md FP4.10 and FP6.8. Triggers and functions: the names of hard-linked files in the object manifests.
+                // archive/FILE_PROTOCOLS_PLAN.md FP4.10 and FP6.8. Triggers and functions: the names of hard-linked files in the object manifests.
                 // Queues one record for each file that has more than one name.
                 new SchemaMigration(PostgresqlLinkManifestSchema.MigrationVersion, "Hard link names in the object manifests", PostgresqlLinkManifestSchema.Migration()),
 
-                // FILE_PROTOCOLS_PLAN.md FP25. A new table and an index: the folders of a snapshot, and its entries by the hash of their key.
+                // archive/FILE_PROTOCOLS_PLAN.md FP25. A new table and an index: the folders of a snapshot, and its entries by the hash of their key.
                 new SchemaMigration(PostgresqlSnapshotTreeSchema.MigrationVersion, "Snapshots as read-only folders for file clients", PostgresqlSnapshotTreeSchema.Migration()),
 
-                // FILE_PROTOCOLS_PLAN.md FP16.6. A nullable column and a table: who opened an SMB file, and orders to release what a client holds.
+                // archive/FILE_PROTOCOLS_PLAN.md FP16.6. A nullable column and a table: who opened an SMB file, and orders to release what a client holds.
                 new SchemaMigration(PostgresqlFileHoldSchema.MigrationVersion, "Release of file locks and opens by an administrator", PostgresqlFileHoldSchema.Migration()),
 
-                // FILE_PROTOCOLS_PLAN.md FP26. A column and an index: which snapshots have a manifest that names the pieces of their files.
+                // archive/FILE_PROTOCOLS_PLAN.md FP26. A column and an index: which snapshots have a manifest that names the pieces of their files.
                 new SchemaMigration(PostgresqlSnapshotManifestSchema.MigrationVersion, "Snapshot manifests with the pieces of files", PostgresqlSnapshotManifestSchema.Migration()),
 
-                // FILE_PROTOCOLS_PLAN.md FP28. Functions and a trigger: a file deleted in a versioned container leaves its folder.
+                // archive/FILE_PROTOCOLS_PLAN.md FP28. Functions and a trigger: a file deleted in a versioned container leaves its folder.
                 new SchemaMigration(PostgresqlRemovedNameSchema.MigrationVersion, "Names of files deleted in versioned containers", PostgresqlRemovedNameSchema.Migration()),
 
-                // FILE_PROTOCOLS_PLAN.md L12. Two new tables and a sequence: NFSv3 clients that are told when their locks are lost.
+                // archive/FILE_PROTOCOLS_PLAN.md L12. Two new tables and a sequence: NFSv3 clients that are told when their locks are lost.
                 new SchemaMigration(PostgresqlNfsMonitorSchema.MigrationVersion, "NFSv3 clients to notify after a failure", PostgresqlNfsMonitorSchema.Migration()),
                 new SchemaMigration(PostgresqlCachingIndexSchema.MigrationVersion, "Containers with caching grants by protocol", PostgresqlCachingIndexSchema.Migration())
             };
@@ -308,7 +308,7 @@ namespace PepperX.Core.Database.Postgresql
 
         #region Private-Methods
 
-        // FILE_PROTOCOLS_PLAN.md FP1.9 and FP2. Every statement is idempotent.
+        // archive/FILE_PROTOCOLS_PLAN.md FP1.9 and FP2. Every statement is idempotent.
         private static List<string> FileDataPath()
         {
             return new List<string>
@@ -318,12 +318,12 @@ namespace PepperX.Core.Database.Postgresql
             };
         }
 
-        // FILE_PROTOCOLS_PLAN.md "Locks, opens, and caching state", FP5.1, and the caching-grant schema FP13 uses. Every row names the
+        // archive/FILE_PROTOCOLS_PLAN.md "Locks, opens, and caching state", FP5.1, and the caching-grant schema FP13 uses. Every row names the
         // object it is about (container_id, object_id) when the protocol key can be resolved to one, the instance that owns it, and
         // the controller (node_id) that instance runs on. Leases are per instance (fs_state_instances) and, for NFS, per client
         // (fs_clients), so a renewal updates one row, not every lock. Byte offsets are unsigned 64-bit and kept as numeric(20, 0).
         // Every statement is idempotent.
-        // FILE_PROTOCOLS_PLAN.md FP8.2. A share names a container (deleted with it) and the object ID of the folder it offers;
+        // archive/FILE_PROTOCOLS_PLAN.md FP8.2. A share names a container (deleted with it) and the object ID of the folder it offers;
         // an account keeps its NT one-way function value encrypted with the account key (smb_secrets, unless Smb.AccountKey is
         // set). Names are unique ignoring case, as Windows compares them. Every statement is idempotent.
         private static List<string> SmbSharesAndAccounts()
@@ -581,7 +581,7 @@ namespace PepperX.Core.Database.Postgresql
             };
         }
 
-        // FILE_PROTOCOLS_PLAN.md FP1.1 and docs/MULTIPROTOCOL_STORAGE_LAYOUT.md 4.2 to 4.15. Every statement is idempotent.
+        // archive/FILE_PROTOCOLS_PLAN.md FP1.1 and docs/MULTIPROTOCOL_STORAGE_LAYOUT.md 4.2 to 4.15. Every statement is idempotent.
         private static List<string> UnifiedStorageModel()
         {
             return new List<string>

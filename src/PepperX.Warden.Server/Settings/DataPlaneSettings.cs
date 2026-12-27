@@ -64,7 +64,7 @@ namespace PepperX.Warden.Server.Settings
         }
 
         /// <summary>
-        /// NFS listener (FILE_PROTOCOLS_PLAN.md FP9.1). Off by default. Never null.
+        /// NFS listener (archive/FILE_PROTOCOLS_PLAN.md FP9.1). Off by default. Never null.
         /// </summary>
         public NfsListenerSettings Nfs
         {
@@ -73,7 +73,7 @@ namespace PepperX.Warden.Server.Settings
         }
 
         /// <summary>
-        /// SMB listener (FILE_PROTOCOLS_PLAN.md FP10.1). Off by default. Never null.
+        /// SMB listener (archive/FILE_PROTOCOLS_PLAN.md FP10.1). Off by default. Never null.
         /// </summary>
         public SmbListenerSettings Smb
         {

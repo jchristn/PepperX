@@ -12,7 +12,7 @@ namespace PepperX.Core.Memory
     using PepperX.Core.Resp;
 
     /// <summary>
-    /// Share modes for the object protocols in Memory mode (FILE_PROTOCOLS_PLAN.md FP6.8). A data type command is checked before it runs, by what
+    /// Share modes for the object protocols in Memory mode (archive/FILE_PROTOCOLS_PLAN.md FP6.8). A data type command is checked before it runs, by what
     /// its key specifications say it does with each key, so a command that would turn out to change nothing is refused too; Durable
     /// mode checks what the command did. This type is thread-safe.
     /// </summary>

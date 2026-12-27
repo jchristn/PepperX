@@ -24,7 +24,7 @@ namespace Test.Shared.Suites.Warden
     using Touchstone.Core;
 
     /// <summary>
-    /// What Warden records for NFS and SMB (FILE_PROTOCOLS_PLAN.md FP14): requests, stages, operation durations, spans, connections,
+    /// What Warden records for NFS and SMB (archive/FILE_PROTOCOLS_PLAN.md FP14): requests, stages, operation durations, spans, connections,
     /// and request history, with bounded labels.
     /// </summary>
     public static class WardenFileTelemetrySuite

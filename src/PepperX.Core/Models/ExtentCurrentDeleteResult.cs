@@ -21,7 +21,7 @@ namespace PepperX.Core.Models
         public bool Found { get; set; } = false;
 
         /// <summary>
-        /// True when the current row was not tombstoned because a file client holds the object open (FILE_PROTOCOLS_PLAN.md
+        /// True when the current row was not tombstoned because a file client holds the object open (archive/FILE_PROTOCOLS_PLAN.md
         /// F26): the name is gone and the object waits, unlinked, for its last close. <see cref="Found"/> is true too.
         /// </summary>
         public bool Deferred { get; set; } = false;

@@ -29,7 +29,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// NFS on a node (FILE_PROTOCOLS_PLAN.md FP7), through the OpenNFS client against a node started in the test process:
+    /// NFS on a node (archive/FILE_PROTOCOLS_PLAN.md FP7), through the OpenNFS client against a node started in the test process:
     /// export management over REST, mounting, data and COMMIT, cross-protocol reads, client networks, read-only, squash,
     /// mode bits from AUTH_SYS, folder times, persistent handles across nodes, NLM locks on one node and across two, and
     /// grace and reclaim after a node holding a lock dies. The Linux kernel client checks are in tests/files/linux-nfs.

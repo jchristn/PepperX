@@ -7,7 +7,7 @@ namespace PepperX.Core.Models
 
     /// <summary>
     /// An object's file attributes as the REST, S3, WebSocket, and MCP surfaces show and accept them
-    /// (FILE_PROTOCOLS_PLAN.md FP1.6, design/files/DX.md "The FileAttributes block"). In a response every property is set;
+    /// (archive/FILE_PROTOCOLS_PLAN.md FP1.6, design/files/DX.md "The FileAttributes block"). In a response every property is set;
     /// in a request only <see cref="Mode"/>, <see cref="Uid"/>, <see cref="Gid"/>, <see cref="AccessedUtc"/>,
     /// <see cref="ModifiedUtc"/>, and <see cref="DosAttributes"/> may be, and a property left out keeps its value.
     /// Attributes belong to the object, not to one version.

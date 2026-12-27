@@ -7,7 +7,7 @@ namespace PepperX.Core.Jobs
     using PepperX.Core.Models;
 
     /// <summary>
-    /// What a handler's step knows (FILE_PROTOCOLS_PLAN.md F27): the job as of its last save, the controller that holds it, and
+    /// What a handler's step knows (archive/FILE_PROTOCOLS_PLAN.md F27): the job as of its last save, the controller that holds it, and
     /// the epoch of its claim (a handler that writes the job itself, in the transaction of its batch, fences that write with it).
     /// </summary>
     public sealed class JobStepContext

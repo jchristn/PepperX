@@ -12,7 +12,7 @@ namespace PepperX.Core.Database.Memory.Implementations
     using PepperX.Core.Models;
 
     /// <summary>
-    /// Snapshots as trees of folders and files (FILE_PROTOCOLS_PLAN.md FP25).
+    /// Snapshots as trees of folders and files (archive/FILE_PROTOCOLS_PLAN.md FP25).
     /// </summary>
     public sealed partial class MemorySnapshotMethods
     {

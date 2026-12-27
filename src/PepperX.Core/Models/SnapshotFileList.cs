@@ -4,7 +4,7 @@ namespace PepperX.Core.Models
     using System.Collections.Generic;
 
     /// <summary>
-    /// A page of a folder of a snapshot (FILE_PROTOCOLS_PLAN.md FP25). It does not count the folder: that would read all of it.
+    /// A page of a folder of a snapshot (archive/FILE_PROTOCOLS_PLAN.md FP25). It does not count the folder: that would read all of it.
     /// </summary>
     public class SnapshotFileList
     {

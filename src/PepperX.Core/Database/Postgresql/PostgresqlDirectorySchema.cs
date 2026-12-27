@@ -3,7 +3,7 @@ namespace PepperX.Core.Database.Postgresql
     using System.Collections.Generic;
 
     /// <summary>
-    /// Migration 39 (FILE_PROTOCOLS_PLAN.md FP6.7): names of case-insensitive containers found in any spelling. Adds a
+    /// Migration 39 (archive/FILE_PROTOCOLS_PLAN.md FP6.7): names of case-insensitive containers found in any spelling. Adds a
     /// function and moves no data.
     /// </summary>
     internal static class PostgresqlDirectorySchema

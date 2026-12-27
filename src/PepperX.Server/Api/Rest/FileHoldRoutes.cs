@@ -9,7 +9,7 @@ namespace PepperX.Server.Api.Rest
     using WatsonWebserver.Core.OpenApi;
 
     /// <summary>
-    /// The files and locks NFS and SMB clients hold, and their release by an administrator (FILE_PROTOCOLS_PLAN.md FP16.6), under
+    /// The files and locks NFS and SMB clients hold, and their release by an administrator (archive/FILE_PROTOCOLS_PLAN.md FP16.6), under
     /// <c>/v1.0/admin/files/holds</c>.
     /// </summary>
     public sealed class FileHoldRoutes

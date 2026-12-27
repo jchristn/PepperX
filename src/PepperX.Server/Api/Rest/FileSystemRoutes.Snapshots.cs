@@ -12,7 +12,7 @@ namespace PepperX.Server.Api.Rest
     using WatsonWebserver.Core.OpenApi;
 
     /// <summary>
-    /// Snapshots as folders and files (FILE_PROTOCOLS_PLAN.md FP25).
+    /// Snapshots as folders and files (archive/FILE_PROTOCOLS_PLAN.md FP25).
     /// </summary>
     public sealed partial class FileSystemRoutes
     {

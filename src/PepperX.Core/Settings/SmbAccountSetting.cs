@@ -4,7 +4,7 @@ namespace PepperX.Core.Settings
     using System.Collections.Generic;
 
     /// <summary>
-    /// An SMB account defined in settings (<c>Smb.Accounts</c>, FILE_PROTOCOLS_PLAN.md F9). Its password is never in the settings
+    /// An SMB account defined in settings (<c>Smb.Accounts</c>, archive/FILE_PROTOCOLS_PLAN.md F9). Its password is never in the settings
     /// file: it comes from the environment variable <c>PEPPERX_SMB_ACCOUNT_PASSWORD_{NAME}</c> (the name upper-cased, with
     /// <c>.</c> and <c>-</c> as <c>_</c>). Such accounts list with <c>Source: Settings</c> and cannot be changed over the API.
     /// </summary>

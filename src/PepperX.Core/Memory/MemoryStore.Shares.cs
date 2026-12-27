@@ -6,7 +6,7 @@ namespace PepperX.Core.Memory
     using PepperX.Core.Models;
 
     /// <summary>
-    /// Payloads several holders share (FILE_PROTOCOLS_PLAN.md FP19.2): each is charged once, in full, because any holder of one
+    /// Payloads several holders share (archive/FILE_PROTOCOLS_PLAN.md FP19.2): each is charged once, in full, because any holder of one
     /// byte of it keeps all of it in memory. While a payload is charged as an entry's own value or as a stored payload record (a
     /// "native" charge), those who share it pay nothing. Otherwise one sharer is charged; when it goes, the next one is.
     /// Lock order: the payload, then the holder.

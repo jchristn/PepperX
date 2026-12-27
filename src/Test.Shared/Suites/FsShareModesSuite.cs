@@ -24,7 +24,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// T-FSSHARE-01 to T-FSSHARE-08 (FILE_PROTOCOLS_PLAN.md FP6.8): the object routes, S3, RESP, the command interface, WebSockets, and MCP keep to
+    /// T-FSSHARE-01 to T-FSSHARE-08 (archive/FILE_PROTOCOLS_PLAN.md FP6.8): the object routes, S3, RESP, the command interface, WebSockets, and MCP keep to
     /// the share modes of files that NFS and SMB clients have open, whichever server holds the open, and a request about a file nobody has
     /// open costs no database round trip more. Runs in Durable and Memory mode.
     /// </summary>

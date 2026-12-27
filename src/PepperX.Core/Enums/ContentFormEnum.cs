@@ -1,7 +1,7 @@
 namespace PepperX.Core.Enums
 {
     /// <summary>
-    /// How an object version's content is stored (FILE_PROTOCOLS_PLAN.md, "Unified storage model"). Persisted as its number
+    /// How an object version's content is stored (archive/FILE_PROTOCOLS_PLAN.md, "Unified storage model"). Persisted as its number
     /// in <c>extents.content_form</c>; new members are appended.
     /// </summary>
     public enum ContentFormEnum

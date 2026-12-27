@@ -73,7 +73,7 @@ namespace PepperX.Warden.Core.Models
         public bool Active { get; set; } = true;
 
         /// <summary>
-        /// POSIX uid NFS clients see as the owner of what this user creates (FILE_PROTOCOLS_PLAN.md FP9.3), allocated from
+        /// POSIX uid NFS clients see as the owner of what this user creates (archive/FILE_PROTOCOLS_PLAN.md FP9.3), allocated from
         /// the tenant's range on first use or set by an administrator; unique within the tenant. Null until allocated.
         /// </summary>
         public long? PosixUid { get; set; } = null;
@@ -84,7 +84,7 @@ namespace PepperX.Warden.Core.Models
         public long? PosixGid { get; set; } = null;
 
         /// <summary>
-        /// The NT hash of the user's SMB password, encrypted with <c>Auth.SecretEncryptionKey</c> (FILE_PROTOCOLS_PLAN.md
+        /// The NT hash of the user's SMB password, encrypted with <c>Auth.SecretEncryptionKey</c> (archive/FILE_PROTOCOLS_PLAN.md
         /// FP10.2a), or null when none is set. The hash is as good as the password over SMB. Never serialized.
         /// </summary>
         [JsonIgnore]

@@ -36,7 +36,7 @@ namespace PepperX.Server.Api.Rest
 
         /// <summary>
         /// A handler for a route that reads, writes, or deletes objects: a file that an NFS or SMB client has open without sharing the
-        /// access refuses the request (FILE_PROTOCOLS_PLAN.md FP6.8), unless the open is of the client that <see cref="Constants.FileClientHeader"/> names.
+        /// access refuses the request (archive/FILE_PROTOCOLS_PLAN.md FP6.8), unless the open is of the client that <see cref="Constants.FileClientHeader"/> names.
         /// </summary>
         /// <param name="handler">The route's handler.</param>
         /// <returns>The handler to register.</returns>

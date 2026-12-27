@@ -4,7 +4,7 @@ namespace PepperX.Core.Nfs
     using PepperX.Core.Models;
 
     /// <summary>
-    /// A file or folder of a snapshot, resolved for a caller (FILE_PROTOCOLS_PLAN.md FP25).
+    /// A file or folder of a snapshot, resolved for a caller (archive/FILE_PROTOCOLS_PLAN.md FP25).
     /// </summary>
     internal sealed class NfsSnapshotTarget
     {

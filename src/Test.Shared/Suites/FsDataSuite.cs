@@ -15,7 +15,7 @@ namespace Test.Shared.Suites
     using FileAttributes = PepperX.Core.Models.FileAttributes;
 
     /// <summary>
-    /// FILE_PROTOCOLS_PLAN.md FP2.9: the file data path. Range reads over pieces and holes, range writes as one new extent and
+    /// archive/FILE_PROTOCOLS_PLAN.md FP2.9: the file data path. Range reads over pieces and holes, range writes as one new extent and
     /// one new piece list, the per-controller write-back buffer and its flush triggers, the write verifier, truncate and
     /// sparse files, compaction, RESP SETRANGE and APPEND, multipart completion on piece lists, copies by reference, and
     /// write sessions in versioned containers. Runs on the Durable target and, retargeted, on Memory.
@@ -907,7 +907,7 @@ namespace Test.Shared.Suites
             return result.Versions.Count(v => v.Key == key);
         }
 
-        // FP2 acceptance (FILE_PROTOCOLS_PLAN.md): sizes come from PEPPERX_FSDATA_SEQUENTIAL_BYTES,
+        // FP2 acceptance (archive/FILE_PROTOCOLS_PLAN.md): sizes come from PEPPERX_FSDATA_SEQUENTIAL_BYTES,
         // PEPPERX_FSDATA_LARGE_OBJECT_BYTES, and PEPPERX_FSDATA_SYNC_BYTES so a one-off run can measure 1 GiB and 5 GiB; the defaults
         // keep the suite quick.
         private const long DefaultSequentialBytes = 16L * 1024 * 1024;

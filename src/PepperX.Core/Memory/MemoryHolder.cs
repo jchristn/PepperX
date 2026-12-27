@@ -5,7 +5,7 @@ namespace PepperX.Core.Memory
     /// <summary>
     /// What holds payloads in memory: a key's entry, a noncurrent version, an object unlinked while open, or a snapshot. A payload
     /// several of them hold (hard links, copies, the pieces versions of a file have in common) is charged once, to one of them
-    /// (FILE_PROTOCOLS_PLAN.md FP19.2); <see cref="SharedBytes"/> is what this holder is charged for such payloads.
+    /// (archive/FILE_PROTOCOLS_PLAN.md FP19.2); <see cref="SharedBytes"/> is what this holder is charged for such payloads.
     /// </summary>
     public abstract class MemoryHolder
     {

@@ -14,7 +14,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// File protocol locks, opens, and share modes (FILE_PROTOCOLS_PLAN.md FP5.4): conflicts between two controllers on one
+    /// File protocol locks, opens, and share modes (archive/FILE_PROTOCOLS_PLAN.md FP5.4): conflicts between two controllers on one
     /// database, client and instance lease expiry, grace-period reclaim, share modes, delegation recall, SMB compare-and-swap,
     /// break delivery between controllers, and a controller's death releasing its state after the lease (SMB) or the lease plus
     /// the grace period (NFS).

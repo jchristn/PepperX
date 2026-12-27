@@ -4,7 +4,7 @@ namespace PepperX.Core.Models
     using System.Text.Json.Nodes;
 
     /// <summary>
-    /// What a new job is (FILE_PROTOCOLS_PLAN.md F27). With a purpose key, a create while an open job of the kind has the same key
+    /// What a new job is (archive/FILE_PROTOCOLS_PLAN.md F27). With a purpose key, a create while an open job of the kind has the same key
     /// returns that job instead.
     /// </summary>
     public class JobCreate

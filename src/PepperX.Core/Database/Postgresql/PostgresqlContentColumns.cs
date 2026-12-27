@@ -31,7 +31,7 @@ namespace PepperX.Core.Database.Postgresql
         internal const string PrefixedColumns = "e.object_id, e.content_form, e.inline_content, e.mode, e.uid, e.gid, e.nlink, e.atime_utc, e.mtime_utc, e.ctime_utc, e.birth_utc, e.dos_attributes, e.manifested, e.metadata_object";
 
         /// <summary>
-        /// The object ID a new row of a key takes (FILE_PROTOCOLS_PLAN.md FP3.1). A current row takes the object the key names
+        /// The object ID a new row of a key takes (archive/FILE_PROTOCOLS_PLAN.md FP3.1). A current row takes the object the key names
         /// through the entry tree (an overwrite, or a write to a deleted key that continues its history), else the caller's
         /// <c>@oid</c> when no entry and no other current row has it (an intent's, a restore's), else a new one. Any
         /// other row takes the caller's, else the object of the key's history, else a new one. Parameters <c>@cid</c>,

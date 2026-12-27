@@ -159,7 +159,7 @@ namespace PepperX.Core.Enums
         ClusterUpgradeRequired,
 
         /// <summary>
-        /// The key cannot be a file path (400, FILE_PROTOCOLS_PLAN.md F15): an empty part, a leading '/', a '.' or '..' part, a
+        /// The key cannot be a file path (400, archive/FILE_PROTOCOLS_PLAN.md F15): an empty part, a leading '/', a '.' or '..' part, a
         /// NUL byte, a part over 255 bytes, a folder that is a file, or content under a key ending in '/'. The error's context
         /// holds <c>Key</c>, <c>Reason</c>, and <c>Part</c>.
         /// </summary>

@@ -357,7 +357,7 @@ namespace PepperX.Core.Memory
         #region Internal-Methods
 
         /// <summary>
-        /// Give the entry a new key (FILE_PROTOCOLS_PLAN.md FP3.12, a Memory rename in place). The caller holds the container's gate
+        /// Give the entry a new key (archive/FILE_PROTOCOLS_PLAN.md FP3.12, a Memory rename in place). The caller holds the container's gate
         /// on the write side, has taken the entry out of the container's key indexes, and puts it back under the new key.
         /// </summary>
         /// <param name="key">New key.</param>
@@ -420,7 +420,7 @@ namespace PepperX.Core.Memory
 
         /// <summary>
         /// Another write is replacing this entry: it left the key's locks and counters, and its key stays in the index until the new
-        /// entry takes it, so a reader of names never misses the name (FILE_PROTOCOLS_PLAN.md FP19.2).
+        /// entry takes it, so a reader of names never misses the name (archive/FILE_PROTOCOLS_PLAN.md FP19.2).
         /// </summary>
         internal bool Superseded { get; set; } = false;
 

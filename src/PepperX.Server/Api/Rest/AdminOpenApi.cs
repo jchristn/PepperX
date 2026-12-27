@@ -197,7 +197,7 @@ namespace PepperX.Server.Api.Rest
                 ReadOnly = false,
                 Squash = "Root"
             });
-            Add(s, typeof(SmbShare), "An SMB share (FILE_PROTOCOLS_PLAN.md FP8.2): a container, or a folder in it, offered to SMB clients on given networks. Warnings appears on create and update only.", new
+            Add(s, typeof(SmbShare), "An SMB share: a container, or a folder in it, offered to SMB clients on given networks. Warnings appears on create and update only.", new
             {
                 Id = "shr_mz9k3c4d_Hq2Lm9XvB7e",
                 Name = "shop",

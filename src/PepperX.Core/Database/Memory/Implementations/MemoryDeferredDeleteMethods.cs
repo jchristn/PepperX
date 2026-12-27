@@ -11,7 +11,7 @@ namespace PepperX.Core.Database.Memory.Implementations
     using PepperX.Core.Models;
 
     /// <summary>
-    /// Memory-mode implementation of <see cref="IDeferredDeleteMethods"/> (FILE_PROTOCOLS_PLAN.md F26) over
+    /// Memory-mode implementation of <see cref="IDeferredDeleteMethods"/> (archive/FILE_PROTOCOLS_PLAN.md F26) over
     /// <see cref="MemoryStore.Unlinked"/>. Thread-safe.
     /// </summary>
     public sealed class MemoryDeferredDeleteMethods : IDeferredDeleteMethods

@@ -1,7 +1,7 @@
 namespace PepperX.Warden.Core.Database.Postgresql.Queries
 {
     /// <summary>
-    /// Postgresql SQL for <c>kerberosrealms</c> and <c>kerberosprincipalmaps</c> (FILE_PROTOCOLS_PLAN.md FP9). Parameters are named after columns.
+    /// Postgresql SQL for <c>kerberosrealms</c> and <c>kerberosprincipalmaps</c> (archive/FILE_PROTOCOLS_PLAN.md FP9). Parameters are named after columns.
     /// </summary>
     public static class PostgresqlKerberosRealmQueries
     {

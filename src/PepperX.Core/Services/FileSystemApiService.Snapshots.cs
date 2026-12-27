@@ -11,7 +11,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.DataTypes;
 
     /// <summary>
-    /// Snapshots as folders and files (FILE_PROTOCOLS_PLAN.md FP25): what the REST routes and a Warden read.
+    /// Snapshots as folders and files (archive/FILE_PROTOCOLS_PLAN.md FP25): what the REST routes and a Warden read.
     /// </summary>
     public sealed partial class FileSystemApiService
     {

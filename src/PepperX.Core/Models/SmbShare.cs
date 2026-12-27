@@ -6,7 +6,7 @@ namespace PepperX.Core.Models
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// An SMB share on this controller (FILE_PROTOCOLS_PLAN.md FP8.2, design/files/DX.md "SMB shares"): a container, or a folder in
+    /// An SMB share on this controller (archive/FILE_PROTOCOLS_PLAN.md FP8.2, design/files/DX.md "SMB shares"): a container, or a folder in
     /// it, offered to SMB clients on given networks. The share holds the folder's object ID, so it follows a later rename of
     /// the folder.
     /// </summary>

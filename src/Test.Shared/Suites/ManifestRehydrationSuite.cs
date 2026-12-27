@@ -16,7 +16,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// Object manifests (FILE_PROTOCOLS_PLAN.md FP1.5): records queued with each content commit reach the storage nodes,
+    /// Object manifests (archive/FILE_PROTOCOLS_PLAN.md FP1.5): records queued with each content commit reach the storage nodes,
     /// checkpoints retire earlier segments, and a database lost and rebuilt from the storage nodes restores inline content
     /// and multi-piece objects byte for byte, with their object IDs. Durable mode only (Memory mode has no rebuild).
     /// </summary>

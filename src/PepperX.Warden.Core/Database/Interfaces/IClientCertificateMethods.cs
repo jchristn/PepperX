@@ -8,7 +8,7 @@ namespace PepperX.Warden.Core.Database.Interfaces
     using PepperX.Warden.Core.Responses;
 
     /// <summary>
-    /// Client certificates registered on credentials (<c>clientcertificates</c>, FILE_PROTOCOLS_PLAN.md FP9.2).
+    /// Client certificates registered on credentials (<c>clientcertificates</c>, archive/FILE_PROTOCOLS_PLAN.md FP9.2).
     /// Implementations are thread-safe.
     /// </summary>
     public interface IClientCertificateMethods

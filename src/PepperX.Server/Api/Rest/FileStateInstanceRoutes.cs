@@ -11,7 +11,7 @@ namespace PepperX.Server.Api.Rest
     using WatsonWebserver.Core.OpenApi;
 
     /// <summary>
-    /// File protocol state of servers outside the cluster under <c>/v1.0/fs/state/instances</c> (FILE_PROTOCOLS_PLAN.md FP9.8,
+    /// File protocol state of servers outside the cluster under <c>/v1.0/fs/state/instances</c> (archive/FILE_PROTOCOLS_PLAN.md FP9.8,
     /// FP10.6): Warden registers its NFS and SMB servers here and keeps their opens, locks, and share modes in the cluster's state.
     /// </summary>
     public sealed class FileStateInstanceRoutes

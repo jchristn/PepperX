@@ -18,7 +18,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// FILE_PROTOCOLS_PLAN.md FP3.11 (decision F26): unlink while open. Removing the last name of an object a client holds
+    /// archive/FILE_PROTOCOLS_PLAN.md FP3.11 (decision F26): unlink while open. Removing the last name of an object a client holds
     /// open removes the name at once on every protocol and records a deferred delete keyed by object ID; reads and writes
     /// through the handle keep working; the content is freed at the last close or when the holding controller's lease
     /// lapses. Runs on the Durable target and, retargeted, on Memory.

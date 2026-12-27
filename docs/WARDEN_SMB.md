@@ -1,7 +1,7 @@
 # SMB through Warden
 
 PepperX.Warden serves a tenant's containers to Windows, macOS, and Linux as SMB shares, with authentication, roles, and
-audit (FILE_PROTOCOLS_PLAN.md FP10). It hosts the [OpenCIFS](https://github.com/jchristn/OpenCIFS) 0.4.0 server itself
+audit (archive/FILE_PROTOCOLS_PLAN.md FP10). It hosts the [OpenCIFS](https://github.com/jchristn/OpenCIFS) 0.4.0 server itself
 (SMB 2.0.2 to 3.1.1) and reaches files through the nodes' [filesystem API](FILESYSTEM_API.md). SMB on a node, without
 Warden, is in [SMB.md](SMB.md), and [FILES.md](FILES.md#through-warden) has the steps for the Docker stack.
 

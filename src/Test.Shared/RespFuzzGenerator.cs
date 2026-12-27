@@ -82,7 +82,7 @@ namespace Test.Shared
         // a control byte, lone and invalid bytes, an overlong form, an encoded surrogate, a truncated sequence, valid two-
         // and three-byte characters, and CR LF TAB. A pool slot always maps to the same suffix, so the pool keeps its size
         // and commands still meet each other's keys. The control byte is 0x1F, not NUL: since 0.7.0 a key is a file path
-        // and PepperX refuses a key holding NUL (FILE_PROTOCOLS_PLAN.md F15), a known incompatibility with Redis.
+        // and PepperX refuses a key holding NUL (archive/FILE_PROTOCOLS_PLAN.md F15), a known incompatibility with Redis.
         private static readonly string[] _BinarySlots = new string[]
         {
             "\u001f", "\u00ff\u0080", "\u00c3\u00a9\u00ed\u00a0\u0080"

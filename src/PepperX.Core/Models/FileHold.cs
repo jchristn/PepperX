@@ -5,7 +5,7 @@ namespace PepperX.Core.Models
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// An open file, or the locks of one lock owner in one file, that a client of a file protocol holds (FILE_PROTOCOLS_PLAN.md FP16.6).
+    /// An open file, or the locks of one lock owner in one file, that a client of a file protocol holds (archive/FILE_PROTOCOLS_PLAN.md FP16.6).
     /// </summary>
     public class FileHold
     {

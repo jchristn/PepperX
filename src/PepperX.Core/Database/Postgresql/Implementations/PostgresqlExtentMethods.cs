@@ -2015,7 +2015,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <summary>
-        /// The rest of a content commit (FILE_PROTOCOLS_PLAN.md FP1.3), in the transaction that inserts the version row: the
+        /// The rest of a content commit (archive/FILE_PROTOCOLS_PLAN.md FP1.3), in the transaction that inserts the version row: the
         /// data extents written for it become state Piece, its pieces are inserted, and its manifest record is queued. One
         /// round trip; nothing for a whole-object write.
         /// </summary>

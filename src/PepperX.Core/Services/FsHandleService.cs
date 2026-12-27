@@ -15,14 +15,14 @@ namespace PepperX.Core.Services
     using SyslogLogging;
 
     /// <summary>
-    /// Open handles and unlink while open (FILE_PROTOCOLS_PLAN.md F26, FP3.11), the API a file protocol host calls by object ID:
+    /// Open handles and unlink while open (archive/FILE_PROTOCOLS_PLAN.md F26, FP3.11), the API a file protocol host calls by object ID:
     /// <see cref="OpenAsync"/> when it opens an object (OpenNFS <c>RetainObjectAsync</c>, OpenCIFS <c>CreateAsync</c>),
     /// reads and writes through <see cref="FileDataService"/> by the same object ID, and <see cref="CloseAsync"/> when the handle
     /// closes (OpenNFS <c>ReleaseObjectAsync</c>, OpenCIFS <c>CloseAsync</c>). Removing the object's last name while any handle
     /// remains, on any controller and through any protocol (<see cref="FsNamespaceService.RemoveAsync"/>, a rename that replaces
     /// it, an S3, REST, WebSocket, or MCP delete), takes the name away at once and defers the delete: the object keeps its
     /// content, readable and writable by object ID, until its last handle closes or the controller holding it loses its lease.
-    /// Each unlinked object is a <c>DeferredDelete</c> job (FILE_PROTOCOLS_PLAN.md F27) that frees it once no live handle holds
+    /// Each unlinked object is a <c>DeferredDelete</c> job (archive/FILE_PROTOCOLS_PLAN.md F27) that frees it once no live handle holds
     /// it (<see cref="ReapObjectAsync"/>); this service's own loop, a liveness loop named <c>files.handle-lease</c>, only renews
     /// this controller's handle lease, removes handles whose lease lapsed, and reports the pending count. One instance per
     /// controller. Thread-safe.

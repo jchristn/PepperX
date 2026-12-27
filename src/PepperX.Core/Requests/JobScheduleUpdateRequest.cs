@@ -3,7 +3,7 @@ namespace PepperX.Core.Requests
     using System.Text.Json.Serialization;
 
     /// <summary>
-    /// Change a schedule (FILE_PROTOCOLS_PLAN.md F27). Fields left null keep their values; <c>Reset</c> returns the schedule to
+    /// Change a schedule (archive/FILE_PROTOCOLS_PLAN.md F27). Fields left null keep their values; <c>Reset</c> returns the schedule to
     /// the defaults its settings give.
     /// </summary>
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
