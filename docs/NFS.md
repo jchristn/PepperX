@@ -4,7 +4,7 @@ A PepperX node serves containers over NFS v3, v4.0, v4.1, and v4.2, on top of th
 WebSockets, MCP, and the filesystem API (FILE_PROTOCOLS_PLAN.md FP7). A file written over NFS is an object over S3 and
 REST once it is committed or closed. An object written over S3 is a file over NFS at once. NFS is off by default.
 
-The server is [OpenNFS](https://github.com/jchristn/OpenNFS) 0.3.1 over PepperX's namespace, file data, and file state
+The server is [OpenNFS](https://github.com/jchristn/OpenNFS) 0.4.0 over PepperX's namespace, file data, and file state
 services. NFS works in both modes. In Durable mode every node of a cluster serves the same exports, filehandles, and
 locks.
 
@@ -153,6 +153,11 @@ With `Files.EnforceModeBits` on (the default, a live setting), the node checks e
 
 With `Files.EnforceModeBits` off, every request that reaches the namespace is allowed.
 
+The node answers ACCESS by the same rules, and an NFSv4 open the caller may not make is refused at the open. What only the owner or
+root may do is refused with `NFS3ERR_PERM` or `NFS4ERR_PERM` ("Operation not permitted"), the rest with `NFS3ERR_ACCES` or
+`NFS4ERR_ACCESS` ("Permission denied"). Linux keeps an answer to ACCESS until the file's attributes change or its attribute cache
+ends, so a new right can take a few seconds to show.
+
 Owners and groups are numeric. NFSv4 sends them as `uid@domain` or as bare numbers, and the node accepts both.
 Objects written over REST or S3 belong to uid 0 and gid 0, with mode 0644 for files and 0755 for folders.
 
@@ -184,7 +189,9 @@ Objects written over REST or S3 belong to uid 0 and gid 0, with mode 0644 for fi
   During a grace period SMB clients cannot lock bytes that an NFS client may still reclaim.
 - **With Warden:** the NFS and SMB servers of [Warden](WARDEN_NFS.md) keep their locks and opens in the same place.
 - **Leases:** each node holds a lease on its NFS state, `Files.LockLeaseSeconds`. The v4.1 and v4.2 lease clients see is the
-  same value, clamped to 10 to 3600 seconds. The v4.0 lease is always 300 seconds (OpenNFS 0.3.1).
+  same value, clamped to 10 to 3600 seconds. The v4.0 lease is always 300 seconds. A v4.0 client that only reads and writes for longer
+  than that, with no open, close, or lock in between, loses its locks and gets `EIO`: the server does not count a read or write as a
+  sign of life, and Linux expects it to. Mount v4.1 or v4.2 for programs that hold a lock for long.
 - **Grace:** a node that stops renewing loses its lease `Files.LockLeaseSeconds` after its last renewal, and within a third of
   the lease after that another node notices. The cluster then stays in a grace period for `Nfs.GracePeriodSeconds` (default 90). During it, new locks are refused (`NLM4_DENIED_GRACE_PERIOD`,
   `NFS4ERR_GRACE`). The failed node's clients may reclaim exactly the locks they held, through any node. When it ends,
@@ -200,8 +207,11 @@ Objects written over REST or S3 belong to uid 0 and gid 0, with mode 0644 for fi
 ### A client that vanished
 
 An NFSv4 client renews a lease, so what it held is released soon after it is gone. An NFSv3 client has no lease: its locks stay until
-it unlocks. A restart of its machine does not release them either, because that needs NSM, which OpenNFS 0.3.1 does not have. An
-administrator releases them. There is no time limit, because a server cannot tell a client that is gone from one that is quiet.
+it unlocks. After a restart of its machine the client says so through NSM, and the node then releases them. **Linux says it over UDP
+only**, which the node hears with `Nfs.EnableNsmUdp`. That is off by default because of its risk: a UDP packet can carry any sender's
+address, so whoever reaches the port and knows a client's name and address can make the node release that client's locks while
+the client goes on as if it held them. Turn it on only where no untrusted machine reaches the port. Otherwise an
+administrator releases the locks. There is no time limit, because a server cannot tell a client that is gone from one that is quiet.
 
 1. Open **Open files and locks** in the dashboard, or `GET /v1.0/admin/files/holds?protocol=Nfs`. It shows the client, the file, the
    ranges, and since when.
@@ -229,7 +239,7 @@ cp /mnt/shop/reports/.snapshot/nightly-2026-12-23/q1.csv /mnt/shop/reports/
 - **A real `.snapshot`.** One that another protocol made is shown instead of the snapshots, for that folder. NFS clients cannot make,
   rename to, or link to the name while `Nfs.SnapshotDirectory` is on.
 - **Writes** are refused with `NFS3ERR_ACCES` or `NFS4ERR_ACCESS`. Read-only file systems normally answer "read-only file system";
-  OpenNFS 0.3.1 has no way to say so.
+  OpenNFS gives the node no way to say so for one folder.
 - **Permission.** A client needs what it needs on the live folder: the export, its networks and squash, and search permission on the
   folder. Inside, the owner and mode bits of the time of the snapshot apply. A later `chmod` of the live file does not reach into
   a snapshot.
@@ -277,7 +287,8 @@ TLS is TLS 1.3 only, as the RFC requires. .NET on macOS does not offer it, so a 
 Set `Nfs.ProxyProtocol.Enabled` and list the load balancers in `Nfs.ProxyProtocol.TrustedProxies` (CIDR). The node then
 reads a PROXY v1 or v2 header on each connection from those addresses. Exports' client networks, logs, and analytics
 then see the client's address, not the load balancer's. Connections from other addresses are served as they are, under
-their own address, and no header from them is trusted. The relay covers the NFS, MOUNT, and NLM ports.
+their own address, and a header from them ends the connection. This covers the NFS, MOUNT, NLM, and NSM ports. A trusted load balancer
+that sends no header is served under its own address.
 
 ## Several nodes and failover
 
@@ -303,12 +314,21 @@ of files it had locked fail with EIO. A client that arrives after grace may find
 - A longer grace period widens the window: with `Nfs.GracePeriodSeconds` 180 it is 120 to 240 seconds. A shorter lease moves
   it forward, and also makes a node lose its state sooner when the database does not answer.
 - If no client locks files, move at once: the pause is then a few seconds.
+- A v4.0 client that is idle asks its server for a sign of life only every 200 seconds or so, so it can miss the grace period and lose
+  its locks. v4.1 and v4.2 clients ask in time.
 - Do not move clients back while their node works. Moving a client off a live node costs it its locks.
-- v4.0 clients renew a lease of 300 seconds (OpenNFS 0.3.1), so an idle one may notice the new node only after grace has ended.
 
-**NFSv3 locks do not survive a failover.** A server tells its v3 clients to reclaim their locks with NSM (`SM_NOTIFY`), which
-OpenNFS 0.3.1 does not send. The locks are protected until grace ends. After that another client can take them, while the
-first one still believes it holds them and goes on writing, for as long as it likes. Use v4.1 or v4.2 where locks matter.
+**NFSv3 clients are told to reclaim.** An NFSv3 client does not notice by itself that its server lost its locks. When half of the grace
+period is over, one of the remaining nodes tells each client that held locks (`SM_NOTIFY` of NSM), and tries for 15 minutes. Linux then looks for
+the server for about a minute, takes its locks again, and gives them up when it finds none, so its address must lead to a node by
+then. The window above does that with the defaults. For this:
+
+- The client runs rpcbind and `rpc.statd`, and nodes can reach both, UDP included. A firewall or NAT between them stops it.
+- The client recognizes the server by the address it mounted. Nodes know it from the client's connection, also with the PROXY protocol. A
+  load balancer without the PROXY protocol, or a port mapping, hides it: list the address in `Nfs.ServerHostnames`.
+
+A client that is not told keeps writing as if it held the lock, and after grace another client can take it. Use v4.1 or v4.2 where
+locks matter.
 
 **With HAProxy** use version 3.2 or later. 3.0.33 can leave a client connected to nothing, for as long as `timeout client`, when
 its connection to a node was being made at the moment the node was marked down. Turn on client keepalive (`option clitcpka`) as
@@ -328,6 +348,9 @@ at the next start. The dashboard's **Settings > NFS** page shows each setting wi
 | `Nfs.MountPort` | `NfsMountPort` | `PEPPERX_NFS_MOUNT_PORT` | 1 to 65535, 20048 | Restart |
 | `Nfs.LockManagerPort` | `NfsLockManagerPort` | `PEPPERX_NFS_LOCK_MANAGER_PORT` | 1 to 65535, 32803 | Restart |
 | `Nfs.RpcBindPort` | `NfsRpcBindPort` | `PEPPERX_NFS_RPCBIND_PORT` | 0 (off) to 65535, 111 | Restart |
+| `Nfs.NsmPort` | `NfsNsmPort` | `PEPPERX_NFS_NSM_PORT` | 0 (a free port, which clients find through rpcbind) to 65535, 0. Where restarted NFSv3 clients report. Set it when a firewall, a port mapping, or a load balancer is in between | Restart |
+| `Nfs.EnableNsmUdp` | `NfsEnableNsmUdp` | `PEPPERX_NFS_NSM_UDP` | false. [The risk](#a-client-that-vanished) | Restart |
+| `Nfs.ServerHostnames` | `NfsServerHostnames` | `PEPPERX_NFS_SERVER_HOSTNAMES` | none: names and addresses clients mount by, when a load balancer hides them ([failover](#several-nodes-and-failover)) | Live |
 | `Nfs.EnableV3`, `EnableV40`, `EnableV41`, `EnableV42` | `NfsEnableV3`, `NfsEnableV40`, and so on | `PEPPERX_NFS_ENABLE_V3` and so on | true | Restart |
 | `Nfs.GracePeriodSeconds` | `NfsGracePeriodSeconds` | `PEPPERX_NFS_GRACE_PERIOD_SECONDS` | 15 to 600, 90 | Live |
 | `Nfs.SnapshotDirectory` | `NfsSnapshotDirectory` | `PEPPERX_NFS_SNAPSHOT_DIRECTORY` | true: a hidden `.snapshot` in every folder | Live |
@@ -374,31 +397,29 @@ NFS works in Memory mode with these differences:
 - Under an evicting policy a file can disappear like any key; its handle is then stale. Files that are open (NFSv4), locked, or partly
   written, and folders, are never evicted. NFSv3 has no opens, so only a lock or an uncommitted write protects a file there. See
   [Files and eviction](MEMORY_MODE.md#files-and-eviction).
-- A write that does not fit under the memory limit answers `NFS3ERR_IO` or `NFS4ERR_IO`, because OpenNFS 0.3.1 offers the host no "no space"
+- A write that does not fit under the memory limit answers `NFS3ERR_IO` or `NFS4ERR_IO`, because OpenNFS offers the host no "no space"
   answer.
+- A node that stops takes its list of NFSv3 clients with it, so they are not told to reclaim their locks.
 
 ## Known gaps
 
-These come from OpenNFS 0.3.1 or are not built yet.
+These come from OpenNFS 0.4.0 or are not built yet.
 
 - **Special files.** FIFOs, device nodes, and sockets cannot be created (`NFS3ERR_NOTSUPP`, `NFS4ERR_BADTYPE`): OpenNFS
-  0.3.1 has no v3 MKNOD, and for v4 it does not tell the node who asks, so the node could not check permissions.
+  has no v3 MKNOD, and the node does not offer them over v4 alone.
   Those made through the [filesystem API](FILESYSTEM_API.md) show as empty files.
 - **Hard links to symbolic links.** A symbolic link has one name: LINK of one is `NFS3ERR_NOTSUPP` or `NFS4ERR_NOTSUPP`.
 - **NFSv4.2 extras.** ALLOCATE, DEALLOCATE, SEEK, READ_PLUS, COPY, and CLONE are `NFS4ERR_NOTSUPP`; they are optional. Linux
   copies through the client instead, and finds no holes in sparse files. Extended attributes are not supported on any version.
 - **A full write-back buffer.** A WRITE that finds the buffer full because storage does not take its writes
-  (`Files.WriteBackMaxBytes`) is held by the server until the buffer drains, for up to 30 seconds, so the client waits and sees no
-  error. If the buffer is still full then, the answer is `NFS3ERR_IO` or `NFS4ERR_IO`: OpenNFS 0.3.1 offers the host no way to
-  answer `NFS3ERR_JUKEBOX` or `NFS4ERR_DELAY`. Other requests on the same connection may wait behind the held one.
-- **NFSv3 owners.** v3 attributes always report owner and group 0. OpenNFS 0.3.1 does not pass the host's uid and gid
-  into `fattr3`. The node stores and enforces the real owner, and v4 reports it.
-- **ACCESS.** OpenNFS answers ACCESS by itself and grants every right. The client may then allow an open that the node
-  refuses on the first READ or WRITE, with an error at that point rather than at open.
-- **EPERM.** Refusals for lack of ownership (chmod, chown, explicit times) return `NFS3ERR_ACCES` or `NFS4ERR_ACCESS`,
-  so clients see EACCES where POSIX wants EPERM.
-- **Space.** v3 FSSTAT and the v4 space attributes report 0.
-- **Not available yet.** Delegations and Kerberos (RPCSEC_GSS) need OpenNFS 0.4.0.
+  (`Files.WriteBackMaxBytes`) is answered `NFS3ERR_JUKEBOX` or `NFS4ERR_DELAY`: the client waits and sends it again, and the
+  application sees no error, only a slow write.
+- **Space.** `df` shows the size and free space of the storage, which every container shares, not a container's quota. The number of
+  files is reported as 0.
+- **Long reads and writes over v4.0** do not keep the client's 300 second lease alive ([Locks](#locks-opens-and-grace)). Use v4.1 or v4.2.
+- **Delegations** are off.
+- **Kerberos** (RPCSEC_GSS) is offered by [Warden](WARDEN_NFS.md#kerberos), not by a node.
+- **A waiting NFSv3 lock is not called back** when it becomes free. The client asks again, after up to 30 seconds on Linux.
 - **Export root attributes.** OpenNFS checks every export's folder before it answers MOUNT, so a client outside an
   export's networks can read the attributes of the export's root folder, though nothing else.
 

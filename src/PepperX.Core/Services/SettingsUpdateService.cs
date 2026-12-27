@@ -419,6 +419,11 @@ namespace PepperX.Core.Services
             if (u.NfsMountPort.HasValue) Range("NfsMountPort", u.NfsMountPort.Value, Settings.NfsSettings.MinPort, Settings.NfsSettings.MaxPort);
             if (u.NfsLockManagerPort.HasValue) Range("NfsLockManagerPort", u.NfsLockManagerPort.Value, Settings.NfsSettings.MinPort, Settings.NfsSettings.MaxPort);
             if (u.NfsRpcBindPort.HasValue) Range("NfsRpcBindPort", u.NfsRpcBindPort.Value, 0, Settings.NfsSettings.MaxPort);
+            if (u.NfsNsmPort.HasValue) Range("NfsNsmPort", u.NfsNsmPort.Value, 0, Settings.NfsSettings.MaxPort);
+            foreach (string name in u.NfsServerHostnames ?? new List<string>())
+            {
+                if (!Settings.NfsSettings.IsServerHostname(name)) Fail("NfsServerHostnames", "'" + name + "' is not a host name or an IP address");
+            }
             if (u.NfsProxyProtocolHeaderTimeoutMs.HasValue)
                 Range("NfsProxyProtocolHeaderTimeoutMs", u.NfsProxyProtocolHeaderTimeoutMs.Value, Settings.ProxyProtocolSettings.MinHeaderTimeoutMs, Settings.ProxyProtocolSettings.MaxHeaderTimeoutMs);
             if (u.NfsMaxConnections.HasValue) Range("NfsMaxConnections", u.NfsMaxConnections.Value, Settings.NfsSettings.MinConnections, Settings.NfsSettings.MaxConnectionsLimit);
@@ -543,7 +548,7 @@ namespace PepperX.Core.Services
 
         private static bool NfsChanged(UpdateSettingsRequest u)
         {
-            return u.NfsEnabled.HasValue || u.NfsPort.HasValue || u.NfsMountPort.HasValue || u.NfsLockManagerPort.HasValue || u.NfsRpcBindPort.HasValue
+            return u.NfsEnabled.HasValue || u.NfsPort.HasValue || u.NfsMountPort.HasValue || u.NfsLockManagerPort.HasValue || u.NfsRpcBindPort.HasValue || u.NfsNsmPort.HasValue
                 || u.NfsEnableV3.HasValue || u.NfsEnableV40.HasValue || u.NfsEnableV41.HasValue || u.NfsEnableV42.HasValue
                 || u.NfsTlsPemCertificateFile != null || u.NfsTlsPemPrivateKeyFile != null || u.NfsTlsRequired.HasValue
                 || u.NfsProxyProtocolEnabled.HasValue || u.NfsTrustedProxies != null;
@@ -674,6 +679,9 @@ namespace PepperX.Core.Services
             Add(u.NfsMountPort.HasValue, "Nfs.MountPort", false, live, restart);
             Add(u.NfsLockManagerPort.HasValue, "Nfs.LockManagerPort", false, live, restart);
             Add(u.NfsRpcBindPort.HasValue, "Nfs.RpcBindPort", false, live, restart);
+            Add(u.NfsNsmPort.HasValue, "Nfs.NsmPort", false, live, restart);
+            Add(u.NfsEnableNsmUdp.HasValue, "Nfs.EnableNsmUdp", false, live, restart);
+            Add(u.NfsServerHostnames != null, "Nfs.ServerHostnames", true, live, restart);
             Add(u.NfsEnableV3.HasValue, "Nfs.EnableV3", false, live, restart);
             Add(u.NfsEnableV40.HasValue, "Nfs.EnableV40", false, live, restart);
             Add(u.NfsEnableV41.HasValue, "Nfs.EnableV41", false, live, restart);

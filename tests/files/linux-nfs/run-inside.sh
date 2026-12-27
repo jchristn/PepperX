@@ -100,10 +100,11 @@ for v in ${NFS_VERSIONS}; do
   entries=4
   if ln "${sub}/b.txt" "${sub}/hard" && [ "$(stat -c %h "${sub}/b.txt")" = "2" ]; then pass "${v} hardlink"; else fail "${v} hardlink"; fi
   if chmod 0640 "${sub}/b.txt" && [ "$(stat -c %a "${sub}/b.txt")" = "640" ]; then pass "${v} chmod"; else fail "${v} chmod"; fi
-  if [ "${v}" = "3" ]; then
-    # OpenNFS 0.3.1 reports uid and gid 0 in every NFSv3 fattr3; the change is stored (the NFSv4 mounts show it).
-    if chown 1234:5678 "${sub}/b.txt"; then pass "${v} chown accepted (v3 attributes report 0:0, OpenNFS 0.3.1)"; else fail "${v} chown"; fi
-  elif chown 1234:5678 "${sub}/b.txt" && [ "$(stat -c %u:%g "${sub}/b.txt")" = "1234:5678" ]; then pass "${v} chown"; else fail "${v} chown ($(stat -c %u:%g "${sub}/b.txt"))"; fi
+  if chown 1234:5678 "${sub}/b.txt" && [ "$(stat -c %u:%g "${sub}/b.txt")" = "1234:5678" ]; then pass "${v} chown"; else fail "${v} chown ($(stat -c %u:%g "${sub}/b.txt"))"; fi
+  # The kernel asks ACCESS before it opens, and the owner's bits are for another user now.
+  if setpriv --reuid 4321 --regid 4321 --clear-groups cat "${sub}/b.txt" >/dev/null 2>"/results/access-${v}.err"; then fail "${v} another user opened a 0640 file"; else pass "${v} another user cannot open a 0640 file"; fi
+  if setpriv --reuid 4321 --regid 4321 --clear-groups chmod 0777 "${sub}/b.txt" 2>"/results/eperm-${v}.err"; then fail "${v} another user changed the mode"; elif grep -q "Operation not permitted" "/results/eperm-${v}.err"; then pass "${v} chmod by another user: EPERM"; else fail "${v} chmod by another user ($(head -1 "/results/eperm-${v}.err"))"; fi
+  if [ "$(df --output=size "${dir}" | tail -1 | tr -d ' ')" -gt 0 ]; then pass "${v} df shows a size"; else fail "${v} df shows a size"; fi
   if truncate -s 100000 "${sub}/b.txt" && [ "$(stat -c %s "${sub}/b.txt")" = "100000" ]; then pass "${v} truncate"; else fail "${v} truncate"; fi
   if dd if=/dev/urandom of="${sub}/big" bs=1M count=8 status=none && sync && [ "$(stat -c %s "${sub}/big")" = "8388608" ]; then pass "${v} 8MiB write"; else fail "${v} 8MiB write"; fi
   n=$(ls "${sub}" | wc -l); if [ "${n}" = "${entries}" ]; then pass "${v} readdir"; else fail "${v} readdir (${n} entries)"; fi

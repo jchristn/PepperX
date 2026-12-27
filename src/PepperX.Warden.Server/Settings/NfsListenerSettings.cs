@@ -43,7 +43,8 @@ namespace PepperX.Warden.Server.Settings
 
         /// <summary>
         /// The host names clients mount (<c>mount warden.example.com:/</c>), shown on the dashboard's Connect page. A Kerberos
-        /// keytab needs an <c>nfs/</c> principal for each. Empty uses the machine's name. Live.
+        /// keytab needs an <c>nfs/</c> principal for each. Empty uses the machine's name. An NFSv3 client that is told of a failure
+        /// recognizes Warden by these too: add the floating address when a load balancer without PROXY protocol hides it. Live.
         /// </summary>
         public List<string> ServerHostnames
         {
@@ -104,6 +105,33 @@ namespace PepperX.Warden.Server.Settings
                 _LockManagerPort = CheckPort(value, nameof(LockManagerPort), false);
             }
         }
+
+        /// <summary>
+        /// The NSM (network status monitor) port, where an NFSv3 client that restarted says so, and its old locks are released. 0
+        /// (default) picks a free port, which clients find through rpcbind; give a fixed one, 1 to 65535, when a firewall, a port
+        /// mapping, or a load balancer is in between.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is outside 0 to 65535.</exception>
+        public int NsmPort
+        {
+            get
+            {
+                return _NsmPort;
+            }
+            set
+            {
+                _NsmPort = CheckPort(value, nameof(NsmPort), true);
+            }
+        }
+
+        /// <summary>
+        /// Whether NSM is served over UDP too, on <see cref="NsmPort"/>. Linux clients report a restart over UDP only, so with this off
+        /// the locks of a Linux NFSv3 client that crashed stay until it takes them again and lets them go, or an administrator releases
+        /// them. The risk of it on: a UDP packet can carry any sender's address, so whoever can reach the port and knows a client's name
+        /// and address can make this server release that client's locks, while the client believes it holds them. Turn it on only
+        /// where no untrusted machine reaches the port. Default false.
+        /// </summary>
+        public bool EnableNsmUdp { get; set; } = false;
 
         /// <summary>
         /// The rpcbind port where NFSv3 clients look up MOUNT and NLM. 0 turns it off (clients mount with <c>port=</c>,
@@ -287,6 +315,7 @@ namespace PepperX.Warden.Server.Settings
                 ports.Add(new KeyValuePair<string, int>("DataPlane.Nfs.MountPort", MountPort));
                 ports.Add(new KeyValuePair<string, int>("DataPlane.Nfs.LockManagerPort", LockManagerPort));
                 if (RpcBindPort > 0) ports.Add(new KeyValuePair<string, int>("DataPlane.Nfs.RpcBindPort", RpcBindPort));
+                if (NsmPort > 0) ports.Add(new KeyValuePair<string, int>("DataPlane.Nfs.NsmPort", NsmPort));
             }
 
             return ports;
@@ -329,6 +358,7 @@ namespace PepperX.Warden.Server.Settings
         private int _MountPort = 20048;
         private int _LockManagerPort = 32803;
         private int _RpcBindPort = 111;
+        private int _NsmPort = 0;
         private int _MaxConnections = 1024;
         private int _MaxIoBytes = 1048576;
         private int _AttributeCacheMs = 1000;

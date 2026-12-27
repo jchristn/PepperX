@@ -287,6 +287,8 @@ export function toNfsSettings(data: Record<string, any>): WardenNfsSettings {
     mountPort: number(data.mountPort, 20048),
     lockManagerPort: number(data.lockManagerPort, 32803),
     rpcBindPort: number(data.rpcBindPort, 111),
+    nsmPort: number(data.nsmPort, 0),
+    enableNsmUdp: data.enableNsmUdp === true,
     enableV3: data.enableV3 !== false,
     enableV40: data.enableV40 !== false,
     enableV41: data.enableV41 !== false,

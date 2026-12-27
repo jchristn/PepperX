@@ -930,7 +930,7 @@
     "sectionHelp": {
       "scripting": "RESP 経由の Lua スクリプトと関数、および REST と WebSocket 経由のスクリプトと関数呼び出しです。REST と WebSocket ではコントローラーの設定 Resp.Scripting.AllowOnCommandInterface も必要です。MCP ではスクリプトは実行されません。enabled がオフの間、Warden はすべてのスクリプトコマンドを拒否します。ここの項目はすべてすぐに反映されます。maxConcurrentPerTenant または maxDurationMs の 0 はコントローラー自身の上限を意味します。",
       "files": "すべてのテナントの NFS と SMB です。allowedNfsMethods はテナントがオンにできる方式 (tls、kerberos) の一覧で、含まれない方式はすべてのテナントで拒否されます。enforceModeBits は Warden の権限に加えて POSIX モードビットも検査します。posixIdFirst と posixIdLast は、新しいユーザーと認証情報に POSIX ID を割り当てる範囲です (1000 から 2147483646)。ここのすべての項目はすぐに反映されます。allowedSmbMethods はテナントがオンにできる SMB サインイン方式 (accessKey、password、kerberos) の一覧です。",
-      "dataPlane": "Warden のリスナーです。dataPlane.nfs は NFS リスナーで、ホスト名、ポート、NFS バージョン、証明書ファイル、上限の変更には再起動が必要です。serverHostnames はすぐに反映されます。rpcBindPort を 0 にするとポートマッパーがオフになります。dataPlane.smb は SMB リスナーで、ポート、SMB バージョン、上限の変更には再起動が必要です。serverHostnames はすぐに反映されます。"
+      "dataPlane": "Warden のリスナーです。dataPlane.nfs は NFS リスナーで、ホスト名、ポート、NFS バージョン、証明書ファイル、上限の変更には再起動が必要です。serverHostnames はすぐに反映されます。rpcBindPort を 0 にするとポートマッパーがオフになります。nsmPort は NFSv3 のステータスモニターで、0 で空きポートを使います。enableNsmUdp は UDP でも受け付けますが、クライアントのロックを解放する通知を偽造される恐れがあります。dataPlane.smb は SMB リスナーで、ポート、SMB バージョン、上限の変更には再起動が必要です。serverHostnames はすぐに反映されます。"
     },
     "notPersisted": "実行中のサーバーには適用されましたが、設定ファイルを書き込めませんでした。再起動すると変更は失われます。",
     "s3": {
@@ -1628,6 +1628,7 @@
     "makeCertificate": "クライアントで証明書を作成",
     "tlsStepMake": "クライアントで下の最初のコマンドを実行し、鍵と証明書を作成します。証明書が表示されます。鍵はクライアントに残ります。",
     "v3Help": "NFSv3 は Warden のポート 111 にサービスの場所を問い合わせます。クライアントでは rpcbind の実行が必要です。NFSv4.2 を推奨します。",
+    "v3Kerberos": "Linux は Kerberos では NFSv3 をマウントできません。チケットなしでマウントを要求するためです。NFSv4.2 を選んでください。",
     "trouble": {
       "refused": {
         "means": "証明書またはチケットが拒否されたか、コンテナーが存在しないか、読み取り権限がありません。",

@@ -38,6 +38,12 @@ export interface NfsSettings {
   lockManagerPort: number;
   /** The rpcbind (portmapper) port, for NFSv3 clients. 0 when it is off (`Nfs.RpcBindPort`). */
   rpcBindPort: number;
+  /** The status monitor (NSM) port, where an NFSv3 client that restarted says so. 0 picks a free port (`Nfs.NsmPort`). */
+  nsmPort: number;
+  /** Whether that is heard over UDP too. Such a message can be forged, and releases the client's locks (`Nfs.EnableNsmUdp`). */
+  enableNsmUdp: boolean;
+  /** Names and addresses clients mount by; NFSv3 clients are told that these restarted (`Nfs.ServerHostnames`). */
+  serverHostnames: string[];
   /** Whether NFSv3 is served, with MOUNT and NLM (`Nfs.EnableV3`). */
   enableV3: boolean;
   /** Whether NFSv4.0 is served (`Nfs.EnableV40`). */
@@ -72,6 +78,9 @@ export function toNfsSettings(data: Record<string, any> | null | undefined): Nfs
     mountPort: d.MountPort ?? 20048,
     lockManagerPort: d.LockManagerPort ?? 32803,
     rpcBindPort: d.RpcBindPort ?? 111,
+    nsmPort: d.NsmPort ?? 0,
+    enableNsmUdp: d.EnableNsmUdp ?? false,
+    serverHostnames: d.ServerHostnames ?? [],
     enableV3: d.EnableV3 ?? true,
     enableV40: d.EnableV40 ?? true,
     enableV41: d.EnableV41 ?? true,
@@ -102,6 +111,9 @@ export const nfsSettingsUpdateNames = {
   nfsMountPort: 'NfsMountPort',
   nfsLockManagerPort: 'NfsLockManagerPort',
   nfsRpcBindPort: 'NfsRpcBindPort',
+  nfsNsmPort: 'NfsNsmPort',
+  nfsEnableNsmUdp: 'NfsEnableNsmUdp',
+  nfsServerHostnames: 'NfsServerHostnames',
   nfsEnableV3: 'NfsEnableV3',
   nfsEnableV40: 'NfsEnableV40',
   nfsEnableV41: 'NfsEnableV41',
@@ -132,6 +144,12 @@ export interface NfsSettingsUpdate {
   nfsLockManagerPort?: number;
   /** `Nfs.RpcBindPort`, 0 (off) to 65535. At the next start. */
   nfsRpcBindPort?: number;
+  /** `Nfs.NsmPort`, 0 (a free port) to 65535. At the next start. */
+  nfsNsmPort?: number;
+  /** `Nfs.EnableNsmUdp`: hear over UDP that an NFSv3 client restarted. Such a message can be forged, and releases the client's locks. At the next start. */
+  nfsEnableNsmUdp?: boolean;
+  /** `Nfs.ServerHostnames`: names and addresses clients mount by. Live. */
+  nfsServerHostnames?: string[];
   /** `Nfs.EnableV3`. At the next start. */
   nfsEnableV3?: boolean;
   /** `Nfs.EnableV40`. At the next start. */

@@ -240,6 +240,7 @@ services:
       # or later; older servers ignore these variables. Switchboard sends PROXY v2 on the NFS ports, so exports
       # see each client's own address. SMB has no PROXY protocol: shares see Switchboard's address.
       PEPPERX_NFS_ENABLED: "${PEPPERX_NFS_ENABLED:-}"
+      PEPPERX_NFS_SERVER_HOSTNAMES: "${PEPPERX_NFS_SERVER_HOSTNAMES:-}"
       PEPPERX_NFS_PROXY_PROTOCOL: "true"
       PEPPERX_NFS_TRUSTED_PROXIES: "${PEPPERX_TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8}"
       PEPPERX_SMB_ENABLED: "${PEPPERX_SMB_ENABLED:-}"

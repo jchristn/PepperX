@@ -74,6 +74,11 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             // INfsDirectoryPaging.
             d["ReadDirectoryPageAsync"] = new[] { "READDIR" };
 
+            // INfsAccessControl: an OPEN is authorized as the reads and writes after it; ACCESS tells what would be. INfsSpaceInformation
+            // tells every caller the same made-up size.
+            d["CheckAccessAsync"] = new[] { "GETATTR", "READ", "WRITE", "CREATE", "REMOVE", "RENAME", "SNAPSHOT" };
+            d["GetSpaceAsync"] = none;
+
             // INfsLocking: NLM and NFSv4 locks.
             d["ProcessLockAsync"] = new[] { "LOCK", "LOCKT", "LOCKU" };
 

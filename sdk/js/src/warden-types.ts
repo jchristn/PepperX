@@ -1298,6 +1298,10 @@ export interface WardenNfsSettings {
   lockManagerPort: number;
   /** Default 111; 0 turns it off. */
   rpcBindPort: number;
+  /** The status monitor (NSM) port, where an NFSv3 client that restarted says so. Default 0, which picks a free port. */
+  nsmPort: number;
+  /** Whether that is heard over UDP too. Default false: such a message can be forged, and releases the client's locks. */
+  enableNsmUdp: boolean;
   enableV3: boolean;
   enableV40: boolean;
   enableV41: boolean;

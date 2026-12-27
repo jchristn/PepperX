@@ -46,8 +46,7 @@ namespace PepperX.Core.Nfs
                 RequireData(target, NfsPermissions.Write);
                 if (request.Offset > long.MaxValue) throw new OverflowException("The offset is past the largest file.");
                 FileWriteStabilityEnum stability = request.Stability == NfsWriteStability.Unstable ? FileWriteStabilityEnum.Unstable : FileWriteStabilityEnum.FileSync;
-                FileWriteResult written = await NfsWriteWait.RunAsync(
-                    () => _Data.WriteAsync(target.ObjectId, (long)request.Offset, request.Data, stability, request.CancellationToken), request.CancellationToken).ConfigureAwait(false);
+                FileWriteResult written = await _Data.WriteAsync(target.ObjectId, (long)request.Offset, request.Data, stability, request.CancellationToken).ConfigureAwait(false);
                 scope.BytesIn = written.BytesWritten;
                 NoteWrite(target.ObjectId);
                 NfsWriteStability committed = written.Committed ? NfsWriteStability.FileSync : NfsWriteStability.Unstable;
@@ -354,7 +353,7 @@ namespace PepperX.Core.Nfs
             if ((folder.Mode & NfsPermissions.Sticky) == 0) return;
             PosixAttributes owner = PosixOf(directory.Served, child);
             if (directory.Who.Uid == folder.Uid || directory.Who.Uid == owner.Uid) return;
-            throw new UnauthorizedAccessException("The folder is sticky: only the owner of '" + child.Entry.Name + "', the folder's owner, or root may remove or rename it.");
+            throw new NfsNotPermittedException("The folder is sticky: only the owner of '" + child.Entry.Name + "', the folder's owner, or root may remove or rename it.");
         }
 
         private async Task<NfsPathInfo> ChangeAttributesAsync(NfsTarget target, ulong? size, uint? mode, uint? uid, uint? gid, DateTimeOffset? atime, DateTimeOffset? mtime, CancellationToken token)
@@ -370,15 +369,16 @@ namespace PepperX.Core.Nfs
             {
                 if (size.HasValue && !owner && !NfsPermissions.Allows(who, current.Uid, current.Gid, current.Mode, NfsPermissions.Write, false))
                     throw new UnauthorizedAccessException("Changing the size needs write permission.");
-                if (mode.HasValue && !owner) throw new UnauthorizedAccessException("Only the owner or root changes the mode.");
-                if (newUid.HasValue && !who.IsRoot) throw new UnauthorizedAccessException("Only root changes the owner.");
+                if (mode.HasValue && !owner) throw new NfsNotPermittedException("Only the owner or root changes the mode.");
+                if (newUid.HasValue && !who.IsRoot) throw new NfsNotPermittedException("Only root changes the owner.");
                 if (newGid.HasValue && !who.IsRoot && !(who.Uid == current.Uid && who.InGroup(newGid.Value)))
-                    throw new UnauthorizedAccessException("The owner may change the group only to one of its own groups.");
+                    throw new NfsNotPermittedException("The owner may change the group only to one of its own groups.");
                 if ((atime.HasValue || mtime.HasValue) && !owner)
                 {
                     bool now = IsServerTime(atime) && IsServerTime(mtime);
-                    if (!now || !NfsPermissions.Allows(who, current.Uid, current.Gid, current.Mode, NfsPermissions.Write, false))
-                        throw new UnauthorizedAccessException("Only the owner or root sets times; setting them to now needs write permission.");
+                    if (!now) throw new NfsNotPermittedException("Only the owner or root sets times.");
+                    if (!NfsPermissions.Allows(who, current.Uid, current.Gid, current.Mode, NfsPermissions.Write, false))
+                        throw new UnauthorizedAccessException("Setting the times to now needs write permission.");
                 }
             }
 

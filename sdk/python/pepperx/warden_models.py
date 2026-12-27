@@ -635,7 +635,8 @@ class WardenProxyProtocolSettings(_WireRecord, _WireRequest):
 class WardenNfsListenerSettings(_WireRecord, _WireRequest):
     """The NFS data plane's settings (``dataPlane.nfs``), read and updated with ``get_nfs_settings`` and
     ``update_nfs_settings``. Changes need a restart, except ``server_hostnames`` (the host names clients mount),
-    which applies live. ``rpc_bind_port`` 0 turns the port mapper off, and ``snapshot_directory``
+    which applies live. ``rpc_bind_port`` 0 turns the port mapper off, ``nsm_port`` 0 picks a free
+    port for the status monitor, ``enable_nsm_udp`` lets it hear UDP, where a message that releases a client's locks can be forged, and ``snapshot_directory``
     False the hidden ``.snapshot`` of every folder. To update, set only the fields to change.
     """
 
@@ -646,6 +647,8 @@ class WardenNfsListenerSettings(_WireRecord, _WireRequest):
     mount_port: int | None = None
     lock_manager_port: int | None = None
     rpc_bind_port: int | None = None
+    nsm_port: int | None = None
+    enable_nsm_udp: bool | None = None
     enable_v3: bool | None = None
     enable_v40: bool | None = None
     enable_v41: bool | None = None

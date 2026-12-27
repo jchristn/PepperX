@@ -135,6 +135,8 @@ namespace PepperX.Warden.Server.Settings
             Apply(settings, read, "PEPPERX_WARDEN_NFS_MOUNT_PORT", "DataPlane.Nfs.MountPort", v => settings.DataPlane.Nfs.MountPort = ParseInt(v));
             Apply(settings, read, "PEPPERX_WARDEN_NFS_LOCK_MANAGER_PORT", "DataPlane.Nfs.LockManagerPort", v => settings.DataPlane.Nfs.LockManagerPort = ParseInt(v));
             Apply(settings, read, "PEPPERX_WARDEN_NFS_RPCBIND_PORT", "DataPlane.Nfs.RpcBindPort", v => settings.DataPlane.Nfs.RpcBindPort = ParseInt(v));
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_NSM_PORT", "DataPlane.Nfs.NsmPort", v => settings.DataPlane.Nfs.NsmPort = ParseInt(v));
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_NSM_UDP", "DataPlane.Nfs.EnableNsmUdp", v => settings.DataPlane.Nfs.EnableNsmUdp = ParseBool(v));
             Apply(settings, read, "PEPPERX_WARDEN_NFS_SERVER_HOSTNAMES", "DataPlane.Nfs.ServerHostnames", v => settings.DataPlane.Nfs.ServerHostnames = new List<string>(v.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
             Apply(settings, read, "PEPPERX_WARDEN_NFS_TLS_CERTIFICATE", "DataPlane.Nfs.PemCertificateFile", v => settings.DataPlane.Nfs.PemCertificateFile = v);
             Apply(settings, read, "PEPPERX_WARDEN_NFS_TLS_KEY", "DataPlane.Nfs.PemPrivateKeyFile", v => settings.DataPlane.Nfs.PemPrivateKeyFile = v);

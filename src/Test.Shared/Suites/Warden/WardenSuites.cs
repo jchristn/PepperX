@@ -55,6 +55,7 @@ namespace Test.Shared.Suites.Warden
                     WardenSmbClientsSuite.Build(),
                     WardenSmbSuite.Build(),
                     WardenSmbKerberosSuite.Build(),
+                    WardenNfsKerberosSuite.Build(),
                     WardenSmbStateSuite.Build(),
                     TestTarget.Retarget(WardenSmbStateSuite.Build(), TestTargetEnum.Memory, WardenSmbStateSuite.MemorySkips),
                     WardenNfsStateSuite.Build(),

@@ -1032,12 +1032,13 @@ only) says when NFS is off on the controller, when `0.0.0.0/0` or `::/0` lets an
 `ServerSettings.Nfs` is the `Nfs` block of the settings: hostname, ports, versions, `Tls`, grace period, limits, and
 `ProxyProtocol`. It never holds the file handle secret, which is set only in the controller's environment
 (`PEPPERX_NFS_FILE_HANDLE_SECRET`). `Protocols` lists `NFS` with scheme `nfs`. `SettingsUpdateRequest` takes the fields below.
-`NfsGracePeriodSeconds` and `NfsSnapshotDirectory` apply at once, the others at the next start; an empty string clears a TLS file.
+`NfsGracePeriodSeconds`, `NfsSnapshotDirectory`, and `NfsServerHostnames` apply at once, the others at the next start; an empty string clears a TLS file.
 
-`NfsEnabled`, `NfsHostname`, `NfsPort`, `NfsMountPort`, `NfsLockManagerPort`, `NfsRpcBindPort`, `NfsEnableV3`,
-`NfsEnableV40`, `NfsEnableV41`, `NfsEnableV42`, `NfsTlsPemCertificateFile`, `NfsTlsPemPrivateKeyFile`,
-`NfsTlsRequired`, `NfsGracePeriodSeconds`, `NfsSnapshotDirectory`, `NfsProxyProtocolEnabled`, `NfsTrustedProxies`,
-`NfsProxyProtocolHeaderTimeoutMs`, `NfsMaxConnections`, `NfsMaxIoBytes`.
+`NfsEnabled`, `NfsHostname`, `NfsPort`, `NfsMountPort`, `NfsLockManagerPort`, `NfsRpcBindPort`, `NfsNsmPort`,
+`NfsEnableNsmUdp`, `NfsServerHostnames`, `NfsEnableV3`, `NfsEnableV40`, `NfsEnableV41`, `NfsEnableV42`,
+`NfsTlsPemCertificateFile`, `NfsTlsPemPrivateKeyFile`, `NfsTlsRequired`, `NfsGracePeriodSeconds`,
+`NfsSnapshotDirectory`, `NfsProxyProtocolEnabled`, `NfsTrustedProxies`, `NfsProxyProtocolHeaderTimeoutMs`,
+`NfsMaxConnections`, `NfsMaxIoBytes`.
 
 ## File sharing
 

@@ -11,6 +11,7 @@ namespace Test.Shared.Suites.Warden
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.Requests;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using Touchstone.Core;
@@ -20,7 +21,7 @@ namespace Test.Shared.Suites.Warden
     /// <c>tests/files/warden-nfs/run.sh</c> starts (it sets <c>PX_WARDEN_NFS_KERNEL_SCRIPT</c>): starts Warden with NFS on
     /// the standard ports in front of an in-process node, creates two tenants with client certificates, and runs the
     /// script, which mounts NFSv3 (MOUNT and NLM), v4.0, v4.1, and v4.2 through an RPC-with-TLS relay per identity and
-    /// checks files, locks, roles, and tenant isolation. The case then checks the audit records and reads the kernel's
+    /// checks files, locks, roles, and tenant isolation, and then with Kerberos tickets of an MIT KDC (FP9.2a). The case then checks the audit records and reads the kernel's
     /// write over REST.
     /// </summary>
     public static class WardenNfsKernelSuite
@@ -36,6 +37,11 @@ namespace Test.Shared.Suites.Warden
         /// Environment variable naming the directory for the certificates and the results.
         /// </summary>
         public const string DirectoryVariable = "PX_WARDEN_NFS_KERNEL_DIR";
+
+        /// <summary>
+        /// Environment variable naming the directory with the keytabs of the harness's KDC (<c>start-kdc.sh</c>).
+        /// </summary>
+        public const string KdcVariable = "PX_WARDEN_NFS_KERNEL_KDC";
 
         #endregion
 
@@ -65,7 +71,7 @@ namespace Test.Shared.Suites.Warden
                 displayName: "Warden NFS with the Linux kernel client (FP9.6)",
                 cases: new List<TestCaseDescriptor>
                 {
-                    new TestCaseDescriptor(_SuiteId, "Linux", "The Linux kernel client mounts v3 (MOUNT, NLM), v4.0, v4.1, and v4.2 through Warden with a client certificate, sees only its tenant's containers, and is refused (and audited) where its role or tenant does not allow", LinuxAsync, null, skip)
+                    new TestCaseDescriptor(_SuiteId, "Linux", "The Linux kernel client mounts v3 (MOUNT, NLM), v4.0, v4.1, and v4.2 through Warden with a client certificate and with Kerberos tickets, sees only its tenant's containers, and is refused (and audited) where its role or tenant does not allow", LinuxAsync, null, skip)
                 });
         }
 
@@ -101,8 +107,20 @@ namespace Test.Shared.Suites.Warden
                 await NoteAsync(h, adminA, "old note", ct).ConfigureAwait(false);
                 await RestAsync(h, adminA, HttpMethod.Post, "/v1.0/containers/shop/snapshots", "{\"Name\":\"before\"}", 201, ct).ConfigureAwait(false);
                 await NoteAsync(h, adminA, "new note", ct).ConfigureAwait(false);
-                await f.NfsAsync(a.Id, true, FileAuthModeEnum.Allowed, FileAuthModeEnum.Off, ct).ConfigureAwait(false);
-                await f.NfsAsync(b.Id, true, FileAuthModeEnum.Allowed, FileAuthModeEnum.Off, ct).ConfigureAwait(false);
+                await RestAsync(h, adminB, HttpMethod.Put, "/v1.0/containers/vault/object?key=v.txt", "v", 201, ct).ConfigureAwait(false);
+                await f.NfsAsync(a.Id, true, FileAuthModeEnum.Allowed, FileAuthModeEnum.Allowed, ct).ConfigureAwait(false);
+                TenantFileProtocolsRequest sealedOnly = new TenantFileProtocolsRequest
+                {
+                    Nfs = new NfsTenantSettingsRequest { Enabled = true, Tls = FileAuthModeEnum.Allowed, Kerberos = FileAuthModeEnum.Allowed, KerberosMinimumFlavor = KerberosFlavorEnum.Krb5p }
+                };
+                await h.Server.FileProtocols!.UpdateAsync(b.Id, sealedOnly, ct).ConfigureAwait(false);
+                string kdc = Environment.GetEnvironmentVariable(KdcVariable) ?? throw new InvalidOperationException(KdcVariable + " is not set");
+                Check.True(KeyMaterial.TryDecode(h.Settings.Auth.SecretEncryptionKey, out byte[]? secretKey), "the harness has a secret key");
+                KerberosRealmService realms = new KerberosRealmService(h.Server.Database!, new SecretProtector(secretKey!));
+                string realmA = await RealmAsync(realms, a.Id, "A.PX.TEST", Path.Combine(kdc, "a.keytab"), ct).ConfigureAwait(false);
+                await realms.MapAsync(a.Id, realmA, new KerberosPrincipalMapRequest { Principal = "alice", UserId = editor.Credential.UserId }, ct).ConfigureAwait(false);
+                await realms.MapAsync(a.Id, realmA, new KerberosPrincipalMapRequest { Principal = "vera", UserId = viewer.Credential.UserId }, ct).ConfigureAwait(false);
+                await realms.MapAsync(b.Id, await RealmAsync(realms, b.Id, "B.PX.TEST", Path.Combine(kdc, "b.keytab"), ct).ConfigureAwait(false), new KerberosPrincipalMapRequest { Principal = "bob", UserId = adminB.Credential.UserId }, ct).ConfigureAwait(false);
 
                 await WriteIdentityAsync(f, editor.Credential, "editor", directory, ct).ConfigureAwait(false);
                 await WriteIdentityAsync(f, viewer.Credential, "viewer", directory, ct).ConfigureAwait(false);
@@ -126,6 +144,13 @@ namespace Test.Shared.Suites.Warden
         {
             WardenRestReply put = await h.HttpAsync(HttpMethod.Put, h.RestUrl + "/v1.0/containers/shop/object?key=old/note.txt", WardenHarness.Headers(who), new StringContent(text, Encoding.UTF8, "text/plain"), ct).ConfigureAwait(false);
             Check.True(put.Status == 200 || put.Status == 201, "write old/note.txt: " + put);
+        }
+
+        private static async Task<string> RealmAsync(KerberosRealmService realms, string tenantId, string name, string keytab, CancellationToken ct)
+        {
+            KerberosRealm realm = await realms.CreateAsync(tenantId, new KerberosRealmRequest { Realm = name }, ct).ConfigureAwait(false);
+            await realms.UploadKeytabAsync(tenantId, realm.Id, new KerberosKeytabRequest { KeytabBase64 = Convert.ToBase64String(await File.ReadAllBytesAsync(keytab, ct).ConfigureAwait(false)) }, ct).ConfigureAwait(false);
+            return realm.Id;
         }
 
         private static async Task WriteIdentityAsync(WardenNfsFixture f, Credential credential, string name, string directory, CancellationToken ct)

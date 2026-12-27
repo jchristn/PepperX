@@ -890,7 +890,8 @@ once. That is audited as `FileHoldsReleased` too, with the entry or client and t
 
 ### Kerberos realms
 
-Realms, keytabs, and mappings can be registered now; NFS accepts tickets once OpenNFS 0.4.0 ships.
+Realms, keytabs, and mappings serve NFS and SMB. A keytab needs an `nfs/` principal for each host name clients mount, and a `cifs/`
+principal for each one they connect to over SMB. [WARDEN_NFS.md](WARDEN_NFS.md#kerberos) has the steps for NFS.
 
 | Route | Needs | Answers |
 |---|---|---|

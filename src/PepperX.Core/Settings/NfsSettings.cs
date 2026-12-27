@@ -124,6 +124,49 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// The NSM (network status monitor) port, where an NFSv3 client that restarted says so, and its old locks are released. 0
+        /// (default) picks a free port, which clients find through rpcbind; give a fixed one, 1 to 65535, when a firewall, a port
+        /// mapping, or a load balancer is in between. Restart.
+        /// </summary>
+        public int NsmPort
+        {
+            get
+            {
+                return _NsmPort;
+            }
+            set
+            {
+                _NsmPort = Math.Clamp(value, 0, MaxPort);
+            }
+        }
+
+        /// <summary>
+        /// Whether NSM is served over UDP too, on <see cref="NsmPort"/>. Linux clients report a restart over UDP only, so with this off
+        /// the locks of a Linux NFSv3 client that crashed stay until it takes them again and lets them go, or an administrator releases
+        /// them. The risk of it on: a UDP packet can carry any sender's address, so whoever can reach the port and knows a client's name
+        /// and address can make this server release that client's locks, while the client believes it holds them. Turn it on only
+        /// where no untrusted machine reaches the port. Default false. Restart.
+        /// </summary>
+        public bool EnableNsmUdp { get; set; } = false;
+
+        /// <summary>
+        /// Host names and addresses that clients mount this cluster by, besides the address a client's connection shows. An NFSv3
+        /// client that is told of a failure recognizes the server by them: list the floating address when a load balancer or a port
+        /// mapping without PROXY protocol hides it. Linux knows a server by its address, not its name. Default empty. Live.
+        /// </summary>
+        public List<string> ServerHostnames
+        {
+            get
+            {
+                return _ServerHostnames;
+            }
+            set
+            {
+                _ServerHostnames = value ?? new List<string>();
+            }
+        }
+
+        /// <summary>
         /// The rpcbind (portmapper) port, where NFSv3 clients look up the MOUNT and NLM ports and Linux's lock manager finds
         /// NLM. 0 turns it off (clients then mount with <c>port=</c>, <c>mountport=</c>, and <c>nolock</c>); 1 to 65535,
         /// default 111, the standard port. A port under 1024 needs the privilege to bind it; when the bind fails the node
@@ -266,6 +309,8 @@ namespace PepperX.Core.Settings
         private int _MountPort = 20048;
         private int _LockManagerPort = 32803;
         private int _RpcBindPort = 111;
+        private int _NsmPort = 0;
+        private List<string> _ServerHostnames = new List<string>();
         private int _GracePeriodSeconds = 90;
         private int _MaxConnections = 1024;
         private int _MaxIoBytes = 1048576;
@@ -321,6 +366,12 @@ namespace PepperX.Core.Settings
         {
             error = null;
             if (!_ProxyProtocol.Validate("Nfs.ProxyProtocol", out error)) return false;
+            foreach (string name in _ServerHostnames)
+            {
+                if (IsServerHostname(name)) continue;
+                error = "Nfs.ServerHostnames: '" + name + "' is not a host name or an IP address.";
+                return false;
+            }
             if (!Enabled) return true;
             if (!EnableV3 && !EnableV40 && !EnableV41 && !EnableV42)
             {
@@ -335,6 +386,11 @@ namespace PepperX.Core.Settings
             if (EnableV3 && _RpcBindPort != 0 && (_RpcBindPort == _Port || _RpcBindPort == _MountPort || _RpcBindPort == _LockManagerPort))
             {
                 error = "Nfs.RpcBindPort must differ from Nfs.Port, Nfs.MountPort, and Nfs.LockManagerPort (or be 0 to turn rpcbind off).";
+                return false;
+            }
+            if (EnableV3 && _NsmPort != 0 && (_NsmPort == _Port || _NsmPort == _MountPort || _NsmPort == _LockManagerPort || _NsmPort == _RpcBindPort))
+            {
+                error = "Nfs.NsmPort must differ from the other NFS ports (or be 0 to pick a free one).";
                 return false;
             }
             if (!_Tls.Validate(out error)) return false;
@@ -364,6 +420,7 @@ namespace PepperX.Core.Settings
                 ports.Add(new KeyValuePair<string, int>("Nfs.MountPort", _MountPort));
                 ports.Add(new KeyValuePair<string, int>("Nfs.LockManagerPort", _LockManagerPort));
                 if (_RpcBindPort != 0) ports.Add(new KeyValuePair<string, int>("Nfs.RpcBindPort", _RpcBindPort));
+                if (_NsmPort != 0) ports.Add(new KeyValuePair<string, int>("Nfs.NsmPort", _NsmPort));
             }
             return ports;
         }
@@ -382,6 +439,16 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// Whether a value is one <see cref="ServerHostnames"/> can hold: a host name or an IP address.
+        /// </summary>
+        /// <param name="name">Value.</param>
+        /// <returns>True when it is.</returns>
+        public static bool IsServerHostname(string? name)
+        {
+            return !String.IsNullOrWhiteSpace(name) && Uri.CheckHostName(name.Trim()) != UriHostNameType.Unknown;
+        }
+
+        /// <summary>
         /// Copy the section.
         /// </summary>
         /// <returns>A copy.</returns>
@@ -395,6 +462,9 @@ namespace PepperX.Core.Settings
                 MountPort = _MountPort,
                 LockManagerPort = _LockManagerPort,
                 RpcBindPort = _RpcBindPort,
+                NsmPort = _NsmPort,
+                EnableNsmUdp = EnableNsmUdp,
+                ServerHostnames = new List<string>(_ServerHostnames),
                 EnableV3 = EnableV3,
                 EnableV40 = EnableV40,
                 EnableV41 = EnableV41,

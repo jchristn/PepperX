@@ -941,13 +941,14 @@ names it), a missing container or folder `NotFound` (404), a taken name or `requ
 `ServerSettings.nfs` is the `Nfs` block of the settings: hostname, ports, versions, `tls`, grace period, limits, and
 `proxyProtocol`. It never holds the file handle secret, which is set only in the controller's environment
 (`PEPPERX_NFS_FILE_HANDLE_SECRET`). `protocols` lists `NFS` with scheme `nfs`. `updateSettings` takes the fields below.
-`nfsGracePeriodSeconds` and `nfsSnapshotDirectory` apply at once, the others at the next start; an empty string clears a
+`nfsGracePeriodSeconds`, `nfsSnapshotDirectory`, and `nfsServerHostnames` apply at once, the others at the next start; an empty string clears a
 TLS file.
 
-`nfsEnabled`, `nfsHostname`, `nfsPort`, `nfsMountPort`, `nfsLockManagerPort`, `nfsRpcBindPort`, `nfsEnableV3`,
-`nfsEnableV40`, `nfsEnableV41`, `nfsEnableV42`, `nfsTlsPemCertificateFile`, `nfsTlsPemPrivateKeyFile`,
-`nfsTlsRequired`, `nfsGracePeriodSeconds`, `nfsSnapshotDirectory`, `nfsProxyProtocolEnabled`, `nfsTrustedProxies`,
-`nfsProxyProtocolHeaderTimeoutMs`, `nfsMaxConnections`, `nfsMaxIoBytes`.
+`nfsEnabled`, `nfsHostname`, `nfsPort`, `nfsMountPort`, `nfsLockManagerPort`, `nfsRpcBindPort`, `nfsNsmPort`,
+`nfsEnableNsmUdp`, `nfsServerHostnames`, `nfsEnableV3`, `nfsEnableV40`, `nfsEnableV41`, `nfsEnableV42`,
+`nfsTlsPemCertificateFile`, `nfsTlsPemPrivateKeyFile`, `nfsTlsRequired`, `nfsGracePeriodSeconds`,
+`nfsSnapshotDirectory`, `nfsProxyProtocolEnabled`, `nfsTrustedProxies`, `nfsProxyProtocolHeaderTimeoutMs`,
+`nfsMaxConnections`, `nfsMaxIoBytes`.
 
 ## File sharing
 

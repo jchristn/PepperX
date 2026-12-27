@@ -9,6 +9,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     using System.Security.Cryptography.X509Certificates;
     using System.Threading;
     using System.Threading.Tasks;
+    using OpenNFS.Rpc.Security.Kerberos;
     using OpenNFS.Rpc.Transport.Tls;
     using OpenNFS.Server;
     using OpenNFS.Server.State;
@@ -24,6 +25,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     /// listener when a certificate is configured and required with <c>DataPlane.Nfs.RequireTls</c>; whether a tenant's
     /// clients must use it is the tenant's setting (F7). Client certificates are accepted at the handshake (chained to
     /// <c>DataPlane.Nfs.ClientCaPemFile</c> when it is set) and identify the caller only when registered on a credential.
+    /// Kerberos tickets are accepted as <see cref="WardenNfsKerberosAcceptor"/> says (FP9.2a).
     /// With <c>DataPlane.Nfs.ProxyProtocol</c> on, the listeners take PROXY protocol headers from trusted balancers. The nodes
     /// hold opens and locks (<see cref="WardenNfsStateStore"/>) under a name this server keeps across restarts, so its clients can
     /// reclaim them; the listeners start when the nodes know it. Sessions are kept in this replica.
@@ -34,6 +36,11 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         /// The file system served.
         /// </summary>
         public WardenNfsFileSystem FileSystem { get; }
+
+        /// <summary>
+        /// Says who a caller is.
+        /// </summary>
+        public WardenNfsAuthenticator Authenticator { get; }
 
         /// <summary>
         /// NFS port.
@@ -77,6 +84,11 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         internal WardenNfsLockWatch Locks { get; }
 
         /// <summary>
+        /// Tells NFSv3 clients of a Warden that failed or restarted that their locks are lost.
+        /// </summary>
+        internal NfsClientNotifier Notifier { get; }
+
+        /// <summary>
         /// The name on the nodes, or null while not registered.
         /// </summary>
         internal string? InstanceId
@@ -89,27 +101,15 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
 
         private const string _Header = "[WardenNfs] ";
         private const string _AnyAddress = "0.0.0.0";
-        private const string _LoopbackAddress = "127.0.0.1";
         private const string _ServerName = "PepperX-Warden";
         private const string _ServerScope = "pepperx-warden";
         private const ulong _ServerMinorId = 1;
-        private const uint _NfsProgram = 100003;
-        private const uint _MountProgram = 100005;
-        private const uint _NlmProgram = 100021;
-        private const uint _NsmProgram = 100024;
-        private const uint _NfsV3 = 3;
-        private const uint _NfsV4 = 4;
-        private const uint _MountV1 = 1;
-        private const uint _MountV3 = 3;
-        private const uint _NlmV1 = 1;
-        private const uint _NlmV3 = 3;
-        private const uint _NlmV4 = 4;
-        private const uint _NsmV1 = 1;
         private const int _LeaseSeconds = 90;
         private static readonly TimeSpan _StartWait = TimeSpan.FromSeconds(10);
         private static readonly TimeSpan _RestartRetry = TimeSpan.FromSeconds(1);
+        private static readonly TimeSpan _NotifyInterval = TimeSpan.FromSeconds(5);
         private readonly NfsListenerSettings _Settings;
-        private readonly WardenNfsAuthenticator _Auth;
+        private readonly WardenNfsKerberosAcceptor _Kerberos;
         private readonly LoggingModule? _Logging;
         private readonly FileStateInstanceClient _Instance;
         private readonly WardenNfsIdentity _Identity;
@@ -117,15 +117,13 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         private readonly List<Task> _Tasks = new List<Task>();
         private int _Stopped = 0;
         private OpenNfsServerApplication? _App;
-        private NfsStateRevoker? _Revoker = null;
-        private NfsProxyRelay? _Relay;
-        private NfsRpcBindListener? _RpcBind;
         private X509Certificate2Collection? _ClientCas;
 
-        private WardenNfsFrontend(WardenNfsFileSystem fileSystem, WardenNfsAuthenticator auth, NfsListenerSettings settings, NfsNodeClient state, WardenNfsIdentity identity, LoggingModule? logging)
+        private WardenNfsFrontend(WardenNfsFileSystem fileSystem, WardenNfsAuthenticator auth, WardenNfsKerberosAcceptor kerberos, NfsListenerSettings settings, NfsNodeClient state, WardenNfsIdentity identity, LoggingModule? logging)
         {
             FileSystem = fileSystem;
-            _Auth = auth;
+            Authenticator = auth;
+            _Kerberos = kerberos;
             _Settings = settings;
             _Identity = identity;
             _Logging = logging;
@@ -133,13 +131,15 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             State = new WardenNfsStateStore(_Instance, fileSystem.NameOf, fileSystem.NameOfKey, fileSystem.PrincipalAsync, logging);
             Locks = new WardenNfsLockWatch(State, fileSystem, auth.ClientOf, () => _Settings.LockClientTimeoutSeconds, logging);
             fileSystem.Locks = Locks;
+            Notifier = new NfsClientNotifier(State, State.ClaimNotificationsAsync, () => settings.ServerHostnames, logging);
         }
 
         /// <summary>
         /// Start. When no node answers yet, the listeners start as soon as one does.
         /// </summary>
         /// <param name="fileSystem">File system.</param>
-        /// <param name="auth">Authenticator; told how to find clients behind a PROXY-protocol relay.</param>
+        /// <param name="auth">Authenticator.</param>
+        /// <param name="kerberos">Decides which Kerberos tickets are accepted.</param>
         /// <param name="settings">Listener settings, read once.</param>
         /// <param name="state">Node client for the calls about opens and locks.</param>
         /// <param name="identity">The server's name on the nodes.</param>
@@ -147,13 +147,14 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         /// <param name="token">Cancellation token.</param>
         /// <returns>The frontend.</returns>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        internal static async Task<WardenNfsFrontend> StartAsync(WardenNfsFileSystem fileSystem, WardenNfsAuthenticator auth, NfsListenerSettings settings, NfsNodeClient state, WardenNfsIdentity identity, LoggingModule? logging, CancellationToken token = default)
+        internal static async Task<WardenNfsFrontend> StartAsync(WardenNfsFileSystem fileSystem, WardenNfsAuthenticator auth, WardenNfsKerberosAcceptor kerberos, NfsListenerSettings settings, NfsNodeClient state, WardenNfsIdentity identity, LoggingModule? logging, CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(fileSystem);
             ArgumentNullException.ThrowIfNull(auth);
+            ArgumentNullException.ThrowIfNull(kerberos);
             ArgumentNullException.ThrowIfNull(settings);
             ArgumentNullException.ThrowIfNull(identity);
-            WardenNfsFrontend frontend = new WardenNfsFrontend(fileSystem, auth, settings, state, identity, logging);
+            WardenNfsFrontend frontend = new WardenNfsFrontend(fileSystem, auth, kerberos, settings, state, identity, logging);
             try
             {
                 frontend.Port = settings.Port;
@@ -161,9 +162,10 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 frontend.LockManagerPort = settings.EnableV3 ? settings.LockManagerPort : 0;
                 frontend._Instance.Start();
                 frontend._Tasks.Add(frontend.State.RunAsync(frontend._Stop.Token));
-                frontend._Tasks.Add(frontend._Instance.RunReleasesAsync(order => frontend.State.ReleaseAsync(order, frontend._Revoker), frontend._Stop.Token));
+                frontend._Tasks.Add(frontend._Instance.RunReleasesAsync(order => frontend.State.ReleaseAsync(order, frontend._App?.Server), frontend._Stop.Token));
                 frontend._Tasks.Add(frontend.Locks.RunAsync(frontend._Stop.Token));
                 frontend._Tasks.Add(identity.RunAsync(frontend._Stop.Token));
+                frontend._Tasks.Add(frontend.NotifyAsync(frontend._Stop.Token));
                 if (!await frontend._Instance.WaitAsync(_StartWait, token).ConfigureAwait(false))
                     logging?.Warn(_Header + "no node answers; NFS starts listening when one does");
             }
@@ -225,7 +227,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 {
                     await StopListenersAsync().ConfigureAwait(false);
                     if (!again) throw;
-                    _Logging?.Warn(_Header + "NFS could not listen again: " + ex.Message);
+                    _Logging?.Warn(_Header + "NFS could not listen again: " + ex.GetBaseException().Message);
                     await Task.Delay(_RestartRetry, token).ConfigureAwait(false);
                 }
             }
@@ -249,27 +251,37 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 }
             }
 
+            await Notifier.DisposeAsync().ConfigureAwait(false);
             await StopListenersAsync().ConfigureAwait(false);
             FileSystem.Locks = null;
             if (clean) await _Identity.ReleaseAsync().ConfigureAwait(false);
             _Stop.Dispose();
         }
 
+        // Clients of this Warden's previous run, and of one that failed: any Warden may serve them now.
+        private async Task NotifyAsync(CancellationToken token)
+        {
+            using (PeriodicTimer timer = new PeriodicTimer(_NotifyInterval))
+            {
+                while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
+                {
+                    // Not before this Warden serves: a client asks for its locks at once.
+                    if (_Instance.InstanceId == null || Volatile.Read(ref _App) == null) continue;
+                    try
+                    {
+                        await Notifier.RunAsync(token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException && ex is not OperationCanceledException)
+                    {
+                        _Logging?.Warn(_Header + "reading which clients to tell of a failure: " + ex.GetType().Name + ": " + ex.Message);
+                    }
+                }
+            }
+        }
+
         private async Task StopListenersAsync()
         {
-            if (_Relay != null)
-            {
-                await _Relay.DisposeAsync().ConfigureAwait(false);
-                _Relay = null;
-            }
-
-            if (_RpcBind != null)
-            {
-                await _RpcBind.DisposeAsync().ConfigureAwait(false);
-                _RpcBind = null;
-            }
-
-            _Revoker = null;
+            RpcBindPort = 0;
             if (_App != null)
             {
                 try
@@ -289,80 +301,81 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         private async Task StartListenersAsync(CancellationToken token)
         {
             NfsListenerSettings nfs = _Settings;
-            bool relay = nfs.ProxyProtocol.Enabled;
             IPAddress bind = ListenAddress(nfs.Hostname);
-            string listen = relay ? _LoopbackAddress : bind.ToString();
-            OpenNfsServerBuilder builder = new OpenNfsServerBuilder()
-                .WithServerName(_ServerName)
-                .WithListenerAddress(listen)
-                .WithMaximumConnections(nfs.MaxConnections)
-                .WithMaximumIoSize(nfs.MaxIoBytes)
-                .UseFileSystem(FileSystem)
-                .UseExportProvider(FileSystem)
-                .UseMountAuthorization(FileSystem)
-                .UseFileHandleProvider(FileSystem)
-                .UseAttributeMutation(FileSystem)
-                .UseIdMapper(FileSystem)
-                .UseWriteVerifierProvider(FileSystem)
-                .UseLocking(FileSystem)
-                .UseStateSettings(new NfsStateSettings { Store = State, InstanceId = WardenNfsStateStore.LibraryInstanceId, LockConflictScope = NfsStateConflictScope.AllInstances })
-                .WithServerIdentity(new OpenNfsServerIdentity(_ServerName + "-" + Environment.MachineName, _ServerMinorId, _ServerScope));
-            string tls = "off";
-            if (nfs.TlsConfigured)
+            if (nfs.TlsConfigured && !String.IsNullOrEmpty(nfs.ClientCaPemFile))
             {
-                RpcTlsServerOptions options = RpcTlsServerOptions.FromPemFiles(nfs.PemCertificateFile!, nfs.PemPrivateKeyFile);
-                options.ClientCertificateMode = RpcTlsClientCertificateMode.Optional;
-                if (!String.IsNullOrEmpty(nfs.ClientCaPemFile))
-                {
-                    _ClientCas = new X509Certificate2Collection();
-                    _ClientCas.ImportFromPemFile(nfs.ClientCaPemFile);
-                }
-
-                options.ClientCertificateValidator = ValidateClientCertificate;
-                builder.UseTls(options, nfs.RequireTls ? OpenNfsListeners.All : OpenNfsListeners.None);
-                tls = nfs.RequireTls ? "required" : "offered";
+                _ClientCas = new X509Certificate2Collection();
+                _ClientCas.ImportFromPemFile(nfs.ClientCaPemFile);
             }
 
-            OpenNfsServerApplicationOptions app = new OpenNfsServerApplicationOptions
+            OpenNfsServerApplication Build(bool rpcBind)
             {
-                ListenerAddress = listen,
-                UseSingleNfsPort = true,
-                SingleNfsPort = relay ? 0 : nfs.Port,
-                MountPort = relay ? 0 : nfs.MountPort,
-                NlmPort = relay ? 0 : nfs.LockManagerPort,
-                NsmPort = 0,
-                EnableNfsV3 = nfs.EnableV3,
-                EnableNfs40 = nfs.EnableV40,
-                EnableNfs41 = nfs.EnableV41,
-                EnableNfs42 = nfs.EnableV42,
-                Nfs41LeaseTimeSeconds = _LeaseSeconds,
-                Nfs41MaximumIoSize = nfs.MaxIoBytes
-            };
-            _App = builder.BuildApplication(app);
-            await _App.StartAsync(token).ConfigureAwait(false);
-            _Revoker = NfsStateRevoker.Find(_App, nfs.EnableV40, nfs.EnableV41 || nfs.EnableV42, out string? missing);
-            if (missing != null) _Logging?.Warn(_Header + "this OpenNFS version does not let an administrator release what an NFSv4 client holds: " + missing);
+                OpenNfsServerBuilder builder = new OpenNfsServerBuilder()
+                    .WithServerName(_ServerName)
+                    .WithListenerAddress(bind.ToString())
+                    .WithMaximumConnections(nfs.MaxConnections)
+                    .WithMaximumIoSize(nfs.MaxIoBytes)
+                    .UseFileSystem(FileSystem)
+                    .UseExportProvider(FileSystem)
+                    .UseMountAuthorization(FileSystem)
+                    .UseFileHandleProvider(FileSystem)
+                    .UseAttributeMutation(FileSystem)
+                    .UseIdMapper(FileSystem)
+                    .UseWriteVerifierProvider(FileSystem)
+                    .UseLocking(FileSystem)
+                    .UseStateSettings(new NfsStateSettings
+                    {
+                        Store = State,
+                        InstanceId = WardenNfsStateStore.LibraryInstanceId,
+                        LockConflictScope = NfsStateConflictScope.AllInstances,
+                        // Told of it in SEQUENCE, a Linux client gives up every lock it holds, not only the released one.
+                        ReportRevokedState = false
+                    })
+                    // Each Warden has a replay cache of its own: a ticket copied to another Warden starts a context there, but every
+                    // call in it is signed with a key that only the ticket's owner and the server know.
+                    .UseManagedKerberos(new OpenNfsManagedKerberosMechanismOptions(_Kerberos) { DiagnosticLogger = _Kerberos.OnRefused })
+                    .WithServerIdentity(new OpenNfsServerIdentity(_ServerName + "-" + Environment.MachineName, _ServerMinorId, _ServerScope));
+                if (nfs.ProxyProtocol.Enabled) builder.UseProxyProtocol(NfsListeners.ProxyProtocolOf(nfs.ProxyProtocol));
+                if (nfs.TlsConfigured)
+                {
+                    RpcTlsServerOptions options = RpcTlsServerOptions.FromPemFiles(nfs.PemCertificateFile!, nfs.PemPrivateKeyFile);
+                    options.ClientCertificateMode = RpcTlsClientCertificateMode.Optional;
+                    options.ClientCertificateValidator = ValidateClientCertificate;
+                    builder.UseTls(options, nfs.RequireTls ? OpenNfsListeners.All : OpenNfsListeners.None);
+                }
+
+                return builder.BuildApplication(new OpenNfsServerApplicationOptions
+                {
+                    ListenerAddress = bind.ToString(),
+                    UseSingleNfsPort = true,
+                    SingleNfsPort = nfs.Port,
+                    MountPort = nfs.MountPort,
+                    NlmPort = nfs.LockManagerPort,
+                    NsmPort = nfs.NsmPort,
+                    EnableNsmUdp = nfs.EnableNsmUdp,
+                    EnableRpcBind = rpcBind,
+                    RpcBindPort = nfs.RpcBindPort,
+                    EnableNfsV3 = nfs.EnableV3,
+                    EnableNfs40 = nfs.EnableV40,
+                    EnableNfs41 = nfs.EnableV41,
+                    EnableNfs42 = nfs.EnableV42,
+                    // The NFSv4.0 lease stays at the library's 300 seconds, as on a node (NfsFrontend).
+                    Nfs41LeaseTimeSeconds = _LeaseSeconds,
+                    Nfs41MaximumIoSize = nfs.MaxIoBytes
+                });
+            }
+
+            string tls = !nfs.TlsConfigured ? "off" : nfs.RequireTls ? "required" : "offered";
+            _App = await NfsListeners.StartAsync(Build, nfs.EnableV3 && nfs.RpcBindPort != 0, ex => _Logging?.Warn(_Header + "rpcbind could not listen on port " + nfs.RpcBindPort
+                + " (" + ex.SocketErrorCode + "); NFSv3 clients must mount with port=" + nfs.Port + ",mountport=" + nfs.MountPort + " and use nolock, or set DataPlane.Nfs.RpcBindPort to 0 when the host runs rpcbind"), token).ConfigureAwait(false);
 
             Port = nfs.Port;
             MountPort = nfs.EnableV3 ? nfs.MountPort : 0;
             LockManagerPort = nfs.EnableV3 ? nfs.LockManagerPort : 0;
-            if (relay)
-            {
-                _Relay = new NfsProxyRelay(nfs.ProxyProtocol, _Logging);
-                _Relay.Relay(bind, nfs.Port, _App.SingleNfsPort);
-                if (nfs.EnableV3)
-                {
-                    _Relay.Relay(bind, nfs.MountPort, _App.MountPort);
-                    _Relay.Relay(bind, nfs.LockManagerPort, _App.NlmPort);
-                }
-
-                _Auth.ClientAddressResolver = _Relay.ClientOf;
-            }
-
-            if (nfs.EnableV3 && nfs.RpcBindPort != 0) StartRpcBind(bind, nfs.RpcBindPort);
+            RpcBindPort = _App.RpcBindPort;
             _Logging?.Info(_Header + "NFS listening on " + bind + ":" + Port + " (versions " + String.Join(", ", Versions(nfs)) + ", TLS " + tls + ")"
                 + (nfs.EnableV3 ? "; MOUNT on " + MountPort + ", NLM on " + LockManagerPort + (RpcBindPort != 0 ? ", rpcbind on " + RpcBindPort : ", no rpcbind") : String.Empty)
-                + (relay ? "; PROXY protocol accepted from " + String.Join(", ", nfs.ProxyProtocol.TrustedProxies) : String.Empty));
+                + (nfs.ProxyProtocol.Enabled ? "; PROXY protocol accepted from " + String.Join(", ", nfs.ProxyProtocol.TrustedProxies) : String.Empty));
         }
 
         // A client certificate is accepted at the handshake when it chains to the configured client CA, or always when none
@@ -379,30 +392,6 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 bool valid = chain.Build(context.Certificate);
                 if (!valid) _Logging?.Info(_Header + "refused a TLS client certificate from " + (context.RemoteEndpoint ?? "unknown") + ": it does not chain to DataPlane.Nfs.ClientCaPemFile");
                 return valid;
-            }
-        }
-
-        private void StartRpcBind(IPAddress bind, int port)
-        {
-            try
-            {
-                NfsRpcBindListener listener = new NfsRpcBindListener(bind, port, _Logging);
-                listener.Register(_NfsProgram, _NfsV3, Port);
-                if (_Settings.EnableV40 || _Settings.EnableV41 || _Settings.EnableV42) listener.Register(_NfsProgram, _NfsV4, Port);
-                listener.Register(_MountProgram, _MountV1, MountPort);
-                listener.Register(_MountProgram, _MountV3, MountPort);
-                listener.Register(_NlmProgram, _NlmV1, LockManagerPort);
-                listener.Register(_NlmProgram, _NlmV3, LockManagerPort);
-                listener.Register(_NlmProgram, _NlmV4, LockManagerPort);
-                if (_App != null && _App.NsmPort != 0) listener.Register(_NsmProgram, _NsmV1, _App.NsmPort);
-                listener.Start();
-                _RpcBind = listener;
-                RpcBindPort = port;
-            }
-            catch (SocketException ex)
-            {
-                _Logging?.Warn(_Header + "rpcbind could not listen on port " + port + " (" + ex.SocketErrorCode + "); NFSv3 clients must mount with port=" + Port
-                    + ",mountport=" + MountPort + " and use nolock, or set DataPlane.Nfs.RpcBindPort to 0 when the host runs rpcbind");
             }
         }
 

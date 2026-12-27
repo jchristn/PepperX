@@ -930,7 +930,7 @@
     "sectionHelp": {
       "scripting": "Lua scripts and functions over RESP, and scripts and function calls over REST and WebSockets, which also need the controller's setting Resp.Scripting.AllowOnCommandInterface. MCP runs no scripts. While enabled is off, Warden denies every script command. Every field here applies live. 0 in maxConcurrentPerTenant or maxDurationMs means the controller's own limit.",
       "files": "NFS and SMB for every tenant. allowedNfsMethods lists the methods tenants may turn on (tls, kerberos); a method left out is refused for all of them. enforceModeBits checks POSIX mode bits as well as Warden's permissions. posixIdFirst and posixIdLast are the range new users and credentials get their POSIX IDs from (1000 to 2147483646). Every field here applies live. allowedSmbMethods lists the SMB sign-in methods tenants may turn on (accessKey, password, kerberos).",
-      "dataPlane": "Warden's listeners. dataPlane.nfs is the NFS listener: its host names, ports, NFS versions, certificate files, and limits need a restart; serverHostnames applies live. rpcBindPort 0 turns the port mapper off. dataPlane.smb is the SMB listener: its port, SMB versions, and limits need a restart; serverHostnames applies live."
+      "dataPlane": "Warden's listeners. dataPlane.nfs is the NFS listener: its host names, ports, NFS versions, certificate files, and limits need a restart; serverHostnames applies live. rpcBindPort 0 turns the port mapper off. nsmPort is the status monitor of NFSv3, 0 for a free port. enableNsmUdp also hears it over UDP, where a message that releases a client's locks can be forged. dataPlane.smb is the SMB listener: its port, SMB versions, and limits need a restart; serverHostnames applies live."
     },
     "notPersisted": "Applied to the running server, but the settings file could not be written; the change is lost on restart.",
     "s3": {
@@ -1628,6 +1628,7 @@
     "makeCertificate": "Make a certificate on the client",
     "tlsStepMake": "On the client, make a key and a certificate with the first command below. It prints the certificate; the key stays on the client.",
     "v3Help": "NFSv3 asks Warden's port 111 where its services are, and rpcbind must run on the client. Prefer NFSv4.2.",
+    "v3Kerberos": "Linux cannot mount NFSv3 with Kerberos: it asks for the mount without the ticket. Choose NFSv4.2.",
     "trouble": {
       "refused": {
         "means": "The certificate or ticket was refused, the container does not exist, or you may not read it.",

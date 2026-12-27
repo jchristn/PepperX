@@ -930,7 +930,7 @@
     "sectionHelp": {
       "scripting": "Scripts Lua et fonctions via RESP, ainsi que scripts et appels de fonctions via REST et WebSockets, qui nécessitent aussi le paramètre Resp.Scripting.AllowOnCommandInterface du contrôleur. MCP n'exécute aucun script. Tant que enabled est désactivé, Warden refuse toutes les commandes de script. Chaque champ s'applique immédiatement. 0 dans maxConcurrentPerTenant ou maxDurationMs signifie la limite du contrôleur.",
       "files": "NFS et SMB pour tous les locataires. allowedNfsMethods liste les méthodes que les locataires peuvent activer (tls, kerberos) ; une méthode absente est refusée pour tous. enforceModeBits vérifie les bits de mode POSIX en plus des autorisations de Warden. posixIdFirst et posixIdLast forment la plage dans laquelle les nouveaux utilisateurs et identifiants reçoivent leurs ID POSIX (de 1000 à 2147483646). Chaque champ ici s'applique immédiatement. allowedSmbMethods liste les méthodes de connexion SMB que les locataires peuvent activer (accessKey, password, kerberos).",
-      "dataPlane": "Les écouteurs de Warden. dataPlane.nfs est l'écouteur NFS : ses noms d'hôte, ports, versions NFS, fichiers de certificat et limites demandent un redémarrage ; serverHostnames s'applique immédiatement. rpcBindPort 0 désactive le mappeur de ports. dataPlane.smb est l'écouteur SMB : son port, ses versions SMB et ses limites demandent un redémarrage ; serverHostnames s'applique immédiatement."
+      "dataPlane": "Les écouteurs de Warden. dataPlane.nfs est l'écouteur NFS : ses noms d'hôte, ports, versions NFS, fichiers de certificat et limites demandent un redémarrage ; serverHostnames s'applique immédiatement. rpcBindPort 0 désactive le mappeur de ports. nsmPort est le moniteur d'état de NFSv3, 0 pour un port libre. enableNsmUdp l'écoute aussi en UDP, où un message qui libère les verrous d'un client peut être falsifié. dataPlane.smb est l'écouteur SMB : son port, ses versions SMB et ses limites demandent un redémarrage ; serverHostnames s'applique immédiatement."
     },
     "notPersisted": "Appliqué au serveur en cours d'exécution, mais le fichier de paramètres n'a pas pu être écrit ; la modification sera perdue au redémarrage.",
     "s3": {
@@ -1628,6 +1628,7 @@
     "makeCertificate": "Créer un certificat sur le client",
     "tlsStepMake": "Sur le client, créez une clé et un certificat avec la première commande ci-dessous. Elle affiche le certificat ; la clé reste sur le client.",
     "v3Help": "NFSv3 demande au port 111 de Warden où se trouvent ses services, et rpcbind doit s'exécuter sur le client. Préférez NFSv4.2.",
+    "v3Kerberos": "Linux ne peut pas monter NFSv3 avec Kerberos : il demande le montage sans le ticket. Choisissez NFSv4.2.",
     "trouble": {
       "refused": {
         "means": "Le certificat ou le ticket a été refusé, le conteneur n'existe pas ou vous ne pouvez pas le lire.",

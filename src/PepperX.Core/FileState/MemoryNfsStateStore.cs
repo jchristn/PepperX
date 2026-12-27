@@ -10,6 +10,7 @@ namespace PepperX.Core.FileState
     using OpenNFS.Server.State;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
+    using PepperX.Core.Services;
 
     /// <summary>
     /// <see cref="IClusterNfsStateStore"/> for Memory mode (FILE_PROTOCOLS_PLAN.md F6): the OpenNFS
@@ -67,6 +68,9 @@ namespace PepperX.Core.FileState
         private readonly ConditionalWeakTable<NfsStateLock, StrongBox<DateTimeOffset>> _LockSince = new ConditionalWeakTable<NfsStateLock, StrongBox<DateTimeOffset>>();
         private readonly Dictionary<string, KeyValuePair<NfsStateClient, DateTimeOffset>> _ClientSeen = new Dictionary<string, KeyValuePair<NfsStateClient, DateTimeOffset>>(StringComparer.Ordinal);
         private readonly HashSet<string> _Recalls = new HashSet<string>(StringComparer.Ordinal);
+        // Who sends a pending notification, and until when.
+        private readonly Dictionary<string, KeyValuePair<string, DateTimeOffset>> _Claims = new Dictionary<string, KeyValuePair<string, DateTimeOffset>>(StringComparer.Ordinal);
+        private static readonly TimeSpan _MonitoredRetention = TimeSpan.FromDays(1);
         private const int _MaxInstanceIdLength = 256;
 
         #endregion
@@ -165,6 +169,10 @@ namespace PepperX.Core.FileState
                 locks = LocksOf(instanceId);
             }
             foreach (NfsStateLock range in locks) await ReleaseAsync(range, token).ConfigureAwait(false);
+            foreach (NfsStateMonitoredClient monitored in await _Inner.GetMonitoredClientsAsync(null, token).ConfigureAwait(false))
+            {
+                if (String.Equals(monitored.InstanceId, instanceId, StringComparison.Ordinal)) await _Inner.RemoveMonitoredClientAsync(monitored, token).ConfigureAwait(false);
+            }
             lock (_Lock)
             {
                 _Instances.Remove(instanceId);
@@ -322,6 +330,15 @@ namespace PepperX.Core.FileState
                     _Clients.Remove(client.ClientKey);
                     _ClientSeen.Remove(client.ClientKey);
                 }
+            }
+            foreach (NfsStateMonitoredClient monitored in await _Inner.GetMonitoredClientsAsync(null, cancellationToken).ConfigureAwait(false))
+            {
+                bool idle = monitored.RecordedUtc < now.Subtract(_MonitoredRetention);
+                lock (_Lock)
+                {
+                    idle = idle && !LocksOf(monitored.InstanceId).Exists(l => String.Equals(l.Owner.CallerName, monitored.ClientName, StringComparison.Ordinal));
+                }
+                if (idle) await _Inner.RemoveMonitoredClientAsync(monitored, cancellationToken).ConfigureAwait(false);
             }
             return removed;
         }
@@ -562,6 +579,7 @@ namespace PepperX.Core.FileState
                     if (_Instances.TryGetValue(id, out lease) && lease.ExpiresUtc <= request.StartsUtc) _Instances.Remove(id);
                 }
             }
+            await _Inner.CaptureMonitoredClientsAsync(request.InstanceIds, request.StartsUtc, cancellationToken).ConfigureAwait(false);
             return grace;
         }
 
@@ -593,6 +611,80 @@ namespace PepperX.Core.FileState
         public Task<int> CompleteReclaimAsync(string identity, CancellationToken cancellationToken)
         {
             return _Inner.CompleteReclaimAsync(identity, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public Task UpsertMonitoredClientAsync(NfsStateMonitoredClient client, CancellationToken cancellationToken)
+        {
+            return _Inner.UpsertMonitoredClientAsync(client, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public Task<IReadOnlyList<NfsStateMonitoredClient>> GetMonitoredClientsAsync(string? clientName, CancellationToken cancellationToken)
+        {
+            return _Inner.GetMonitoredClientsAsync(clientName, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public Task RemoveMonitoredClientAsync(NfsStateMonitoredClient client, CancellationToken cancellationToken)
+        {
+            return _Inner.RemoveMonitoredClientAsync(client, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public Task<IReadOnlyList<NfsStateClientNotification>> CaptureMonitoredClientsAsync(IReadOnlyList<string> instanceIds, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            return _Inner.CaptureMonitoredClientsAsync(instanceIds, now, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public Task<IReadOnlyList<NfsStateClientNotification>> GetClientNotificationsAsync(CancellationToken cancellationToken)
+        {
+            return _Inner.GetClientNotificationsAsync(cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public Task CompleteClientNotificationAsync(NfsStateClientNotification notification, CancellationToken cancellationToken)
+        {
+            return _Inner.CompleteClientNotificationAsync(notification, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public async Task<IReadOnlyList<NfsStateClientNotification>> ClaimClientNotificationsAsync(string claimant, bool sending, bool remote, TimeSpan duration, DateTimeOffset now, CancellationToken token)
+        {
+            if (String.IsNullOrEmpty(claimant)) throw new ArgumentNullException(nameof(claimant));
+            if (duration <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(duration), "The duration must be positive.");
+            IReadOnlyList<NfsStateClientNotification> pending = await _Inner.GetClientNotificationsAsync(token).ConfigureAwait(false);
+            List<NfsStateClientNotification> claimed = new List<NfsStateClientNotification>();
+            HashSet<string> known = new HashSet<string>(StringComparer.Ordinal);
+            lock (_Lock)
+            {
+                foreach (NfsStateClientNotification notification in pending)
+                {
+                    NfsStateMonitoredClient client = notification.Client;
+                    // The state number is in the key: a newer notification for the same client is claimed anew.
+                    string key = String.Join("\n", client.InstanceId, client.ClientName, client.ClientAddress, client.ServerAddress, notification.State);
+                    known.Add(key);
+                    if (client.InstanceId.StartsWith(FileSystemApiService.RemoteInstancePrefix, StringComparison.Ordinal) != remote) continue;
+                    if (_Claims.TryGetValue(key, out KeyValuePair<string, DateTimeOffset> claim))
+                    {
+                        bool own = String.Equals(claim.Key, claimant, StringComparison.Ordinal);
+                        if (!own && claim.Value > now) continue;
+                        if (own && sending)
+                        {
+                            _Claims[key] = new KeyValuePair<string, DateTimeOffset>(claimant, now.Add(duration));
+                            continue;
+                        }
+                    }
+                    _Claims[key] = new KeyValuePair<string, DateTimeOffset>(claimant, now.Add(duration));
+                    claimed.Add(notification);
+                }
+                foreach (string key in new List<string>(_Claims.Keys))
+                {
+                    if (!known.Contains(key)) _Claims.Remove(key);
+                }
+            }
+            return claimed;
         }
 
         /// <inheritdoc />

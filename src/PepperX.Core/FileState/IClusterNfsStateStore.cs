@@ -91,19 +91,6 @@ namespace PepperX.Core.FileState
         Task<IReadOnlyList<string>> ListLapsedInstancesAsync(DateTimeOffset now, CancellationToken token);
 
         /// <summary>
-        /// Record a recall request for every delegation another instance granted on the file that conflicts with a change about
-        /// to be made through <paramref name="instanceId"/> or outside NFS (RFC 8881 10.2). The OpenNFS 0.4.0 store member
-        /// (L8); declared here so PepperX calls it before the package that declares it ships.
-        /// </summary>
-        /// <param name="fileKey">File key.</param>
-        /// <param name="instanceId">The instance making the change; its own delegations are not included.</param>
-        /// <param name="kind">Whether the change reads or writes.</param>
-        /// <param name="now">Current time.</param>
-        /// <param name="token">Cancellation token.</param>
-        /// <returns>The conflicting delegations, each now with a recall request.</returns>
-        Task<IReadOnlyList<NfsStateDelegation>> RequestDelegationRecallAsync(string fileKey, string instanceId, NfsStateIoKind kind, DateTimeOffset now, CancellationToken token);
-
-        /// <summary>
         /// An open of the file by another client whose share mode does not allow an access, or null.
         /// </summary>
         /// <param name="containerId">Container ID.</param>
@@ -224,5 +211,19 @@ namespace PepperX.Core.FileState
         /// <param name="token">Cancellation token.</param>
         /// <returns>Records, in no order.</returns>
         Task<List<FileHoldRecord>> ListHoldsAsync(FileHoldFilter filter, DateTimeOffset now, CancellationToken token);
+
+        /// <summary>
+        /// Take pending notifications to send, so that no other server sends them. Those whose clients locked through a server
+        /// outside the cluster are for such servers to send: they are what those clients can reach, and know.
+        /// </summary>
+        /// <param name="claimant">Who sends: a node ID or an instance ID.</param>
+        /// <param name="sending">Whether the claimant still sends what it claimed: those stay its own and are not returned.
+        /// Otherwise it stopped before it was done, and they are returned again.</param>
+        /// <param name="remote">Whether the claimant is a server outside the cluster.</param>
+        /// <param name="duration">How long the claim lasts without another call.</param>
+        /// <param name="now">Current time.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>What to send now.</returns>
+        Task<IReadOnlyList<NfsStateClientNotification>> ClaimClientNotificationsAsync(string claimant, bool sending, bool remote, TimeSpan duration, DateTimeOffset now, CancellationToken token);
     }
 }

@@ -415,9 +415,68 @@ namespace PepperX.Core.Services
                     };
                 case FileNfsStateOperationEnum.CompleteReclaim:
                     return new FileNfsStateResult { Remaining = await nfs.CompleteReclaimAsync(IdentityOf(request), token).ConfigureAwait(false) };
+                case FileNfsStateOperationEnum.SetMonitoredClient:
+                    await nfs.UpsertMonitoredClientAsync(MonitoredOf(OwnMonitored(request, guard), now), token).ConfigureAwait(false);
+                    return new FileNfsStateResult();
+                case FileNfsStateOperationEnum.RemoveMonitoredClient:
+                    await nfs.RemoveMonitoredClientAsync(MonitoredOf(OwnMonitored(request, guard), now), token).ConfigureAwait(false);
+                    return new FileNfsStateResult();
+                case FileNfsStateOperationEnum.ListMonitoredClients:
+                {
+                    FileNfsStateResult known = new FileNfsStateResult { MonitoredClients = new List<FileNfsMonitoredClient>() };
+                    foreach (NfsStateMonitoredClient client in await nfs.GetMonitoredClientsAsync(request.MonitoredName, token).ConfigureAwait(false))
+                    {
+                        if (String.Equals(client.InstanceId, guard.InstanceId, StringComparison.Ordinal)) known.MonitoredClients.Add(MonitoredOf(client));
+                    }
+                    return known;
+                }
+                case FileNfsStateOperationEnum.ListNotifications:
+                {
+                    List<NfsStateClientNotification> pending = new List<NfsStateClientNotification>(await nfs.GetClientNotificationsAsync(token).ConfigureAwait(false));
+                    pending.RemoveAll(n => !n.Client.InstanceId.StartsWith(RemoteInstancePrefix, StringComparison.Ordinal));
+                    return ResultOf(pending, now);
+                }
+                case FileNfsStateOperationEnum.ClaimNotifications:
+                    return ResultOf(await nfs.ClaimClientNotificationsAsync(guard.InstanceId, request.Sending, true, state.InstanceLease, now, token).ConfigureAwait(false), now);
+                case FileNfsStateOperationEnum.CompleteNotification:
+                {
+                    // Any instance outside the cluster may tell the clients of another, but none those of the nodes.
+                    FileNfsClientNotification sent = request.Notification ?? throw new ArgumentException("Notification is required.");
+                    RequireInstanceId(sent.Client.InstanceId);
+                    await nfs.CompleteClientNotificationAsync(new NfsStateClientNotification(MonitoredOf(sent.Client, now), sent.State, now), token).ConfigureAwait(false);
+                    return new FileNfsStateResult();
+                }
                 default:
                     throw new ArgumentException("Operation " + request.Operation + " is not known.");
             }
+        }
+
+        private static FileNfsMonitoredClient OwnMonitored(FileNfsStateRequest request, FileStateGuard guard)
+        {
+            FileNfsMonitoredClient client = request.MonitoredClient ?? throw new ArgumentException("MonitoredClient is required.");
+            if (!String.Equals(client.InstanceId, guard.InstanceId, StringComparison.Ordinal)) throw new ArgumentException("MonitoredClient.InstanceId must be the instance's own ID.");
+            return client;
+        }
+
+        private static NfsStateMonitoredClient MonitoredOf(FileNfsMonitoredClient client, DateTimeOffset now)
+        {
+            if (Required(client.Name, "MonitoredClient.Name").Length > _MaxIdentityLength) throw new ArgumentException("MonitoredClient.Name must be at most " + _MaxIdentityLength + " characters.");
+            return new NfsStateMonitoredClient(client.InstanceId, client.Name, client.Address, client.ServerAddress, client.State, now);
+        }
+
+        private static FileNfsMonitoredClient MonitoredOf(NfsStateMonitoredClient client)
+        {
+            return new FileNfsMonitoredClient { InstanceId = client.InstanceId, Name = client.ClientName, Address = client.ClientAddress, ServerAddress = client.ServerAddress, State = client.ClientState };
+        }
+
+        private static FileNfsStateResult ResultOf(IReadOnlyList<NfsStateClientNotification> notifications, DateTimeOffset now)
+        {
+            List<FileNfsClientNotification> pending = new List<FileNfsClientNotification>();
+            foreach (NfsStateClientNotification notification in notifications)
+            {
+                pending.Add(new FileNfsClientNotification { Client = MonitoredOf(notification.Client), State = notification.State, AgeMs = (long)Math.Max(0, (now - notification.CapturedUtc).TotalMilliseconds) });
+            }
+            return new FileNfsStateResult { Notifications = pending };
         }
 
         private static string Required(string? value, string name)

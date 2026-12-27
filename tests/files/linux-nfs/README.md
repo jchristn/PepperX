@@ -21,7 +21,8 @@ For each version, `run-inside.sh` checks:
 - Symbolic link.
 - Hard link.
 - chmod.
-- chown. NFSv3 only checks that the call is accepted (see "Known gaps" in [docs/NFS.md](../../../docs/NFS.md)).
+- chown, and that another user cannot open a 0640 file, or change its mode ("Operation not permitted").
+- `df` shows a size.
 - Truncate.
 - An 8 MiB write.
 - Folder listing.
@@ -113,7 +114,6 @@ The REST shim in `../pjdfstest` passes 89.5%, because REST can make special file
 - **Special files.** FIFOs, device nodes, and sockets are not supported, so mkfifo, mknod, and bind fail. Many test
   files loop over every file type, so later points in those files fail too.
 - **Rename over special files.** In `rename/09` and `rename/10`, the points that rename over those types fail.
-- **ACCESS.** OpenNFS 0.3.1 answers ACCESS by itself and grants every right, so the client allows opens that the
-  mode bits refuse (`open/06`).
-- **EPERM.** OpenNFS 0.3.1 has no way to answer NFS3ERR_PERM or NFS4ERR_PERM, so chown, chmod, and utimensat refused
-  for lack of ownership return EACCES where POSIX wants EPERM (`chown/00`, `chown/07`, `chmod/07`, `utimensat/07`).
+
+With OpenNFS 0.4.0 the node answers ACCESS, EPERM, and owners over NFSv3 itself (2026-12-26, Durable): all 130 checks passed, new ones for these
+included, and 5058 of 8743 points (57.9%), 109 more than above. Memory mode was not run again.

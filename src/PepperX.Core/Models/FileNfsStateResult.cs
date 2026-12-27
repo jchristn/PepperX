@@ -1,5 +1,6 @@
 namespace PepperX.Core.Models
 {
+    using System.Collections.Generic;
     using PepperX.Core.Enums;
 
     /// <summary>
@@ -43,6 +44,16 @@ namespace PepperX.Core.Models
         /// The active grace period (<c>ReadGrace</c>, and outcome <c>Grace</c>).
         /// </summary>
         public FileStateGrace? Grace { get; set; } = null;
+
+        /// <summary>
+        /// The clients asked for, or null.
+        /// </summary>
+        public List<FileNfsMonitoredClient>? MonitoredClients { get; set; } = null;
+
+        /// <summary>
+        /// The notifications asked for, or null.
+        /// </summary>
+        public List<FileNfsClientNotification>? Notifications { get; set; } = null;
 
         #endregion
 

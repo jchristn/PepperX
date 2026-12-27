@@ -81,6 +81,36 @@ namespace PepperX.Core.Enums
         /// <summary>
         /// A client reclaimed all it wants.
         /// </summary>
-        CompleteReclaim
+        CompleteReclaim,
+
+        /// <summary>
+        /// Record an NFSv3 client that is told when this instance loses its locks.
+        /// </summary>
+        SetMonitoredClient,
+
+        /// <summary>
+        /// Forget such a client.
+        /// </summary>
+        RemoveMonitoredClient,
+
+        /// <summary>
+        /// The clients recorded by this instance.
+        /// </summary>
+        ListMonitoredClients,
+
+        /// <summary>
+        /// What clients of instances outside the cluster are still to be told.
+        /// </summary>
+        ListNotifications,
+
+        /// <summary>
+        /// Take what they are still to be told, to send it. No other instance gets the same while the claim lasts.
+        /// </summary>
+        ClaimNotifications,
+
+        /// <summary>
+        /// A client was told, or could not be reached for too long.
+        /// </summary>
+        CompleteNotification
     }
 }

@@ -77,7 +77,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 
 | ID | Item | Depends on | Size | Status |
 |---|---|---|---|---|
-| FP0 | Decisions and design review | | S | In progress |
+| FP0 | Decisions and design review | | S | Done (2026-12-26) |
 | L1 | OpenNFS: caller identity in every request | FP0, FP21 | M | Done (0.3.0) |
 | L2 | OpenNFS: all NFSv4 minor versions on one port; RPC-with-TLS (RFC 9289) with client certificates | FP0 | L | Done (0.3.0) |
 | L3 | OpenNFS: pluggable state store for opens, locks, and client records | FP0 | L | Done (0.3.0) |
@@ -88,8 +88,8 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | L8 | OpenNFS: delegations with external grant checks and recall | L3 | L | Done on branch `feat/l8-delegations` (2026-12-23); ships in OpenNFS 0.4.0 |
 | L9 | OpenCIFS: directory leases with external breaks | L7 | M | Done (0.4.0); off in PepperX until FP13 |
 | L10 | OpenCIFS: Kerberos (SPNEGO) with a pluggable acceptor | L6 | L | Done (0.4.0) |
-| L11 | OpenNFS: per-realm Kerberos acceptor | L1 | M | Done on branch `feat/l11-kerberos-realms` (2026-12-25); ships in OpenNFS 0.4.0 |
-| L12 | OpenNFS: host hooks found by FP7 (ACCESS, PERM, v3 owner, rpcbind, PROXY, pseudo-filesystem, space, NLM, MOUNT check) | FP7 | M | Mostly done in the library (2026-12-26); ships in OpenNFS 0.4.0, not published; PepperX has not adopted it |
+| L11 | OpenNFS: per-realm Kerberos acceptor | L1 | M | Done (0.4.0); adopted by FP9.2a |
+| L12 | OpenNFS: host hooks found by FP7 (ACCESS, PERM, v3 owner, rpcbind, PROXY, pseudo-filesystem, space, NLM, MOUNT check) | FP7 | M | Mostly done (0.4.0); adopted 2026-12-26, see its log for what is left |
 | L13 | OpenCIFS: an instance whose lease lapsed serves new connections again | L7 | S | Done (0.4.0); PepperX still starts a new listener, on purpose |
 | L14 | OpenCIFS: previous versions (the TWrp create context reaches the host; an asynchronous list of versions; `smbclient allinfo`) | FP25 | S | Done (0.4.0); adopted by FP25.3 |
 | FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Done on branch (2026-12-23; follow-ups in FP1 Log) |
@@ -120,7 +120,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | Done on branch (2026-12-26), except the FP23 check |
 | FP27 | All background work on the unified job architecture (F27): every existing job, sweep, and recurring task in PepperX | FP3.10 | L | Done on branch (2026-12-25) |
 | FP28 | Batch delete and zip download | FP3, FP15 | M | Done on branch (2026-12-26) |
-| FP29 | Warden: sharing per container, and what the review changed | FP9, FP10, FP15 | M | In progress |
+| FP29 | Warden: sharing per container, and what the review changed | FP9, FP10, FP15 | M | Done on branch (2026-12-26) |
 
 **Milestones.** M1: FP0, FP26 (design draft), L8, FP1 to FP7, FP12 and FP13 (NFS part), FP19 (NFS part), FP14 (NFS on a node, Durable and Memory modes). M2: L9, FP8, FP12 and FP13 (SMB part) (SMB on a
 node). M3: L10, L11, FP9, FP10 (Warden). M4: FP15 to FP18. Each milestone ships alone behind its own enable flag,
@@ -290,6 +290,7 @@ either release to NuGet waits for the maintainer's go-ahead.**
 - **L11, OpenNFS per-realm Kerberos acceptor.** The RPCSEC_GSS acceptor takes service keys from a host callback chosen
   by the connection (and, after `SECINFO`, the export), so one server can accept principals from several tenant realms,
   with the principal and realm exposed in `NfsCallerContext`.
+  2026-12-26: PepperX uses 0.4.0 and this acceptor (FP9.2a).
 - **L12, OpenNFS host hooks found by FP7 (~~OpenNFS 0.5.0~~ OpenNFS 0.4.0).** FP7 built around these in PepperX; each belongs in the
   library, to the specs: ACCESS answered through a host hook (RFC 1813 3.3.4, RFC 8881 18.1) instead of granted
   wholesale; a way to answer NFS3ERR_PERM and NFS4ERR_PERM; NFSv3 attributes carrying the host's owner and group; an
@@ -312,7 +313,7 @@ either release to NuGet waits for the maintainer's go-ahead.**
   locally. The README check was out of date and is fixed: Windows runs the test suites in CI.
   Not started, each needs its own item: the NFSv4 pseudo-filesystem, extended attributes (RFC 8276), NFSv4 identity from TLS
   certificates, NLM_GRANTED callbacks, NLM SHARE in the store. COPY, CLONE, and SEEK need work in PepperX only.
-  To adopt it in PepperX, once a package exists:
+  To adopt it in PepperX, once a package exists (all done 2026-12-26, see below):
   - Set `NfsStateSettings.ReportRevokedState = false`. With the flag a Linux client drops every lock it holds when one is revoked.
   - Implement the six monitored-client methods of `INfsStateStore` in every store and every wrapper (`NfsStateRecorder`,
     `WardenNfsStateStore`, the cluster stores), with a test for each: the defaults do nothing, so a missing one loses records silently.
@@ -320,6 +321,28 @@ either release to NuGet waits for the maintainer's go-ahead.**
   - Replace `NfsStateRevoker`, `NfsProxyRelay`, `NfsRpcBindListener`, `NfsStoreArbitratedLocking`, and the 30 second hold in
     `NfsWriteWait`. NFSv3 locks keep their own release path: the revocation API does not cover them.
   - Document the risk of `EnableNsmUdp`: a forged SM_NOTIFY can release a client's NFSv3 locks, as with Linux `rpc.statd`.
+  2026-12-26: Adopted (fp/opennfs-040). Node migration 48: `fs_monitored_clients`, `fs_client_notifications`. The records turn into
+  notifications in the transaction that begins a grace period, and a claim in the database gives each to one sender, because the library's
+  notifier has none; another sender takes over when that one stops. It is sent when half of the grace period is over: a Linux client that is told looks for its
+  server for a minute and then gives its locks up, so telling it at once lost the lock in the failover harness, where the address
+  moves later. Warden tells its own clients, the nodes theirs. Settings `NsmPort`,
+  `EnableNsmUdp` (off: Linux reports its restart over UDP only, but a forged message releases a client's locks), and `ServerHostnames`.
+  Deleted: `NfsStateRevoker`, `NfsRpcBindListener`, `NfsStoreArbitratedLocking`, `NfsWriteWait`, `WardenNfsCallerAccess`. Kept: the NFSv3 release
+  path; the PROXY relay, now `WardenSmbProxyRelay`, because OpenCIFS 0.4.0 has no hook for it; `NfsLockHolder`, because the library shortens
+  the lock owner it names over v4.1 only; and Warden's `INfsLocking`, which authorizes locks. A refused NFSv4.0 open through Warden now
+  answers ACCESS, not `SYSTEM_ERR`.
+  The v4.0 lease setting is not used: the lease stays at 300 seconds. With `Files.LockLeaseSeconds` (90) a v4.0 client that only wrote lost
+  its lock after 90 seconds without any failure (`short-pause` of the failover harness, then T-NFS-38).
+  Run in Durable mode: the failover harness with all four protocols 113 passed and 6 failed as expected (no longer the NFSv3 lock after a kill or
+  a short pause); `linux-nfs` 130 of 130 checks and 5058 of 8743 pjdfstest points (4949 before); pynfs without
+  an unexpected failure (v4.0 410 passed and 9 expected, v4.1 152 and 32, v4.2 152 and 46); the
+  `WardenNfs`, `WardenNfsState`, and `NfsNode` suites in Linux 58 of 58. Not run with 0.4.0: these harnesses in Memory mode, macOS and Windows clients.
+  Found in the library: **a v4.0 READ or WRITE does not renew the client's lease** (RFC 7530 9.5; `Nfs40StateManager.ValidateIoState`), and
+  Linux counts on it and sends no RENEW, so a lock held through more than 300 seconds of only reads and writes is lost with EIO; no claim
+  for notifications; the owner of a lock over v4.0 and NLM not shortened to the 20 bytes Linux takes; an
+  rpcbind port that is taken fails the whole start (PepperX starts again without it); the Kerberos diagnostic callback does not say which
+  client. Still open from above: NLM_GRANTED callbacks, NLM SHARE in the store, extended attributes, identity of NFSv4 clients
+  from certificates, NFSv3 MKNOD, "no space" from the host.
 - **L13, OpenCIFS serves again after a lapsed lease.** `FencedToken` stayed canceled after the instance registered again, so
   every later connection was closed at once. Fixed in 0.4.0. With 0.3.1 PepperX starts a new listener when the token is
   canceled (`SmbFrontend.RestartLapsedAsync`), which it may keep: it is harmless with the fix.
@@ -774,7 +797,7 @@ Status: In progress · Depends on: none · Size: S
 - [x] FP0.2 Rewrite sections the answers change; strike out what they replace.
 - [x] FP0.3 Review the storage model (schema, piece lists, manifests, reference accounting, the entry tree) and the
       write path, from the FP26 draft, with someone who did not write them; record it in the Log.
-- [ ] FP0.4 Open the improvement files `~/Code/OpenNFS/PEPPERX_REQUIREMENTS.md` and
+- [x] FP0.4 (Superseded, see the Log.) Open the improvement files `~/Code/OpenNFS/PEPPERX_REQUIREMENTS.md` and
       `~/Code/OpenCIFS/PEPPERX_REQUIREMENTS.md` listing L1 to L7 with acceptance criteria.
 
 Acceptance: decisions answered; library work is written down in the libraries' repositories.
@@ -914,7 +937,7 @@ Status: Not started · Depends on: FP0 · Size: XL
 - [x] FP1.7 Mixed-version safety: a cluster feature flag turns on multi-piece content only when every controller and
       storage node reports a version that understands it.
 - [x] FP1.8 Memory mode (F6): the same model in memory (FP19 runs alongside FP1 to FP4).
-- [ ] FP1.9 Follow-ups listed in the Log.
+- [x] FP1.9 Follow-ups listed in the Log.
 
 Acceptance: every existing suite passes unchanged on the migrated schema; S3, REST, RESP, WebSocket, and MCP whole-object
 throughput and latency are within 5% of 0.6.0 (FP17 harness); a database lost and rehydrated from storage nodes restores
@@ -933,6 +956,7 @@ Log:
   SDK WebSocket clients lack metadata update; the F21 manifest flush runs after the database commit (an error after a
   committed write, retried); search throughput looked up to 30% slower on a noisy host and must be measured on a quiet
   one (FP17).
+- 2026-12-26: FP1.9 was built and merged with FP2 on 2026-12-23 and had not been ticked. Only the search measurement is open, in FP17.
 
 ### FP2. File data path: partial writes, write-back, commit, truncate, compaction
 
@@ -1122,8 +1146,8 @@ Status: Done on branch (merged 2026-12-25) · Depends on: L1, L2, L3, FP6, FP21 
 - [x] FP7.7 FP7 gaps: NFS settings in the SDKs (including `Nfs.RpcBindPort`); the dashboard export folder picker and the
       Hostname, ~~file-handle secret,~~ and PROXY header-timeout settings (the secret stays off the API; it is set only with
       `PEPPERX_NFS_FILE_HANDLE_SECRET`); the NFSv4.1 TLS path tested with a real
-      certificate; container root folder attributes (its mtime changes; done, FP3.12); ~~EPERM and ACCESS answered by the node once L12
-      lands~~ (with L12); Memory-mode hard links (done, FP3.12).
+      certificate; container root folder attributes (its mtime changes; done, FP3.12); EPERM and ACCESS answered by the node (done with L12,
+      2026-12-26); Memory-mode hard links (done, FP3.12).
 
 Acceptance: a Linux client mounts a container over v4.1, passes `pjdfstest`, and builds a real project tree.
 
@@ -1182,7 +1206,7 @@ Status: Done on branch (merged 2026-12-25) · Depends on: FP7 · Size: L
 - [x] FP9.1 `DataPlane/Nfs` in Warden hosting OpenNFS with RPC-with-TLS required, for every NFS version (F4); NFSv3
       also needs MOUNT and NLM through Warden, identified by the same TLS client certificate.
 - [x] FP9.2 Client certificate registration on credentials (management API, dashboard, audit).
-- [ ] FP9.2a (Registration, keytabs, and mappings done; accepting tickets and the KDC test wait for OpenNFS 0.4.0.) Kerberos for NFS (L11): tenant realm registration, keytab storage, principal mapping, krb5, krb5i, and
+- [x] FP9.2a (Claude, 2026-12-26) Kerberos for NFS (L11): tenant realm registration, keytab storage, principal mapping, krb5, krb5i, and
       krb5p, tested with a Linux client against an MIT KDC in Docker.
 - [x] FP9.2b Tenant file-protocol settings (F7): enable NFS, allowed and required methods, minimum Kerberos flavor;
       management API, Warden dashboard, SDKs, Postman, audit; system caps.
@@ -1201,6 +1225,15 @@ operation its role does not allow.
 
 Log:
 
+- 2026-12-26: FP9.2a. No migration. The realm of the ticket's service names the tenant, only that tenant's keytab opens it, and the client
+  must map to a user of that tenant (`KerberosRealmService.ResolveTicketAsync`, shared with SMB). Method, flavor, realm, keytab, mapping,
+  and user are checked on every call, from a cache that a change clears. `WardenNfsKerberos` (8 cases) makes its own tickets: two tenants that
+  map one principal name, a service of another tenant, realms unknown and disabled, a disabled user, a withdrawn method, krb5 and krb5i
+  where only krb5p is allowed, replay, and changed calls. `tests/files/warden-nfs` with an MIT KDC, a realm for each of two
+  tenants, and the Linux client: 102 of 102 checks. Linux cannot mount NFSv3 with a ticket: its MOUNT call is always AUTH_SYS, and
+  Warden does not know whose container to look for; the Connect page and `docs/WARDEN_NFS.md` say so. Each Warden remembers replayed tickets for
+  itself. A new key in the keytab does not end sessions; removing the keytab does. Not tested: Active Directory, macOS, AES with
+  SHA-2 on the Linux client (its kernel here lacks it), and tickets inside mutual TLS with the kernel client (the suite covers both together).
 - 2026-12-25: Found and fixed in FP7: a node whose NFS instance lease lapsed while it ran never registered again, so after the
   grace period another node granted a lock its client still held (shown by T-NFS-24 without the fix). The node now starts its
   NFS listeners again (`NfsFrontend.RestartLapsedAsync`), like SMB (L13).
@@ -1410,8 +1443,12 @@ Log:
   went on 147 to 153 s after a kill; an SMB holder gets an error and its lock is free after about 80 s. **With NFSv3 two clients can hold
   one lock** after a kill, a lapsed lease, or a long pause, with no limit in time, because OpenNFS sends no SM_NOTIFY (L12).
   `docs/NFS.md` says to use v4.1 or v4.2 where locks matter.
+  2026-12-26: OpenNFS 0.4.0 sends it (L12), and an NFSv3 client keeps its lock after a kill and a short pause. After a long pause its
+  lock goes to another client, and Linux tells no program so.
 - 2026-12-25: NFS and SMB do not see each other's locks from a Linux SMB client with a lease, which keeps them local (`docs/SMB.md`).
 - 2026-12-25: Library gaps for L12: SM_NOTIFY first; a way for the host to answer `NFS3ERR_JUKEBOX` and `NFS4ERR_DELAY` (FP6.8); the v4.0 lease fixed at 300 s; OPEN without a permission check (OPEN20);
+  (2026-12-26: these are done in 0.4.0, and so is LOCK20, but PepperX keeps the 300 s, see L12, and a v4.0 OPEN
+  still checks share modes before permission, which is what OPEN20 meets.)
   DELAY for a blocking v4.0 lock (LOCK20); the caller missing when a special file is made; a 4.1 LOCK4denied owner too long for
   Linux; extended attributes (RFC 8276). For OpenCIFS: a request with the REPLAY flag drops the connection; no persistent handles;
   CLOSE answers attributes from before the close; an all-zero FileBasicInformation is not passed on; MaxTransactSize 64 KiB.

@@ -13,6 +13,11 @@ namespace Test.Shared.FileProtocols
     public sealed class NfsV40TestClient
     {
         /// <summary>
+        /// NFS4ERR_ADMIN_REVOKED, which the client library has no name for.
+        /// </summary>
+        public const OpenNfsV40Status AdminRevoked = (OpenNfsV40Status)10047;
+
+        /// <summary>
         /// Folder the files are in.
         /// </summary>
         public byte[] Folder { get; }

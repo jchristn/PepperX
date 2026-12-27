@@ -159,7 +159,9 @@ namespace PepperX.Core.Nfs
                 SnapshotIdentityOf(target.Live.Served.Container.Id, SnapshotTreeNode.StateNameOf(NfsFileHandleCodec.KeyOf(snapshot.Id), node.NodeId)))
             {
                 LinkCount = (uint)posix.LinkCount,
-                FileId = fileId
+                FileId = fileId,
+                Uid = (uint)posix.Uid,
+                Gid = (uint)posix.Gid
             };
         }
 

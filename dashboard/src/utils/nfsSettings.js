@@ -3,9 +3,8 @@
  * `Files.EnforceModeBits`) and the partial update with its flat name, whether it applies live, and validation that
  * matches the server's.
  *
- * Everything in `Nfs` but the grace period needs a restart: the listener reads its ports, versions, TLS, and limits
- * when it starts. `Files.EnforceModeBits`, `Nfs.GracePeriodSeconds`, and
- * `Nfs.SnapshotDirectory` are read on every use.
+ * Most of `Nfs` needs a restart: the listener reads its ports, versions, TLS, and limits when it starts.
+ * `Files.EnforceModeBits`, `Nfs.GracePeriodSeconds`, `Nfs.SnapshotDirectory`, and `Nfs.ServerHostnames` are read on every use.
  */
 
 import { isValidCidr } from './nfsExports.js';
@@ -22,6 +21,9 @@ export const NFS_FIELDS = [
   { name: 'MountPort', update: 'NfsMountPort', setting: 'Nfs.MountPort', kind: 'integer', min: 1, max: 65535, live: false, read: (s) => s?.Nfs?.MountPort },
   { name: 'LockManagerPort', update: 'NfsLockManagerPort', setting: 'Nfs.LockManagerPort', kind: 'integer', min: 1, max: 65535, live: false, read: (s) => s?.Nfs?.LockManagerPort },
   { name: 'RpcBindPort', update: 'NfsRpcBindPort', setting: 'Nfs.RpcBindPort', kind: 'integer', min: 0, max: 65535, live: false, read: (s) => s?.Nfs?.RpcBindPort },
+  { name: 'NsmPort', update: 'NfsNsmPort', setting: 'Nfs.NsmPort', kind: 'integer', min: 0, max: 65535, live: false, read: (s) => s?.Nfs?.NsmPort },
+  { name: 'EnableNsmUdp', update: 'NfsEnableNsmUdp', setting: 'Nfs.EnableNsmUdp', kind: 'bool', live: false, read: (s) => s?.Nfs?.EnableNsmUdp },
+  { name: 'ServerHostnames', update: 'NfsServerHostnames', setting: 'Nfs.ServerHostnames', kind: 'names', live: true, read: (s) => s?.Nfs?.ServerHostnames },
   { name: 'EnableV3', update: 'NfsEnableV3', setting: 'Nfs.EnableV3', kind: 'bool', live: false, read: (s) => s?.Nfs?.EnableV3 },
   { name: 'EnableV40', update: 'NfsEnableV40', setting: 'Nfs.EnableV40', kind: 'bool', live: false, read: (s) => s?.Nfs?.EnableV40 },
   { name: 'EnableV41', update: 'NfsEnableV41', setting: 'Nfs.EnableV41', kind: 'bool', live: false, read: (s) => s?.Nfs?.EnableV41 },
@@ -56,7 +58,13 @@ function listText(value) {
   return Array.isArray(value) ? value.join('\n') : String(value ?? '');
 }
 
-/** The textarea's networks as a list, blanks and repeats dropped. */
+/** A host name, or an IPv4 or IPv6 address. The server checks further. */
+const HOST_NAME = /^(?:[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?|[0-9A-Fa-f:.]+)$/;
+
+/** The fields that hold a list, one entry per line. */
+const isList = (field) => field.kind === 'networks' || field.kind === 'names';
+
+/** The textarea's networks or names as a list, blanks and repeats dropped. */
 export function parseNetworks(text) {
   const result = [];
   for (const entry of String(text ?? '').split(/[\s,]+/)) {
@@ -66,9 +74,10 @@ export function parseNetworks(text) {
   return result;
 }
 
-/** Whether the field is in this response (the `Files` fields are newer than the rest). */
+/** Whether the field is in this response (an older controller lacks the newer ones). */
 export function hasField(settings, field) {
   if (field.name === 'EnforceModeBits') return typeof settings?.Files?.EnforceModeBits === 'boolean';
+  if (field.name === 'NsmPort' || field.name === 'EnableNsmUdp' || field.name === 'ServerHostnames') return settings?.Nfs?.[field.name] !== undefined;
   if (field.name === 'MaxLinkCount' || field.name === 'MaxSymlinkDepth') return Number.isInteger(settings?.Files?.[field.name]);
   return Boolean(settings?.Nfs);
 }
@@ -81,7 +90,7 @@ export function toNfsDraft(settings) {
     const value = field.read(settings);
     if (field.kind === 'bool') draft[field.name] = Boolean(value);
     else if (field.kind === 'integer') draft[field.name] = value === undefined || value === null ? '' : String(value);
-    else if (field.kind === 'networks') draft[field.name] = listText(value);
+    else if (isList(field)) draft[field.name] = listText(value);
     else draft[field.name] = value || field.empty || '';
   }
   return draft;
@@ -102,6 +111,9 @@ export function validateNfsDraft(draft, settings = null) {
     } else if (field.kind === 'networks') {
       const bad = parseNetworks(draft[field.name]).find((network) => !isValidCidr(network));
       if (bad) errors[field.name] = { code: 'exports.clientNetworkInvalid', params: { value: bad } };
+    } else if (field.kind === 'names') {
+      const bad = parseNetworks(draft[field.name]).find((name) => !HOST_NAME.test(name));
+      if (bad) errors[field.name] = { code: 'fileSettings.serverHostnameInvalid', params: { value: bad } };
     }
   }
   return errors;
@@ -120,7 +132,7 @@ export function nfsUpdate(settings, draft) {
       if (after !== before) update[field.update] = after;
     } else if (field.kind === 'integer') {
       if (String(after).trim() !== before) update[field.update] = Number(after);
-    } else if (field.kind === 'networks') {
+    } else if (isList(field)) {
       const list = parseNetworks(after);
       if (list.join('\n') !== parseNetworks(before).join('\n')) update[field.update] = list;
     } else {

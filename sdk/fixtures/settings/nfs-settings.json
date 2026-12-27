@@ -17,6 +17,12 @@
       "MountPort": 12048,
       "LockManagerPort": 12803,
       "RpcBindPort": 0,
+      "NsmPort": 12662,
+      "EnableNsmUdp": true,
+      "ServerHostnames": [
+        "files.example",
+        "10.0.4.2"
+      ],
       "EnableV3": false,
       "EnableV40": false,
       "EnableV41": true,
@@ -48,6 +54,12 @@
     "NfsMountPort": 12048,
     "NfsLockManagerPort": 12803,
     "NfsRpcBindPort": 0,
+    "NfsNsmPort": 12662,
+    "NfsEnableNsmUdp": true,
+    "NfsServerHostnames": [
+      "files.example",
+      "10.0.4.2"
+    ],
     "NfsEnableV3": false,
     "NfsEnableV40": false,
     "NfsEnableV41": true,

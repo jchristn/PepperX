@@ -265,18 +265,16 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             };
         }
 
-        // A write the node's full write-back buffer refuses is held here, as the node's own NFS server holds one.
         private async Task<FileWriteResult> WriteToNodeAsync(WardenNfsTarget target, NfsWriteFileRequest request, bool stable)
         {
             try
             {
-                return await NfsWriteWait.RunAsync(
-                    () => _Node.WriteAsync(target.Container.BackendName, target.Object.ObjectId, (long)request.Offset, request.Data, stable, request.CancellationToken),
-                    request.CancellationToken).ConfigureAwait(false);
+                return await _Node.WriteAsync(target.Container.BackendName, target.Object.ObjectId, (long)request.Offset, request.Data, stable, request.CancellationToken).ConfigureAwait(false);
             }
             catch (PepperXException ex) when (ex.ErrorType == ApiErrorEnum.WriteBufferFull)
             {
-                throw new NodeRefusedException(ex.StatusCode, ex.Message);
+                // The client sends it again: NFS3ERR_JUKEBOX, NFS4ERR_DELAY.
+                throw new NfsTryAgainLaterException(ex.Message, ex);
             }
         }
 
@@ -345,7 +343,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             if ((mode & _StickyBit) == 0) return;
             long uid = directory.Principal.Uid;
             if (uid == (directory.Object.FileAttributes?.Uid ?? -1) || uid == (child.FileAttributes?.Uid ?? -1)) return;
-            throw new UnauthorizedAccessException("The folder is sticky: only the owner of the name or of the folder may remove or rename it.");
+            throw new NfsNotPermittedException("The folder is sticky: only the owner of the name or of the folder may remove or rename it.");
         }
 
         private async Task<FileObject> ChangeAttributesAsync(WardenNfsTarget target, ulong? size, uint? mode, uint? uid, uint? gid, DateTimeOffset? atime, DateTimeOffset? mtime, CancellationToken token)
@@ -359,9 +357,9 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             {
                 bool owner = target.Principal.Uid == currentUid;
                 if (size.HasValue && !owner) Require(target, _PermissionWrite);
-                if (mode.HasValue && !owner) throw new UnauthorizedAccessException("Only the owner changes the mode.");
-                if (newUid.HasValue) throw new UnauthorizedAccessException("Only root gives a file away, and no NFS caller of Warden is root.");
-                if (newGid.HasValue && !(owner && newGid.Value == target.Principal.Gid)) throw new UnauthorizedAccessException("The owner may change the group only to its own group.");
+                if (mode.HasValue && !owner) throw new NfsNotPermittedException("Only the owner changes the mode.");
+                if (newUid.HasValue) throw new NfsNotPermittedException("Only root gives a file away, and no NFS caller of Warden is root.");
+                if (newGid.HasValue && !(owner && newGid.Value == target.Principal.Gid)) throw new NfsNotPermittedException("The owner may change the group only to its own group.");
                 if ((atime.HasValue || mtime.HasValue) && !owner) Require(target, _PermissionWrite);
             }
 

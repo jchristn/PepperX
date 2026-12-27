@@ -2,12 +2,13 @@ namespace PepperX.Core.Nfs
 {
     using System;
     using System.IO;
+    using OpenNFS.Server;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
 
     /// <summary>
     /// Translates PepperX errors into the exceptions OpenNFS maps to NFS status codes (design/files/DX.md "Errors"): not
-    /// found and stale become NOENT or STALE, a refusal ACCESS, a bad name INVAL or NAMETOOLONG, an unsupported operation
+    /// found and stale become NOENT or STALE, a refusal ACCESS, a full write-back buffer JUKEBOX or DELAY, a bad name INVAL or NAMETOOLONG, an unsupported operation
     /// NOTSUPP, and anything else IO.
     /// </summary>
     internal static class NfsErrors
@@ -47,6 +48,8 @@ namespace PepperX.Core.Nfs
                         case ApiErrorEnum.RenameCycle:
                         case ApiErrorEnum.BadRequest:
                             return new ArgumentException(px.Message, px);
+                        case ApiErrorEnum.WriteBufferFull:
+                            return new NfsTryAgainLaterException(px.Message, px);
                         case ApiErrorEnum.TooLarge:
                             return new OverflowException(px.Message, px);
                         default:

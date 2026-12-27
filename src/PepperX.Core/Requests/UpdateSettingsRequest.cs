@@ -572,6 +572,22 @@ namespace PepperX.Core.Requests
         public int? NfsRpcBindPort { get; set; } = null;
 
         /// <summary>
+        /// <c>Nfs.NsmPort</c>: 0 (a free port) to 65535. Restart.
+        /// </summary>
+        public int? NfsNsmPort { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.EnableNsmUdp</c>: hear over UDP that an NFSv3 client restarted. Such a message can be forged, and releases the
+        /// client's locks. Restart.
+        /// </summary>
+        public bool? NfsEnableNsmUdp { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.ServerHostnames</c>: host names and addresses that clients mount by. Live.
+        /// </summary>
+        public List<string>? NfsServerHostnames { get; set; } = null;
+
+        /// <summary>
         /// <c>Nfs.EnableV3</c>. Restart.
         /// </summary>
         public bool? NfsEnableV3 { get; set; } = null;
@@ -931,6 +947,9 @@ namespace PepperX.Core.Requests
             if (NfsMountPort.HasValue) settings.Nfs.MountPort = NfsMountPort.Value;
             if (NfsLockManagerPort.HasValue) settings.Nfs.LockManagerPort = NfsLockManagerPort.Value;
             if (NfsRpcBindPort.HasValue) settings.Nfs.RpcBindPort = NfsRpcBindPort.Value;
+            if (NfsNsmPort.HasValue) settings.Nfs.NsmPort = NfsNsmPort.Value;
+            if (NfsEnableNsmUdp.HasValue) settings.Nfs.EnableNsmUdp = NfsEnableNsmUdp.Value;
+            if (NfsServerHostnames != null) settings.Nfs.ServerHostnames = new List<string>(NfsServerHostnames);
             if (NfsEnableV3.HasValue) settings.Nfs.EnableV3 = NfsEnableV3.Value;
             if (NfsEnableV40.HasValue) settings.Nfs.EnableV40 = NfsEnableV40.Value;
             if (NfsEnableV41.HasValue) settings.Nfs.EnableV41 = NfsEnableV41.Value;

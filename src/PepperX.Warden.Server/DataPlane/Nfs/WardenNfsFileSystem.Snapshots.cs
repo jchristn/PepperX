@@ -175,7 +175,9 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 IdentityOf(id))
             {
                 LinkCount = (uint)Math.Max(kind == NfsPathKind.Directory ? _DirectoryLinks : 1, attributes.LinkCount ?? 1),
-                FileId = SnapshotTreeNode.FileIdOf(target.Folder.SnapshotId, file.ObjectId, file.Path)
+                FileId = SnapshotTreeNode.FileIdOf(target.Folder.SnapshotId, file.ObjectId, file.Path),
+                Uid = (uint)(attributes.Uid ?? 0),
+                Gid = (uint)(attributes.Gid ?? 0)
             };
         }
 

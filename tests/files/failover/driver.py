@@ -363,12 +363,12 @@ def pause(scenario, export, until_granted):
     docker("unpause", box("node-a"))
     log("resumed node-a after %.1f s" % (resumed - gone))
     for pair in pairs:
-        row = wait("%s holder" % pair.name, lambda: next((r for r in pair.holder() if r["event"] in ("write", "fsync") and r["t1"] > resumed + (0 if r["error"] else 1)), None), GRACE + JANITOR + SLACK)
+        row = wait("%s holder" % pair.name, lambda: next((r for r in pair.holder() if r["event"] in ("write", "fsync") and r["t1"] > (gone if r["error"] else resumed + 1)), None), GRACE + JANITOR + SLACK)
         if until_granted:
             pair.check("holder-told", bool(row) and row["error"] is not None, "the holder's next call: %s" % (row and (row["error"] or "succeeded")))
         else:
             pair.check("holder-goes-on", bool(row) and row["error"] is None, "%s" % (row and row["error"] or ""))
-        if row:
+        if row and row["t1"] > resumed:
             pair.note("the holder heard from node-a %.1f s after it resumed" % (row["t1"] - resumed))
     if not until_granted:
         time.sleep(max(0, (grace[1] if grace else 0) + JANITOR / 2 - time.time()))

@@ -296,7 +296,10 @@ namespace PepperX.Core.Database.Postgresql
                 new SchemaMigration(PostgresqlSnapshotManifestSchema.MigrationVersion, "Snapshot manifests with the pieces of files", PostgresqlSnapshotManifestSchema.Migration()),
 
                 // FILE_PROTOCOLS_PLAN.md FP28. Functions and a trigger: a file deleted in a versioned container leaves its folder.
-                new SchemaMigration(PostgresqlRemovedNameSchema.MigrationVersion, "Names of files deleted in versioned containers", PostgresqlRemovedNameSchema.Migration())
+                new SchemaMigration(PostgresqlRemovedNameSchema.MigrationVersion, "Names of files deleted in versioned containers", PostgresqlRemovedNameSchema.Migration()),
+
+                // FILE_PROTOCOLS_PLAN.md L12. Two new tables and a sequence: NFSv3 clients that are told when their locks are lost.
+                new SchemaMigration(PostgresqlNfsMonitorSchema.MigrationVersion, "NFSv3 clients to notify after a failure", PostgresqlNfsMonitorSchema.Migration())
             };
         }
 

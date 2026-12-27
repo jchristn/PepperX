@@ -256,6 +256,7 @@ namespace PepperX.Core.FileState
                     for (int i = 0; i < removed.Count; i++) keys[i] = removed[i].ClientKey;
                     await DeleteClientStateAsync(connection, tx, keys, cancellationToken).ConfigureAwait(false);
                 }
+                await ForgetIdleMonitoredAsync(connection, tx, now, cancellationToken).ConfigureAwait(false);
                 await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
             return removed;
@@ -468,7 +469,8 @@ namespace PepperX.Core.FileState
                 "DELETE FROM fs_opens WHERE protocol = @p AND instance_id = ANY(@ids);",
                 "DELETE FROM fs_lock_owners WHERE instance_id = ANY(@ids);",
                 "DELETE FROM fs_caching_grants WHERE protocol = @p AND open_id IS NULL AND instance_id = ANY(@ids);",
-                "DELETE FROM fs_locks WHERE protocol = @p AND instance_id = ANY(@ids);"
+                "DELETE FROM fs_locks WHERE protocol = @p AND instance_id = ANY(@ids);",
+                "DELETE FROM fs_monitored_clients WHERE instance_id = ANY(@ids);"
             };
             foreach (string sql in statements)
             {

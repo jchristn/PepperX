@@ -295,7 +295,7 @@ namespace PepperX.Core.Services
         private static string? OwnerNameOf(FileHoldRecord hold)
         {
             if (hold.Lock == null) return hold.OwnerKey;
-            if (NfsStateRevoker.IsInMemory(hold)) return NfsStateRevoker.OwnerOf(hold.Lock.Owner.OwnerHandle);
+            if (NfsV4Holds.IsInMemory(hold)) return NfsV4Holds.OwnerOf(hold.Lock.Owner.OwnerHandle);
             return hold.Lock.Owner.ProcessId.ToString(CultureInfo.InvariantCulture);
         }
 
@@ -303,7 +303,7 @@ namespace PepperX.Core.Services
         private static string? ClientNameOf(FileHoldRecord hold)
         {
             if (hold.Protocol == FileStateProtocolEnum.Smb) return String.IsNullOrEmpty(hold.ClientName) ? null : hold.ClientName;
-            if (hold.Lock != null && !NfsStateRevoker.IsInMemory(hold)) return String.IsNullOrEmpty(hold.Lock.Owner.CallerName) ? null : hold.Lock.Owner.CallerName;
+            if (hold.Lock != null && !NfsV4Holds.IsInMemory(hold)) return String.IsNullOrEmpty(hold.Lock.Owner.CallerName) ? null : hold.Lock.Owner.CallerName;
             if (String.IsNullOrEmpty(hold.Identity)) return null;
             string identity = hold.Identity;
             if (hold.IsRemote && identity.StartsWith(RemoteIdentityPrefix, StringComparison.Ordinal)) identity = identity.Substring(identity.IndexOf(':', RemoteIdentityPrefix.Length) + 1);

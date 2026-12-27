@@ -90,19 +90,6 @@ namespace PepperX.Core.Nfs
         private int _Restarting = 0;
         private const string _Header = "[NfsFrontend] ";
         private const string _AnyAddress = "0.0.0.0";
-        private const string _LoopbackAddress = "127.0.0.1";
-        private const uint _NfsProgram = 100003;
-        private const uint _MountProgram = 100005;
-        private const uint _NlmProgram = 100021;
-        private const uint _NsmProgram = 100024;
-        private const uint _NfsV3 = 3;
-        private const uint _NfsV4 = 4;
-        private const uint _MountV1 = 1;
-        private const uint _MountV3 = 3;
-        private const uint _NlmV1 = 1;
-        private const uint _NlmV3 = 3;
-        private const uint _NlmV4 = 4;
-        private const uint _NsmV1 = 1;
         private const int _MinLeaseSeconds = 10;
         private const int _MaxLeaseSeconds = 3600;
         private const string _ServerScope = "pepperx";
@@ -114,9 +101,6 @@ namespace PepperX.Core.Nfs
         private readonly LoggingModule? _Logging;
         private readonly NfsConnectionCounter _Connections = new NfsConnectionCounter();
         private OpenNfsServerApplication? _App;
-        private NfsStateRevoker? _Revoker = null;
-        private NfsProxyRelay? _Relay;
-        private NfsRpcBindListener? _RpcBind;
 
         #endregion
 
@@ -204,16 +188,15 @@ namespace PepperX.Core.Nfs
         public async Task<string?> ReleaseAsync(FileHoldRecord hold, CancellationToken token)
         {
             ArgumentNullException.ThrowIfNull(hold);
-            if (NfsStateRevoker.IsInMemory(hold))
+            if (NfsV4Holds.IsInMemory(hold))
             {
-                NfsStateRevoker? revoker = _Revoker;
-                if (revoker == null) return "This node cannot release what an NFSv4 client holds: its NFS server is starting, or its OpenNFS version has no way to.";
-                if (hold.Kind == FileHoldKindEnum.Open)
-                {
-                    List<KeyValuePair<string, string>> locksGone = await revoker.RevokeOpenAsync(hold.OpenKey!, token).ConfigureAwait(false);
-                    if (locksGone.Count > 0) await _FileState.ReleaseLocksOfOpenAsync(hold, locksGone, token).ConfigureAwait(false);
-                }
-                else await revoker.RevokeLocksAsync(hold.ClientKey, hold.Lock!.Owner.OwnerHandle, hold.Lock.FileKey, token).ConfigureAwait(false);
+                OpenNfsServer? server = _App?.Server;
+                if (server == null) return "This node cannot release what an NFSv4 client holds now: its NFS server is starting.";
+                NfsStateRevocationResult revoked = hold.Kind == FileHoldKindEnum.Open
+                    ? await server.RevokeOpenAsync(hold.OpenKey!, token).ConfigureAwait(false)
+                    : await server.RevokeLocksAsync(hold.ClientKey, hold.Lock!.Owner, hold.Lock.FileKey, token).ConfigureAwait(false);
+                // The store has let go of it too, and of the locks taken through an open. Its owner may hold a new lock by now.
+                if (revoked.Any) return null;
             }
             return await _FileState.ReleaseInStoreAsync(hold, token).ConfigureAwait(false);
         }
@@ -270,7 +253,7 @@ namespace PepperX.Core.Nfs
                     }
                     catch (Exception ex) when (ex is not OutOfMemoryException && ex is not OperationCanceledException)
                     {
-                        _Logging?.Warn(_Header + "NFS could not start again: " + ex.Message + "; next try in " + delay.TotalSeconds + " seconds");
+                        _Logging?.Warn(_Header + "NFS could not start again: " + ex.GetBaseException().Message + "; next try in " + delay.TotalSeconds + " seconds");
                     }
                     await Task.Delay(delay, _Ending.Token).ConfigureAwait(false);
                     delay = delay * 2 < _LongestRestartDelay ? delay * 2 : _LongestRestartDelay;
@@ -291,17 +274,7 @@ namespace PepperX.Core.Nfs
         private async Task StopListenersAsync()
         {
             _FileState.RemoveReleaser(_NodeId);
-            _Revoker = null;
-            if (_Relay != null)
-            {
-                await _Relay.DisposeAsync().ConfigureAwait(false);
-                _Relay = null;
-            }
-            if (_RpcBind != null)
-            {
-                await _RpcBind.DisposeAsync().ConfigureAwait(false);
-                _RpcBind = null;
-            }
+            RpcBindPort = 0;
             if (_App != null)
             {
                 try
@@ -353,104 +326,80 @@ namespace PepperX.Core.Nfs
             }
             await _FileState.RegisterNfsInstanceAsync(_NodeId, token).ConfigureAwait(false);
 
-            bool relay = nfs.ProxyProtocol.Enabled;
             IPAddress bind = ListenAddress(nfs.Hostname);
-            NfsStateSettings state = new NfsStateSettings
+            int lease = Math.Clamp(_Settings.Files.LockLeaseSeconds, _MinLeaseSeconds, _MaxLeaseSeconds);
+            OpenNfsServerApplication Build(bool rpcBind)
             {
-                Store = new NfsStateRecorder(store, FileSystem),
-                InstanceId = _NodeId,
-                GracePeriod = grace,
-                LockConflictScope = NfsStateConflictScope.AllInstances
-            };
+                NfsStateSettings state = new NfsStateSettings
+                {
+                    Store = new NfsStateRecorder(store, FileSystem),
+                    InstanceId = _NodeId,
+                    GracePeriod = grace,
+                    LockConflictScope = NfsStateConflictScope.AllInstances,
+                    // Told of it in SEQUENCE, a Linux client gives up every lock it holds, not only the released one.
+                    ReportRevokedState = false
+                };
 
-            OpenNfsServerBuilder builder = new OpenNfsServerBuilder()
-                .WithServerName(Constants.ProductName)
-                .WithListenerAddress(relay ? _LoopbackAddress : bind.ToString())
-                .WithMaximumConnections(nfs.MaxConnections)
-                .WithMaximumIoSize(nfs.MaxIoBytes)
-                .UseFileSystem(FileSystem)
-                .UseExportProvider(FileSystem)
-                .UseMountAuthorization(FileSystem)
-                .UseFileHandleProvider(FileSystem)
-                .UseAttributeMutation(FileSystem)
-                .UseIdMapper(FileSystem)
-                .UseWriteVerifierProvider(FileSystem)
-                .UseLocking(new NfsStoreArbitratedLocking())
-                .UseStateSettings(state)
-                .WithServerIdentity(new OpenNfsServerIdentity(Constants.ProductName + "-" + _NodeId, _ServerMinorId, _ServerScope));
-            string tls = "off";
-            if (nfs.Tls.Configured)
-            {
-                RpcTlsServerOptions options = RpcTlsServerOptions.FromPemFiles(nfs.Tls.PemCertificateFile!, nfs.Tls.PemPrivateKeyFile);
-                builder.UseTls(options, nfs.Tls.Required ? OpenNfsListeners.All : OpenNfsListeners.None);
-                tls = nfs.Tls.Required ? "required" : "available";
+                OpenNfsServerBuilder builder = new OpenNfsServerBuilder()
+                    .WithServerName(Constants.ProductName)
+                    .WithListenerAddress(bind.ToString())
+                    .WithMaximumConnections(nfs.MaxConnections)
+                    .WithMaximumIoSize(nfs.MaxIoBytes)
+                    .UseFileSystem(FileSystem)
+                    .UseExportProvider(FileSystem)
+                    .UseMountAuthorization(FileSystem)
+                    .UseFileHandleProvider(FileSystem)
+                    .UseAttributeMutation(FileSystem)
+                    .UseIdMapper(FileSystem)
+                    .UseWriteVerifierProvider(FileSystem)
+                    .UseStateStoreLocking()
+                    .UseStateSettings(state)
+                    .WithServerIdentity(new OpenNfsServerIdentity(Constants.ProductName + "-" + _NodeId, _ServerMinorId, _ServerScope));
+                if (nfs.ProxyProtocol.Enabled) builder.UseProxyProtocol(NfsListeners.ProxyProtocolOf(nfs.ProxyProtocol));
+                if (nfs.Tls.Configured)
+                {
+                    RpcTlsServerOptions options = RpcTlsServerOptions.FromPemFiles(nfs.Tls.PemCertificateFile!, nfs.Tls.PemPrivateKeyFile);
+                    builder.UseTls(options, nfs.Tls.Required ? OpenNfsListeners.All : OpenNfsListeners.None);
+                }
+
+                return builder.BuildApplication(new OpenNfsServerApplicationOptions
+                {
+                    ListenerAddress = bind.ToString(),
+                    UseSingleNfsPort = true,
+                    SingleNfsPort = nfs.Port,
+                    MountPort = nfs.MountPort,
+                    NlmPort = nfs.LockManagerPort,
+                    NsmPort = nfs.NsmPort,
+                    EnableNsmUdp = nfs.EnableNsmUdp,
+                    EnableRpcBind = rpcBind,
+                    RpcBindPort = nfs.RpcBindPort,
+                    EnableNfsV3 = nfs.EnableV3,
+                    EnableNfs40 = nfs.EnableV40,
+                    EnableNfs41 = nfs.EnableV41,
+                    EnableNfs42 = nfs.EnableV42,
+                    // The NFSv4.0 lease stays at the library's 300 seconds: OpenNFS 0.4.0 does not count a READ or WRITE as a renewal, so a
+                    // client that is busy with one file loses its locks when the lease ends, and a shorter lease ends sooner.
+                    Nfs41LeaseTimeSeconds = lease,
+                    Nfs41MaximumIoSize = nfs.MaxIoBytes
+                });
             }
 
-            OpenNfsServerApplicationOptions app = new OpenNfsServerApplicationOptions
-            {
-                ListenerAddress = relay ? _LoopbackAddress : bind.ToString(),
-                UseSingleNfsPort = true,
-                SingleNfsPort = relay ? 0 : nfs.Port,
-                MountPort = relay ? 0 : nfs.MountPort,
-                NlmPort = relay ? 0 : nfs.LockManagerPort,
-                NsmPort = 0,
-                EnableNfsV3 = nfs.EnableV3,
-                EnableNfs40 = nfs.EnableV40,
-                EnableNfs41 = nfs.EnableV41,
-                EnableNfs42 = nfs.EnableV42,
-                Nfs41LeaseTimeSeconds = Math.Clamp(_Settings.Files.LockLeaseSeconds, _MinLeaseSeconds, _MaxLeaseSeconds),
-                Nfs41MaximumIoSize = nfs.MaxIoBytes
-            };
-            _App = builder.BuildApplication(app);
-            await _App.StartAsync(token).ConfigureAwait(false);
-            _Revoker = NfsStateRevoker.Find(_App, nfs.EnableV40, nfs.EnableV41 || nfs.EnableV42, out string? missing);
-            if (missing != null) _Logging?.Warn(_Header + "this OpenNFS version does not let an administrator release what an NFSv4 client holds: " + missing);
+            string tls = !nfs.Tls.Configured ? "off" : nfs.Tls.Required ? "required" : "available";
+            _App = await NfsListeners.StartAsync(Build, nfs.EnableV3 && nfs.RpcBindPort != 0, ex => _Logging?.Warn(_Header + "rpcbind could not listen on port " + nfs.RpcBindPort
+                + " (" + ex.SocketErrorCode + "); NFSv3 clients must mount with port=" + nfs.Port + ",mountport=" + nfs.MountPort + " and use nolock, or set Nfs.RpcBindPort to 0 to silence this when the host runs rpcbind"), token).ConfigureAwait(false);
             _FileState.AddReleaser(_NodeId, this);
 
             Port = nfs.Port;
             MountPort = nfs.EnableV3 ? nfs.MountPort : 0;
             LockManagerPort = nfs.EnableV3 ? nfs.LockManagerPort : 0;
-            if (relay)
-            {
-                _Relay = new NfsProxyRelay(nfs.ProxyProtocol, _Logging);
-                _Relay.Relay(bind, nfs.Port, _App.SingleNfsPort);
-                if (nfs.EnableV3)
-                {
-                    _Relay.Relay(bind, nfs.MountPort, _App.MountPort);
-                    _Relay.Relay(bind, nfs.LockManagerPort, _App.NlmPort);
-                }
-                FileSystem.ClientAddressResolver = _Relay.ClientOf;
-            }
-            if (nfs.EnableV3 && nfs.RpcBindPort != 0) StartRpcBind(bind, nfs.RpcBindPort);
+            RpcBindPort = _App.RpcBindPort;
 
             _Logging?.Info(_Header + "NFS listening on " + bind + ":" + Port + " (versions " + String.Join(", ", Versions(nfs)) + ", TLS " + tls + ")"
                 + (nfs.EnableV3 ? "; MOUNT on " + MountPort + ", NLM on " + LockManagerPort + (RpcBindPort != 0 ? ", rpcbind on " + RpcBindPort : ", no rpcbind") : String.Empty)
-                + (relay ? "; PROXY protocol accepted from " + String.Join(", ", nfs.ProxyProtocol.TrustedProxies) : String.Empty));
+                + (nfs.ProxyProtocol.Enabled ? "; PROXY protocol accepted from " + String.Join(", ", nfs.ProxyProtocol.TrustedProxies) : String.Empty));
+            // Clients of this node's previous run can take their locks back from now on.
+            await _FileState.Notifier.RunAsync(token).ConfigureAwait(false);
             _Logging?.Info(_Header + "write verifier " + Convert.ToHexString(_Data.WriteVerifierBytes).ToLowerInvariant() + " (changes when this node restarts; clients resend uncommitted writes)");
-        }
-
-        private void StartRpcBind(IPAddress bind, int port)
-        {
-            try
-            {
-                NfsRpcBindListener listener = new NfsRpcBindListener(bind, port, _Logging);
-                listener.Register(_NfsProgram, _NfsV3, Port);
-                if (_Settings.Nfs.EnableV40 || _Settings.Nfs.EnableV41 || _Settings.Nfs.EnableV42) listener.Register(_NfsProgram, _NfsV4, Port);
-                listener.Register(_MountProgram, _MountV1, MountPort);
-                listener.Register(_MountProgram, _MountV3, MountPort);
-                listener.Register(_NlmProgram, _NlmV1, LockManagerPort);
-                listener.Register(_NlmProgram, _NlmV3, LockManagerPort);
-                listener.Register(_NlmProgram, _NlmV4, LockManagerPort);
-                if (_App != null && _App.NsmPort != 0) listener.Register(_NsmProgram, _NsmV1, _App.NsmPort);
-                listener.Start();
-                _RpcBind = listener;
-                RpcBindPort = port;
-            }
-            catch (SocketException ex)
-            {
-                _Logging?.Warn(_Header + "rpcbind could not listen on port " + port + " (" + ex.SocketErrorCode + "); NFSv3 clients must mount with port=" + Port
-                    + ",mountport=" + MountPort + " and use nolock, or set Nfs.RpcBindPort to 0 to silence this when the host runs rpcbind");
-            }
         }
 
         private static IPAddress ListenAddress(string hostname)

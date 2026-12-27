@@ -541,7 +541,7 @@ namespace PepperX.Sdk.Test.Automated
         private static async Task SettingsAsync()
         {
             string settingsJson = "{\"files\":{\"allowedNfsMethods\":[\"kerberos\"],\"enforceModeBits\":false,\"posixIdFirst\":100000,\"posixIdLast\":2147483646},"
-                + "\"dataPlane\":{\"nfs\":{\"enabled\":true,\"hostname\":\"*\",\"serverHostnames\":[\"nfs.example.com\"],\"port\":2049,\"mountPort\":20048,\"lockManagerPort\":32803,\"rpcBindPort\":111,"
+                + "\"dataPlane\":{\"nfs\":{\"enabled\":true,\"hostname\":\"*\",\"serverHostnames\":[\"nfs.example.com\"],\"port\":2049,\"mountPort\":20048,\"lockManagerPort\":32803,\"rpcBindPort\":111,\"nsmPort\":662,\"enableNsmUdp\":true,"
                 + "\"enableV3\":true,\"enableV40\":true,\"enableV41\":true,\"enableV42\":false,\"pemCertificateFile\":\"server.pem\",\"pemPrivateKeyFile\":null,\"clientCaPemFile\":null,\"requireTls\":false,"
                 + "\"maxConnections\":1024,\"maxIoBytes\":1048576,\"attributeCacheMs\":1000,\"nodeTimeoutMs\":30000,\"nodeConnections\":64,\"lockClientTimeoutSeconds\":600,\"snapshotDirectory\":false,"
                 + "\"proxyProtocol\":{\"enabled\":false,\"trustedProxies\":[\"10.0.0.0/8\"],\"headerTimeoutMs\":5000}}}}";
@@ -565,6 +565,8 @@ namespace PepperX.Sdk.Test.Automated
                 SdkSuites.AssertEqual((int?)20048, nfs.MountPort, "mount port");
                 SdkSuites.AssertEqual((int?)32803, nfs.LockManagerPort, "nlm port");
                 SdkSuites.AssertEqual((int?)111, nfs.RpcBindPort, "rpcbind port");
+                SdkSuites.AssertEqual((int?)662, nfs.NsmPort, "nsm port");
+                SdkSuites.AssertEqual((bool?)true, nfs.EnableNsmUdp, "nsm over udp");
                 SdkSuites.AssertEqual((bool?)false, nfs.EnableV42, "v4.2");
                 SdkSuites.AssertEqual("server.pem", nfs.PemCertificateFile, "certificate file");
                 SdkSuites.Assert(nfs.PemPrivateKeyFile == null && nfs.ClientCaPemFile == null, "null files");

@@ -398,4 +398,14 @@ describe('Connect, NFS', () => {
     expect(await screen.findByText(/vers=4\.2,xprtsec=mtls nfs\.acme\.test:\/media \/mnt\/media/)).toBeInTheDocument();
     expect(screen.getByText('Kerberos is off for this tenant.')).toBeInTheDocument();
   });
+
+  it('shows the Kerberos mount for NFSv4 only, because Linux asks for an NFSv3 mount without the ticket', async () => {
+    vi.stubGlobal('fetch', mockServer({ protocols: fileProtocols({ enabled: true, kerberos: 'allowed' }) }));
+    renderAt('/dashboard/data/connect');
+    fireEvent.change(await screen.findByLabelText('Container'), { target: { value: 'media' } });
+    expect(await screen.findByText(/vers=4\.2,sec=krb5\w* nfs\.acme\.test:\/media/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('NFS version'), { target: { value: '3' } });
+    expect(screen.queryByText(/sec=krb5/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Linux cannot mount NFSv3 with Kerberos/)).toBeInTheDocument();
+  });
 });

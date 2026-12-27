@@ -42,13 +42,13 @@ or the pause.
 
 | | NFSv3 | NFSv4.0 | NFSv4.1 | SMB |
 |---|---|---|---|---|
-| `kill`: the holder goes on after | 147 to 153 | 147 to 153 | 147 to 153 | it gets an error (`EAGAIN` or `EHOSTDOWN`) |
-| `kill`: the competitor gets the lock | 172 to 177, too early | after the unlock | after the unlock | 79 to 80, when the lease has lapsed |
+| `kill`: the holder goes on after | 145 to 153 | 145 to 153 | 145 to 153 | it gets an error (`EAGAIN` or `EHOSTDOWN`) |
+| `kill`: the competitor gets the lock | after the unlock | after the unlock | after the unlock | 79 to 80, when the lease has lapsed |
 | `client-died`: the competitor gets the lock | 165 to 172 | 176 to 183 | 176 to 183 | 71 to 79 |
 | `short-pause` (88 to 94 long): the holder goes on, after the resume | 1 to 2 | 1 to 2 | 1 to 2 | it gets an error (`EAGAIN`) |
-| `short-pause`: the competitor gets the lock | 180 to 181, too early | after the unlock | after the unlock | 70 |
-| `long-pause` (180 to 206 long): the competitor gets the lock | 169 to 195 | 180 to 206 | 179 to 206 | 77 to 78 |
-| `long-pause`: the holder's next call, after the resume | succeeds | `EIO` after 1 | `EIO` after 1 | an error after less than 1 |
+| `short-pause`: the competitor gets the lock | after the unlock | after the unlock | after the unlock | 70 |
+| `long-pause` (180 to 206 long): the competitor gets the lock | 169 to 197 | 180 to 209 | 179 to 209 | 77 to 81 |
+| `long-pause`: the holder's next call, after the resume | succeeds | `EIO` after 1 | `EIO` after 1 | an error after less than 1, or before the resume when the pause is longer than the client's 180 |
 | `long-pause`: the node serves a new mount and lock, after the resume | 2 | 2 to 3 | 3 to 4 | 3 to 5 |
 
 The ranges span two or three runs. Grace began 79 to 85 seconds after the kill. The competitors get their locks a few seconds after grace
@@ -60,9 +60,9 @@ a kill is the floating address: it leads NFS to the other node after 125 seconds
 - **NFSv4.0 and NFSv4.1: no** in any scenario, provided clients move between the start and the end of grace
   ([docs/NFS.md](../../../docs/NFS.md#several-nodes-and-failover)).
 - **SMB: no.** The first client's open is gone, and it is told so at its next request. It has to open the file again.
-- **NFSv3: yes, from the end of grace for as long as the first client likes.** OpenNFS 0.3.1 does not tell NFSv3 clients that
-  a server restarted (NSM, `SM_NOTIFY`), so the client neither reclaims its lock nor learns that it lost it, and its writes
-  carry no lock the node could check.
+- **NFSv3: not after a kill or a short pause, yes after a long one.** A node tells the client to reclaim when half of the grace period
+  is over (NSM, `SM_NOTIFY`), and it takes its lock back. When its server cannot be reached until another client has the lock, Linux logs
+  `lockd: failed to reclaim lock` and tells no program, and NFSv3 writes carry no lock the node could check.
 
 ## Files
 
