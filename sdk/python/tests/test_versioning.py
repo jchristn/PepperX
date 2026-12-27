@@ -257,6 +257,12 @@ def test_warden_object_version_enums() -> None:
     assert WardenAuditEventType("ObjectVersionDeleted") == WardenAuditEventType.OBJECT_VERSION_DELETED
 
 
+def test_warden_snapshot_enums() -> None:
+    assert WardenResourceType("Snapshot") == WardenResourceType.SNAPSHOT
+    assert WardenResourceType("SnapshotContent") == WardenResourceType.SNAPSHOT_CONTENT
+    assert WardenResourceType.SNAPSHOT_CONTENT.value == "snapshotContent"
+
+
 def test_warden_script_enums() -> None:
     assert WardenResourceType("Script") == WardenResourceType.SCRIPT
     assert WardenAuditEventType("ScriptManaged") == WardenAuditEventType.SCRIPT_MANAGED

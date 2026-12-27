@@ -24,14 +24,24 @@ from .warden_enums import (
     WardenAuthScheme,
     WardenContainerState,
     WardenEnumerationOrder,
+    WardenFileAuthMode,
+    WardenFileHoldKind,
+    WardenFileHoldReleaseOutcome,
+    WardenFileShareMode,
+    WardenFileStateProtocol,
+    WardenKerberosFlavor,
+    WardenNfsAuthMethod,
     WardenOperationType,
     WardenPermissionType,
+    WardenPrincipalMappingRule,
     WardenPrincipalType,
     WardenProtocol,
     WardenPublicationScope,
     WardenReconcileFindingKind,
     WardenResourceScope,
     WardenResourceType,
+    WardenSmbAuthMethod,
+    WardenSmbEncryption,
     _enum_list,
     _enum_or_raw,
 )
@@ -151,7 +161,8 @@ class WardenEnumerationQuery(_WireRequest):
 
 def _protocol_filter(value: WardenProtocol | str) -> str:
     """A protocol as the audit filter takes it: ``Management``, ``Rest``, ``S3``, ``WebSocket``, ``McpHttp``,
-    ``McpTcp``, or ``Resp`` (records answer them camelCase, which is how :class:`WardenProtocol` spells them)."""
+    ``McpTcp``, ``Resp``, ``Nfs``, or ``Smb`` (records answer them camelCase, as :class:`WardenProtocol` spells
+    them)."""
     text = value.value if isinstance(value, WardenProtocol) else str(value)
     return text[:1].upper() + text[1:]
 
@@ -266,7 +277,34 @@ def _params(query: Any, names: tuple[str, ...]) -> dict[str, str]:
     return params
 
 
-Q = TypeVar("Q", WardenEnumerationQuery, WardenAuditQuery, WardenRequestHistoryQuery)
+@dataclass
+class WardenFileHoldQuery(_WireRequest):
+    """Filters and paging for the open files and locks in a tenant's containers, oldest first; every field is optional.
+    ``containers`` holds names in the tenant; the ``GET`` list accepts one, ``enumerate`` more."""
+
+    kind: WardenFileHoldKind | str | None = None
+    protocol: WardenFileStateProtocol | str | None = None
+    client_id: str | None = None
+    node_id: str | None = None
+    containers: list[str] | None = None
+    max_results: int | None = None
+    skip: int | None = None
+    continuation_token: str | None = None
+
+    def to_params(self) -> dict[str, str]:
+        """The query string for a ``GET`` list. Raises :class:`ValueError` unless ``containers`` is None or holds one
+        name."""
+        params = _params(
+            self, ("max_results", "skip", "continuation_token", "kind", "protocol", "client_id", "node_id")
+        )
+        if self.containers is not None:
+            if len(self.containers) != 1:
+                raise ValueError("The GET list accepts one container; use enumerate for more.")
+            params["container"] = self.containers[0]
+        return params
+
+
+Q = TypeVar("Q", WardenEnumerationQuery, WardenAuditQuery, WardenRequestHistoryQuery, WardenFileHoldQuery)
 
 
 @dataclass
@@ -548,6 +586,132 @@ class WardenS3ProtocolSettings(_WireRecord, _WireRequest):
 
 
 @dataclass
+class WardenFilesSettings(_WireRecord, _WireRequest):
+    """File-protocol settings (``files``), read and updated with ``get_files_settings`` and
+    ``update_files_settings``. The section applies live.
+
+    ``allowed_nfs_methods`` lists the NFS methods tenants may turn on (``tls``, ``kerberos``; default both), and
+    ``allowed_smb_methods`` the SMB sign-in methods (``accessKey``, ``password``; default both).
+    ``enforce_mode_bits`` makes NFS honor POSIX mode bits as well as Warden permissions. ``posix_id_first`` and
+    ``posix_id_last`` bound the uids and gids allocated to users and credentials (1000 to 2147483646). To update, set
+    only the fields to change.
+    """
+
+    allowed_nfs_methods: list[WardenNfsAuthMethod | str] | None = field(
+        default=None, metadata=_parse_with(_enum_list(WardenNfsAuthMethod))
+    )
+    allowed_smb_methods: list[WardenSmbAuthMethod | str] | None = field(
+        default=None, metadata=_parse_with(_enum_list(WardenSmbAuthMethod))
+    )
+    enforce_mode_bits: bool | None = None
+    posix_id_first: int | None = None
+    posix_id_last: int | None = None
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    def to_wire(self) -> dict[str, Any]:
+        """The fields that are set, in Warden's camelCase JSON (``raw`` is never sent)."""
+        body = super().to_wire()
+        body.pop("raw", None)
+        return body
+
+
+@dataclass
+class WardenProxyProtocolSettings(_WireRecord, _WireRequest):
+    """PROXY protocol handling on a listener: whether it is expected, from which proxies, and how long to wait."""
+
+    enabled: bool | None = None
+    trusted_proxies: list[str] | None = None
+    header_timeout_ms: int | None = None
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    def to_wire(self) -> dict[str, Any]:
+        """The fields that are set, in Warden's camelCase JSON (``raw`` is never sent)."""
+        body = super().to_wire()
+        body.pop("raw", None)
+        return body
+
+
+@dataclass
+class WardenNfsListenerSettings(_WireRecord, _WireRequest):
+    """The NFS data plane's settings (``dataPlane.nfs``), read and updated with ``get_nfs_settings`` and
+    ``update_nfs_settings``. Changes need a restart, except ``server_hostnames`` (the host names clients mount),
+    which applies live. ``rpc_bind_port`` 0 turns the port mapper off, ``nsm_port`` 0 picks a free
+    port for the status monitor, ``enable_nsm_udp`` lets it hear UDP, where a message that releases a client's locks can be forged, and ``snapshot_directory``
+    False the hidden ``.snapshot`` of every folder. To update, set only the fields to change.
+    """
+
+    enabled: bool | None = None
+    hostname: str | None = None
+    server_hostnames: list[str] | None = None
+    port: int | None = None
+    mount_port: int | None = None
+    lock_manager_port: int | None = None
+    rpc_bind_port: int | None = None
+    nsm_port: int | None = None
+    enable_nsm_udp: bool | None = None
+    enable_v3: bool | None = None
+    enable_v40: bool | None = None
+    enable_v41: bool | None = None
+    enable_v42: bool | None = None
+    pem_certificate_file: str | None = None
+    pem_private_key_file: str | None = None
+    client_ca_pem_file: str | None = None
+    require_tls: bool | None = None
+    max_connections: int | None = None
+    max_io_bytes: int | None = None
+    attribute_cache_ms: int | None = None
+    node_timeout_ms: int | None = None
+    node_connections: int | None = None
+    lock_client_timeout_seconds: int | None = None
+    snapshot_directory: bool | None = None
+    proxy_protocol: WardenProxyProtocolSettings | None = field(
+        default=None, metadata=_parse_with(WardenProxyProtocolSettings.from_wire)
+    )
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    def to_wire(self) -> dict[str, Any]:
+        """The fields that are set, in Warden's camelCase JSON (``raw`` is never sent)."""
+        body = super().to_wire()
+        body.pop("raw", None)
+        if self.proxy_protocol is not None:
+            body["proxyProtocol"] = self.proxy_protocol.to_wire()
+        return body
+
+
+@dataclass
+class WardenSmbListenerSettings(_WireRecord, _WireRequest):
+    """The SMB data plane's settings (``dataPlane.smb``), read and updated with ``get_smb_settings`` and
+    ``update_smb_settings``. Changes need a restart, except ``server_hostnames`` (the host names clients connect to),
+    which applies live. ``min_dialect`` and ``max_dialect`` are ``2.0.2``, ``2.1``, ``3.0``, ``3.0.2``, or ``3.1.1``.
+    ``previous_versions`` False stops offering snapshots as previous versions, and
+    ``proxy_protocol`` takes the client address from a load balancer. To update, set only the fields to change.
+    """
+
+    enabled: bool | None = None
+    hostname: str | None = None
+    server_hostnames: list[str] | None = None
+    port: int | None = None
+    min_dialect: str | None = None
+    max_dialect: str | None = None
+    max_connections: int | None = None
+    node_timeout_ms: int | None = None
+    node_connections: int | None = None
+    previous_versions: bool | None = None
+    proxy_protocol: WardenProxyProtocolSettings | None = field(
+        default=None, metadata=_parse_with(WardenProxyProtocolSettings.from_wire)
+    )
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    def to_wire(self) -> dict[str, Any]:
+        """The fields that are set, in Warden's camelCase JSON (``raw`` is never sent)."""
+        body = super().to_wire()
+        body.pop("raw", None)
+        if self.proxy_protocol is not None:
+            body["proxyProtocol"] = self.proxy_protocol.to_wire()
+        return body
+
+
+@dataclass
 class WardenNukeRemainingContainer(_WireRecord):
     """A container a tenant nuke could not remove."""
 
@@ -620,6 +784,9 @@ class WardenUser(_WireRecord):
     email: str = ""
     is_admin: bool = False
     is_tenant_admin: bool = False
+    posix_uid: int | None = None
+    posix_gid: int | None = None
+    smb_password_set_utc: datetime | None = None
     is_protected: bool = False
     active: bool = True
     created_utc: datetime | None = None
@@ -640,6 +807,8 @@ class WardenCredential(_WireRecord):
     auth_mode: WardenAuthMode | str = field(default="", metadata=_parse_with(_enum_or_raw(WardenAuthMode)))
     last_used_utc: datetime | None = None
     expires_utc: datetime | None = None
+    posix_uid: int | None = None
+    posix_gid: int | None = None
     is_protected: bool = False
     active: bool = True
     created_utc: datetime | None = None
@@ -804,6 +973,17 @@ class WardenCredentialScopeAssignment(_WireRecord):
 
 
 @dataclass
+class WardenContainerFileAccess(_WireRecord):
+    """How NFS and SMB clients may use a container. It only takes away: tenant settings and roles still decide.
+    ``read_only`` holds for every NFS and SMB client, administrators included."""
+
+    nfs: bool = True
+    smb: bool = True
+    read_only: bool = False
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
 class WardenContainer(_WireRecord):
     """A container in Warden's registry."""
 
@@ -814,6 +994,9 @@ class WardenContainer(_WireRecord):
     created_by: str | None = None
     state: WardenContainerState | str = field(default="", metadata=_parse_with(_enum_or_raw(WardenContainerState)))
     resp_index: int | None = None
+    file_access: WardenContainerFileAccess | None = field(
+        default=None, metadata=_parse_with(WardenContainerFileAccess.from_wire)
+    )
     active: bool = True
     created_utc: datetime | None = None
     last_update_utc: datetime | None = None
@@ -850,6 +1033,284 @@ class WardenProtectionPolicyPublication(_WireRecord):
     policy_name: str = ""
     scope: WardenPublicationScope | str = field(default="", metadata=_parse_with(_enum_or_raw(WardenPublicationScope)))
     tenant_ids: list[str] = field(default_factory=list)
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
+class WardenNfsTenantSettings(_WireRecord):
+    """A tenant's NFS settings. ``tls`` and ``kerberos`` say whether each method is off, allowed, or required;
+    ``kerberos_flavors`` (read-only) lists the flavors accepted, from ``kerberos_minimum_flavor`` up, and is empty
+    when Kerberos is off."""
+
+    enabled: bool = False
+    tls: WardenFileAuthMode | str = field(
+        default=WardenFileAuthMode.OFF, metadata=_parse_with(_enum_or_raw(WardenFileAuthMode))
+    )
+    kerberos: WardenFileAuthMode | str = field(
+        default=WardenFileAuthMode.OFF, metadata=_parse_with(_enum_or_raw(WardenFileAuthMode))
+    )
+    kerberos_minimum_flavor: WardenKerberosFlavor | str = field(
+        default=WardenKerberosFlavor.KRB5, metadata=_parse_with(_enum_or_raw(WardenKerberosFlavor))
+    )
+    kerberos_flavors: list[WardenKerberosFlavor | str] = field(
+        default_factory=list, metadata=_parse_with(_enum_list(WardenKerberosFlavor))
+    )
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
+class WardenSmbTenantSettings(_WireRecord):
+    """A tenant's SMB settings. ``access_key`` accepts a credential's access key and secret key, ``password`` a user's
+    ID and SMB password. Guest and anonymous sessions are never accepted. ``encryption`` applies to SMB 3 and
+    is ``preferred`` unless the tenant changes it."""
+
+    enabled: bool = False
+    access_key: bool = False
+    password: bool = False
+    kerberos: bool = False
+    encryption: WardenSmbEncryption | str = field(
+        default=WardenSmbEncryption.PREFERRED, metadata=_parse_with(_enum_or_raw(WardenSmbEncryption))
+    )
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
+class WardenFileProtocolLimits(_WireRecord):
+    """What the system allows a tenant (read-only): whether Warden's NFS and SMB listeners are on, the methods tenants
+    may turn on, and the host names and ports clients use."""
+
+    nfs_listening: bool = False
+    allowed_nfs_methods: list[WardenNfsAuthMethod | str] = field(
+        default_factory=list, metadata=_parse_with(_enum_list(WardenNfsAuthMethod))
+    )
+    nfs_hostnames: list[str] = field(default_factory=list)
+    nfs_port: int = 0
+    smb_listening: bool = False
+    allowed_smb_methods: list[WardenSmbAuthMethod | str] = field(
+        default_factory=list, metadata=_parse_with(_enum_list(WardenSmbAuthMethod))
+    )
+    smb_kerberos_available: bool = False
+    smb_hostnames: list[str] = field(default_factory=list)
+    smb_port: int = 0
+    smb_min_dialect: str = ""
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
+class WardenNfsConnect(_WireRecord):
+    """How a tenant's clients connect over NFS: the settings in force. Nobody can connect unless both ``enabled`` (the
+    tenant offers it) and ``listening`` (Warden serves it). Without ``hostnames``, use Warden's own."""
+
+    enabled: bool = False
+    listening: bool = False
+    tls: WardenFileAuthMode | str = field(
+        default=WardenFileAuthMode.OFF, metadata=_parse_with(_enum_or_raw(WardenFileAuthMode))
+    )
+    kerberos: WardenFileAuthMode | str = field(
+        default=WardenFileAuthMode.OFF, metadata=_parse_with(_enum_or_raw(WardenFileAuthMode))
+    )
+    kerberos_flavors: list[WardenKerberosFlavor | str] = field(
+        default_factory=list, metadata=_parse_with(_enum_list(WardenKerberosFlavor))
+    )
+    hostnames: list[str] = field(default_factory=list)
+    port: int = 0
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
+class WardenSmbConnect(_WireRecord):
+    """How a tenant's clients connect over SMB: the settings in force."""
+
+    enabled: bool = False
+    listening: bool = False
+    access_key: bool = False
+    password: bool = False
+    kerberos: bool = False
+    encryption: WardenSmbEncryption | str = field(
+        default=WardenSmbEncryption.PREFERRED, metadata=_parse_with(_enum_or_raw(WardenSmbEncryption))
+    )
+    hostnames: list[str] = field(default_factory=list)
+    port: int = 0
+    min_dialect: str = ""
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
+class WardenFileProtocolsConnect(_WireRecord):
+    """What anyone of a tenant needs to connect (``/v1.0/tenants/{tenant_id}/file-protocols/connect``)."""
+
+    tenant_id: str = ""
+    nfs: WardenNfsConnect = field(default_factory=WardenNfsConnect, metadata=_parse_with(WardenNfsConnect.from_wire))
+    smb: WardenSmbConnect = field(default_factory=WardenSmbConnect, metadata=_parse_with(WardenSmbConnect.from_wire))
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
+class WardenTenantFileProtocols(_WireRecord):
+    """A tenant's file-protocol settings (``/v1.0/tenants/{tenant_id}/file-protocols``); ``system`` is what the
+    system allows."""
+
+    tenant_id: str = ""
+    nfs: WardenNfsTenantSettings = field(
+        default_factory=WardenNfsTenantSettings, metadata=_parse_with(WardenNfsTenantSettings.from_wire)
+    )
+    smb: WardenSmbTenantSettings = field(
+        default_factory=WardenSmbTenantSettings, metadata=_parse_with(WardenSmbTenantSettings.from_wire)
+    )
+    system: WardenFileProtocolLimits | None = field(
+        default=None, metadata=_parse_with(WardenFileProtocolLimits.from_wire)
+    )
+    created_utc: datetime | None = None
+    last_update_utc: datetime | None = None
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
+class WardenFileStateRange(_WireRecord):
+    """A byte range of a lock. For NFS, a ``length`` of 0 is to the end of the file and beyond."""
+
+    offset: int = 0
+    length: int = 0
+    exclusive: bool = False
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
+class WardenFileHold(_WireRecord):
+    """An open file, or the locks of one lock owner in one file, that an NFS or SMB client holds in a tenant's
+    container. The fields are those of :class:`~pepperx.FileHold`; ``container`` is the name in the tenant."""
+
+    id: str = ""
+    kind: WardenFileHoldKind | str = field(
+        default=WardenFileHoldKind.OPEN, metadata=_parse_with(_enum_or_raw(WardenFileHoldKind))
+    )
+    protocol: WardenFileStateProtocol | str = field(
+        default=WardenFileStateProtocol.NFS, metadata=_parse_with(_enum_or_raw(WardenFileStateProtocol))
+    )
+    client_protocol: str = ""
+    client_id: str = ""
+    client_name: str | None = None
+    container: str | None = None
+    object_id: int | None = None
+    path: str | None = None
+    owner: str | None = None
+    access: WardenFileShareMode | str = field(
+        default=WardenFileShareMode.NONE, metadata=_parse_with(_enum_or_raw(WardenFileShareMode))
+    )
+    deny: WardenFileShareMode | str = field(
+        default=WardenFileShareMode.NONE, metadata=_parse_with(_enum_or_raw(WardenFileShareMode))
+    )
+    ranges: list[WardenFileStateRange] = field(
+        default_factory=list, metadata=_parse_with(_records(WardenFileStateRange.from_wire))
+    )
+    instance_id: str = ""
+    node_id: str = ""
+    instance_live: bool = True
+    since_utc: datetime | None = None
+    age_seconds: int = 0
+    last_seen_utc: datetime | None = None
+    expires_utc: datetime | None = None
+    detached: bool = False
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
+class WardenFileHoldReleaseItem(_WireRecord):
+    """What became of one open file or lock; ``message`` says why it is pending or failed."""
+
+    hold: WardenFileHold = field(default_factory=WardenFileHold, metadata=_parse_with(WardenFileHold.from_wire))
+    outcome: WardenFileHoldReleaseOutcome | str = field(
+        default=WardenFileHoldReleaseOutcome.RELEASED,
+        metadata=_parse_with(_enum_or_raw(WardenFileHoldReleaseOutcome)),
+    )
+    message: str | None = None
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
+class WardenFileHoldReleaseResult(_WireRecord):
+    """The answer to a release: how many opens and locks were released, are pending, or failed, and each of them."""
+
+    released: int = 0
+    pending: int = 0
+    failed: int = 0
+    items: list[WardenFileHoldReleaseItem] = field(
+        default_factory=list, metadata=_parse_with(_records(WardenFileHoldReleaseItem.from_wire))
+    )
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
+class WardenClientCertificate(_WireRecord):
+    """A TLS client certificate registered on a credential, for NFS over mutual TLS. ``thumbprint`` is the
+    lowercase SHA-256 hex of the certificate; Warden never holds the private key."""
+
+    id: str = ""
+    tenant_id: str = ""
+    credential_id: str = ""
+    user_id: str = ""
+    name: str = ""
+    thumbprint: str = ""
+    subject: str = ""
+    issuer: str = ""
+    serial_number: str = ""
+    not_before_utc: datetime | None = None
+    not_after_utc: datetime | None = None
+    certificate_pem: str = ""
+    active: bool = True
+    last_used_utc: datetime | None = None
+    created_utc: datetime | None = None
+    last_update_utc: datetime | None = None
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
+class WardenKerberosKeytabEntry(_WireRecord):
+    """One key of a realm's service keytab (the key itself is never returned)."""
+
+    principal: str = ""
+    key_version: int = 0
+    encryption_type: int = 0
+    encryption_type_name: str = ""
+    supported: bool = False
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
+class WardenKerberosRealm(_WireRecord):
+    """A Kerberos realm a tenant registered for NFS. ``has_keytab`` and ``keytab_entries`` describe the uploaded
+    service keytab, which is never returned."""
+
+    id: str = ""
+    tenant_id: str = ""
+    realm: str = ""
+    kdcs: list[str] = field(default_factory=list)
+    mapping_rule: WardenPrincipalMappingRule | str = field(
+        default=WardenPrincipalMappingRule.EXPLICIT, metadata=_parse_with(_enum_or_raw(WardenPrincipalMappingRule))
+    )
+    mapping_domain: str | None = None
+    has_keytab: bool = False
+    keytab_entries: list[WardenKerberosKeytabEntry] = field(
+        default_factory=list, metadata=_parse_with(_records(WardenKerberosKeytabEntry.from_wire))
+    )
+    keytab_uploaded_utc: datetime | None = None
+    active: bool = True
+    created_utc: datetime | None = None
+    last_update_utc: datetime | None = None
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
+class WardenKerberosPrincipalMap(_WireRecord):
+    """A Kerberos principal (without its realm, for example ``alice`` or ``host/client.example``) mapped to a user."""
+
+    id: str = ""
+    tenant_id: str = ""
+    realm_id: str = ""
+    principal: str = ""
+    user_id: str = ""
+    created_utc: datetime | None = None
+    last_update_utc: datetime | None = None
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
 
@@ -929,7 +1390,8 @@ class WardenTenantRequest(_WireRequest):
 @dataclass
 class WardenUserRequest(_WireRequest):
     """Create or update a user. Only system administrators may set ``is_admin``; system administrators and the
-    tenant's ``is_tenant_admin`` users may set ``is_tenant_admin``."""
+    tenant's ``is_tenant_admin`` users may set ``is_tenant_admin``. ``posix_uid`` and ``posix_gid`` (1000 to
+    2147483646, not 65534; the uid unique in the tenant) are allocated on create when left None."""
 
     first_name: str | None = None
     last_name: str | None = None
@@ -937,17 +1399,22 @@ class WardenUserRequest(_WireRequest):
     password: str | None = None
     is_admin: bool | None = None
     is_tenant_admin: bool | None = None
+    posix_uid: int | None = None
+    posix_gid: int | None = None
     active: bool | None = None
 
 
 @dataclass
 class WardenCredentialRequest(_WireRequest):
-    """Create or update a credential."""
+    """Create or update a credential. ``posix_uid`` and ``posix_gid`` (1000 to 2147483646, not 65534; the uid unique
+    in the tenant) are allocated on create when left None (the gid is then the owner's)."""
 
     user_id: str | None = None
     name: str | None = None
     auth_mode: WardenAuthMode | str | None = None
     expires_utc: datetime | None = None
+    posix_uid: int | None = None
+    posix_gid: int | None = None
     active: bool | None = None
 
 
@@ -1022,3 +1489,87 @@ class WardenCredentialScopeAssignmentRequest(_WireRequest):
     resource_types: list[WardenResourceType | str] | None = None
     operation_types: list[WardenOperationType | str] | None = None
     active: bool | None = None
+
+
+@dataclass
+class WardenNfsTenantSettingsRequest(_WireRequest):
+    """Change a tenant's NFS settings; fields left None keep their values. Turning NFS on needs ``tls`` or
+    ``kerberos`` not ``off`` (AUTH_SYS alone is never accepted), and a method the system does not allow cannot be
+    turned on."""
+
+    enabled: bool | None = None
+    tls: WardenFileAuthMode | str | None = None
+    kerberos: WardenFileAuthMode | str | None = None
+    kerberos_minimum_flavor: WardenKerberosFlavor | str | None = None
+
+
+@dataclass
+class WardenSmbTenantSettingsRequest(_WireRequest):
+    """Change a tenant's SMB settings; fields left None keep their values. Turning SMB on needs ``access_key`` or
+    ``password``, and a method the system does not allow cannot be turned on."""
+
+    enabled: bool | None = None
+    access_key: bool | None = None
+    password: bool | None = None
+    kerberos: bool | None = None
+    encryption: WardenSmbEncryption | str | None = None
+
+
+@dataclass
+class WardenFileHoldReleaseRequest(_WireRequest):
+    """Release one open file or lock (``id``), or everything a client holds in the tenant's containers (``client_id``).
+    Exactly one of the two. Meant for a client that is known to be gone: nothing checks that it is. A client that is
+    still there loses its lock or open file without being asked. ``containers`` limits it to these containers of the
+    tenant (an empty list is sent as it is), and ``reason``, up to 256 characters, goes to the log."""
+
+    id: str | None = None
+    client_id: str | None = None
+    containers: list[str] | None = None
+    reason: str | None = None
+
+
+@dataclass
+class WardenTenantFileProtocolsRequest(_WireRequest):
+    """Change a tenant's file-protocol settings; sections left None keep their values."""
+
+    nfs: WardenNfsTenantSettingsRequest | None = None
+    smb: WardenSmbTenantSettingsRequest | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON body the server expects; unset (None) fields are left out."""
+        body: dict[str, Any] = {}
+        if self.nfs is not None:
+            body["nfs"] = self.nfs.to_wire()
+        if self.smb is not None:
+            body["smb"] = self.smb.to_wire()
+        return body
+
+
+@dataclass
+class WardenClientCertificateRequest(_WireRequest):
+    """Register (``certificate_pem`` required: a certificate only, never a private key) or update (``name`` and
+    ``active`` only) a client certificate. ``name`` defaults to the subject's common name."""
+
+    name: str | None = None
+    certificate_pem: str | None = None
+    active: bool | None = None
+
+
+@dataclass
+class WardenKerberosRealmRequest(_WireRequest):
+    """Create or update a Kerberos realm. ``realm`` is required on create and cannot change; ``mapping_domain`` is
+    needed for ``nameAtDomain``; at most 16 ``kdcs``."""
+
+    realm: str | None = None
+    kdcs: list[str] | None = None
+    mapping_rule: WardenPrincipalMappingRule | str | None = None
+    mapping_domain: str | None = None
+    active: bool | None = None
+
+
+@dataclass
+class WardenKerberosPrincipalMapRequest(_WireRequest):
+    """Map a Kerberos principal (without its realm) to a user."""
+
+    principal: str | None = None
+    user_id: str | None = None

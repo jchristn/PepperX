@@ -73,16 +73,17 @@ namespace Test.Shared.Suites.Redis8
 
         /// <summary>
         /// The keyspace script for one type: create it at <c>{p}a</c>, then <c>TYPE</c>, <c>OBJECT</c>,
-        /// <c>MEMORY USAGE</c> (by type: sizes are per implementation), <c>EXISTS</c>, <c>COPY</c> (refused for the
-        /// types Redis cannot copy), <c>RENAME</c>, <c>RENAMENX</c>, expiry through a write, <c>WRONGTYPE</c> both
+        /// <c>MEMORY USAGE</c> (by type: sizes are per implementation), <c>EXISTS</c>, <c>COPY</c> (left out for the
+        /// types Redis cannot copy, which PepperX copies: <see cref="KeyspaceCase"/> checks those), <c>RENAME</c>, <c>RENAMENX</c>, expiry through a write, <c>WRONGTYPE</c> both
         /// ways against a string, and <c>DEL</c>. Commands are templates with <c>{k}</c> for the key.
         /// </summary>
         /// <param name="name">Script name.</param>
         /// <param name="create">Commands that create the value.</param>
         /// <param name="read">Read commands.</param>
         /// <param name="write">Write commands that keep the value.</param>
+        /// <param name="redisCopies">False for a type whose keys Redis refuses to copy.</param>
         /// <returns>Script.</returns>
-        internal static RedisScript Keyspace(string name, string[] create, string[] read, string[] write)
+        internal static RedisScript Keyspace(string name, string[] create, string[] read, string[] write, bool redisCopies = true)
         {
             StringBuilder sb = new StringBuilder();
             foreach (string c in create) sb.AppendLine(At(c, "{p}a"));
@@ -97,12 +98,16 @@ namespace Test.Shared.Suites.Redis8
             sb.AppendLine("TYPE {p}missing");
             sb.AppendLine("OBJECT ENCODING {p}missing");
             foreach (string r in read) sb.AppendLine(At(r, "{p}a"));
-            sb.AppendLine("COPY {p}a {p}b");
+            if (redisCopies) sb.AppendLine("COPY {p}a {p}b");
             sb.AppendLine("EXISTS {p}b");
-            sb.AppendLine("COPY {p}a {p}a");
+            if (redisCopies) sb.AppendLine("COPY {p}a {p}a");
             sb.AppendLine("SET {p}d v");
-            sb.AppendLine("COPY {p}a {p}d");
-            sb.AppendLine("COPY {p}a {p}d REPLACE");
+            if (redisCopies)
+            {
+                sb.AppendLine("COPY {p}a {p}d");
+                sb.AppendLine("COPY {p}a {p}d REPLACE");
+            }
+
             sb.AppendLine("TYPE {p}d");
             sb.AppendLine("DEL {p}b {p}d");
             sb.AppendLine("RENAME {p}a {p}c");
@@ -167,6 +172,17 @@ namespace Test.Shared.Suites.Redis8
                         string actual = String.Join(",", await ScanAsync(px, prefix, spelled).ConfigureAwait(false));
                         Check.Equal(expected, actual, "SCAN TYPE " + spelled);
                     }
+                }
+                foreach (string copied in new string[] { "bloom", "cuckoo", "cms", "topk", "tdigest", "vset" })
+                {
+                    // Redis refuses to copy these types and PepperX copies them (docs/RESP_COMPATIBILITY.md).
+                    if (Array.IndexOf(typeNames, (await px.CommandAsync("TYPE", prefix + copied).ConfigureAwait(false)).TrimStart('+').TrimEnd()) < 0) continue;
+                    Check.Equal("-ERR not supported for this module key\r\n", await redis.CommandAsync("COPY", prefix + copied, prefix + "copy").ConfigureAwait(false), "Redis COPY " + copied);
+                    Check.Equal(":1\r\n", await px.CommandAsync("COPY", prefix + copied, prefix + "copy").ConfigureAwait(false), "COPY " + copied);
+                    Check.Equal(await px.CommandAsync("TYPE", prefix + copied).ConfigureAwait(false), await px.CommandAsync("TYPE", prefix + "copy").ConfigureAwait(false), "TYPE of the copy");
+                    Check.Equal(":0\r\n", await px.CommandAsync("COPY", prefix + copied, prefix + "copy").ConfigureAwait(false), "COPY over an existing key");
+                    Check.Equal(":1\r\n", await px.CommandAsync("COPY", prefix + copied, prefix + "copy", "REPLACE").ConfigureAwait(false), "COPY REPLACE");
+                    Check.Equal(":1\r\n", await px.CommandAsync("DEL", prefix + "copy").ConfigureAwait(false), "DEL of the copy");
                 }
                 string all = String.Join(",", await ScanAsync(redis, prefix, null).ConfigureAwait(false));
                 Check.Equal(all, String.Join(",", await ScanAsync(px, prefix, null).ConfigureAwait(false)), "SCAN without TYPE");

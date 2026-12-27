@@ -47,6 +47,11 @@ namespace PepperX.Core.Database.Postgresql
         internal long PriorVersion { get; set; } = -1;
 
         /// <summary>
+        /// The key's current row before the retire (live or expired), whose identity and attributes a new version keeps.
+        /// </summary>
+        internal Extent? PriorCurrent { get; set; } = null;
+
+        /// <summary>
         /// Current rows taken off the object counters.
         /// </summary>
         internal long ActiveCount
@@ -80,6 +85,17 @@ namespace PepperX.Core.Database.Postgresql
             List<Extent> all = new List<Extent>(ReclaimedCurrent);
             all.AddRange(ReclaimedVersions);
             return all;
+        }
+
+        /// <summary>
+        /// The IDs of every row that is no longer what it was: superseded, or moved to <c>Deleting</c>.
+        /// </summary>
+        /// <returns>Version row IDs.</returns>
+        internal List<string> Replaced()
+        {
+            List<string> ids = Retired.ConvertAll(e => e.Id);
+            foreach (Extent e in AllReclaimed()) ids.Add(e.Id);
+            return ids;
         }
     }
 }

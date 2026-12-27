@@ -1,6 +1,7 @@
 namespace PepperX.Core.Settings
 {
     using System;
+    using System.Collections.Generic;
     using PepperX.Core.Enums;
 
     /// <summary>
@@ -121,6 +122,68 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// The unified storage model: inline content, piece lists, manifest records, and default POSIX attributes. Never
+        /// null.
+        /// </summary>
+        public FilesSettings Files
+        {
+            get
+            {
+                return _Files;
+            }
+            set
+            {
+                _Files = value ?? new FilesSettings();
+            }
+        }
+
+        /// <summary>
+        /// The unified job framework: leases, polling, retries, retention, and schedules (archive/FILE_PROTOCOLS_PLAN.md F27). Never null.
+        /// </summary>
+        public JobsSettings Jobs
+        {
+            get
+            {
+                return _Jobs;
+            }
+            set
+            {
+                _Jobs = value ?? new JobsSettings();
+            }
+        }
+
+        /// <summary>
+        /// NFS on a node (FP7): listeners, versions, TLS, PROXY protocol, limits, and the grace period after a node holding
+        /// NFS state fails. Never null.
+        /// </summary>
+        public NfsSettings Nfs
+        {
+            get
+            {
+                return _Nfs;
+            }
+            set
+            {
+                _Nfs = value ?? new NfsSettings();
+            }
+        }
+
+        /// <summary>
+        /// SMB on a controller (FP8): the listener, dialects, guest access, and accounts defined in settings. Never null.
+        /// </summary>
+        public SmbSettings Smb
+        {
+            get
+            {
+                return _Smb;
+            }
+            set
+            {
+                _Smb = value ?? new SmbSettings();
+            }
+        }
+
+        /// <summary>
         /// Object change notification settings. Never null.
         /// </summary>
         public NotificationSettings Notifications
@@ -147,6 +210,21 @@ namespace PepperX.Core.Settings
             set
             {
                 _Rest = value ?? new RestSettings();
+            }
+        }
+
+        /// <summary>
+        /// The ports clients connect to, where they differ from the listeners' own (<see cref="PublicPortSettings"/>). Never null.
+        /// </summary>
+        public PublicPortSettings PublicPorts
+        {
+            get
+            {
+                return _PublicPorts;
+            }
+            set
+            {
+                _PublicPorts = value ?? new PublicPortSettings();
             }
         }
 
@@ -268,8 +346,13 @@ namespace PepperX.Core.Settings
         private ExpirySettings _Expiry = new ExpirySettings();
         private BackupSettings _Backups = new BackupSettings();
         private SnapshotSettings _Snapshots = new SnapshotSettings();
+        private FilesSettings _Files = new FilesSettings();
+        private JobsSettings _Jobs = new JobsSettings();
+        private NfsSettings _Nfs = new NfsSettings();
+        private SmbSettings _Smb = new SmbSettings();
         private NotificationSettings _Notifications = new NotificationSettings();
         private RestSettings _Rest = new RestSettings();
+        private PublicPortSettings _PublicPorts = new PublicPortSettings();
         private S3Settings _S3 = new S3Settings();
         private RespSettings _Resp = new RespSettings();
         private WebsocketSettings _Websocket = new WebsocketSettings();
@@ -367,8 +450,46 @@ namespace PepperX.Core.Settings
             if (!_Mcp.Validate(out error)) return false;
             if (!_Backups.Validate(out error)) return false;
             if (!_Snapshots.Validate(out error)) return false;
+            if (!_Files.Validate(out error)) return false;
+            if (!_Jobs.Validate(out error)) return false;
+            if (!_Nfs.Validate(out error)) return false;
+            if (!_Smb.Validate(out error)) return false;
+            if (!ValidateFilePorts(out error)) return false;
             if (!_Analytics.Validate(out error)) return false;
             error = null;
+            return true;
+        }
+
+        /// <summary>
+        /// Check that no NFS or SMB port is one of another enabled listener's. A controller refuses to start with such ports.
+        /// </summary>
+        /// <param name="error">One-line reason naming both settings, when the result is false.</param>
+        /// <returns>True when the ports are free of each other.</returns>
+        public bool ValidateFilePorts(out string? error)
+        {
+            error = null;
+            List<KeyValuePair<string, int>> others = new List<KeyValuePair<string, int>>();
+            if (_Rest.Enabled) others.Add(new KeyValuePair<string, int>("Rest.Port", _Rest.Port));
+            if (_S3.Enabled) others.Add(new KeyValuePair<string, int>("S3.Port", _S3.Port));
+            if (_Resp.Enabled) others.Add(new KeyValuePair<string, int>("Resp.Port", _Resp.Port));
+            if (_Websocket.Enabled) others.Add(new KeyValuePair<string, int>("Websocket.Port", _Websocket.Port));
+            if (_Mcp.Enabled)
+            {
+                others.Add(new KeyValuePair<string, int>("Mcp.HttpPort", _Mcp.HttpPort));
+                others.Add(new KeyValuePair<string, int>("Mcp.TcpPort", _Mcp.TcpPort));
+            }
+            List<KeyValuePair<string, int>> files = _Nfs.ListenerPorts();
+            if (_Smb.Enabled) files.Add(new KeyValuePair<string, int>("Smb.Port", _Smb.Port));
+            foreach (KeyValuePair<string, int> file in files)
+            {
+                foreach (KeyValuePair<string, int> other in others)
+                {
+                    if (file.Value != other.Value) continue;
+                    error = file.Key + " " + file.Value + " is already used by " + other.Key + ". Choose another port for one of them.";
+                    return false;
+                }
+                others.Add(file);
+            }
             return true;
         }
 

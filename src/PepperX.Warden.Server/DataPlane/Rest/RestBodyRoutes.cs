@@ -6,7 +6,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
     /// <summary>
     /// The REST routes whose request bodies the decision hook buffers (W8.1): Warden classifies <c>/command</c> and
     /// <c>/transaction</c> from the payload and rewrites container names in container create, the enumerate routes, the
-    /// backup bodies, snapshot restores, and clones. Every other body (object uploads, multipart parts) streams untouched. Stateless.
+    /// backup bodies, snapshot restores, and clones, and audits what a release of open files and locks names. Every other body (object uploads, multipart parts) streams untouched. Stateless.
     /// </summary>
     public static class RestBodyRoutes
     {
@@ -40,7 +40,9 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 "/v1.0/containers/{container}/snapshot-schedules/enumerate",
                 "/v1.0/snapshots/enumerate",
                 "/v1.0/containers/{container}/snapshots/{snapshot}/clone",
-                "/v1.0/containers/{container}/clone"
+                "/v1.0/containers/{container}/clone",
+                "/v1.0/containers/{container}/fs/rename",
+                "/v1.0/admin/files/holds/release"
             };
             return routes;
         }
@@ -69,6 +71,8 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 case "SnapshotRestore":
                 case "CloneFromSnapshot":
                 case "CloneFromContainer":
+                case "FileRename":
+                case "FileHoldRelease":
                     return true;
                 default:
                     return false;

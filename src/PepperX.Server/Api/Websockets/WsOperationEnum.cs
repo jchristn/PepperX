@@ -388,6 +388,63 @@ namespace PepperX.Server.Api.Websockets
         StorageJobCancel,
 
         /// <summary>
+        /// List background jobs of every kind (<c>POST /v1.0/admin/jobs/enumerate</c>). Body (optional): the query (<c>Kind</c>,
+        /// <c>State</c>, <c>Container</c>, <c>TenantId</c>, <c>ParentJobId</c>, <c>ScheduleId</c>, paging).
+        /// </summary>
+        JobList,
+
+        /// <summary>
+        /// Read job <c>Key</c> (<c>GET /v1.0/admin/jobs/{id}</c>).
+        /// </summary>
+        JobRead,
+
+        /// <summary>
+        /// Cancel job <c>Key</c> when its kind allows it (<c>POST /v1.0/admin/jobs/{id}/cancel</c>).
+        /// </summary>
+        JobCancel,
+
+        /// <summary>
+        /// Queue Failed job <c>Key</c> again (<c>POST /v1.0/admin/jobs/{id}/retry</c>). 202.
+        /// </summary>
+        JobRetry,
+
+        /// <summary>
+        /// Open jobs per kind and their lag (<c>GET /v1.0/admin/jobs/summary</c>).
+        /// </summary>
+        JobSummary,
+
+        /// <summary>
+        /// The job kinds and what each allows (<c>GET /v1.0/admin/jobs/kinds</c>).
+        /// </summary>
+        JobKindList,
+
+        /// <summary>
+        /// List the job schedules (<c>GET /v1.0/admin/jobs/schedules</c>).
+        /// </summary>
+        JobScheduleList,
+
+        /// <summary>
+        /// Read schedule <c>Key</c>, an identifier or a name (<c>GET /v1.0/admin/jobs/schedules/{idOrName}</c>).
+        /// </summary>
+        JobScheduleRead,
+
+        /// <summary>
+        /// Change schedule <c>Key</c> (<c>PUT /v1.0/admin/jobs/schedules/{idOrName}</c>). Body: <c>Enabled</c>,
+        /// <c>IntervalSeconds</c>, <c>Cron</c>, or <c>Reset</c>.
+        /// </summary>
+        JobScheduleUpdate,
+
+        /// <summary>
+        /// Enqueue the job of schedule <c>Key</c> now (<c>POST /v1.0/admin/jobs/schedules/{idOrName}/run</c>). Result: the job, 202.
+        /// </summary>
+        JobScheduleRun,
+
+        /// <summary>
+        /// The in-process loops of this controller and their health (<c>GET /v1.0/admin/jobs/liveness</c>).
+        /// </summary>
+        LivenessList,
+
+        /// <summary>
         /// Work out a rebalance plan (<c>POST .../rebalance/plans</c>). Body (optional): <c>TolerancePercent</c>. Result: the plan, 202.
         /// </summary>
         RebalancePlanCreate,
@@ -430,6 +487,167 @@ namespace PepperX.Server.Api.Websockets
         /// <summary>
         /// List the moves of rebalance plan <c>Key</c> (<c>POST .../rebalance/plans/{id}/moves/enumerate</c>). Body (optional): the query.
         /// </summary>
-        RebalanceMoveList
+        RebalanceMoveList,
+
+        /// <summary>
+        /// Resolve a path in <c>Container</c> (<c>GET .../fs/resolve</c>). Body: <c>{ Path, PathBase64, FollowSymlinks }</c>.
+        /// </summary>
+        FileResolve,
+
+        /// <summary>
+        /// Read an object's attributes (<c>GET .../fs/objects/{id}</c>). Body: <c>{ ObjectId }</c>; ObjectId may be "root".
+        /// </summary>
+        FileObjectRead,
+
+        /// <summary>
+        /// Change attributes, truncate, or extend (<c>PATCH .../fs/objects/{id}</c>). Body: <c>{ ObjectId, IfMatch, ...FileAttributesUpdate }</c>.
+        /// </summary>
+        FileAttributesUpdate,
+
+        /// <summary>
+        /// List a folder by page (<c>POST .../fs/objects/{id}/entries/enumerate</c>). Body: <c>{ ObjectId, ...FileEntryQuery }</c>.
+        /// </summary>
+        FileEntryList,
+
+        /// <summary>
+        /// Create a file, folder, or link (<c>POST .../fs/objects/{id}/entries</c>). Body: <c>{ ObjectId, ...FileEntryCreateRequest }</c>. 201, or 200 for an existing entry when not exclusive.
+        /// </summary>
+        FileEntryCreate,
+
+        /// <summary>
+        /// Remove a name (<c>DELETE .../fs/objects/{id}/entries</c>). Body: <c>{ ObjectId, Name, NameBase64, ExpectKind }</c>. 204.
+        /// </summary>
+        FileEntryDelete,
+
+        /// <summary>
+        /// Rename or move a name (<c>POST .../fs/rename</c>). Body: the rename request.
+        /// </summary>
+        FileRename,
+
+        /// <summary>
+        /// Delete files, links, and folders with everything in them (<c>POST .../fs/delete</c>). Body: <c>{ Entries: [{ Path } or { ParentId, Name }] }</c>. 200 when it has ended, 202 while it goes on.
+        /// </summary>
+        FileDelete,
+
+        /// <summary>
+        /// How far a delete is (<c>GET .../fs/delete/{jobId}</c>). Body: <c>{ JobId }</c>.
+        /// </summary>
+        FileDeleteRead,
+
+        /// <summary>
+        /// Stop a delete (<c>DELETE .../fs/delete/{jobId}</c>). Body: <c>{ JobId }</c>.
+        /// </summary>
+        FileDeleteCancel,
+
+        /// <summary>
+        /// Give a file another name (<c>POST .../fs/link</c>). Body: the link request. 201.
+        /// </summary>
+        FileLink,
+
+        /// <summary>
+        /// Read bytes (<c>GET .../fs/objects/{id}/data</c>). Body: <c>{ ObjectId, Offset, Count }</c>; the bytes come back in the response's <c>DataBase64</c>, and <c>Result.Eof</c> is true at the end of the file.
+        /// </summary>
+        FileDataRead,
+
+        /// <summary>
+        /// Write bytes at an offset (<c>PUT .../fs/objects/{id}/data</c>). Body: <c>{ ObjectId, Offset, Stable, IfMatch }</c>; the bytes in the request envelope's <c>DataBase64</c>.
+        /// </summary>
+        FileDataWrite,
+
+        /// <summary>
+        /// Commit buffered writes (<c>POST .../fs/objects/{id}/commit</c>). Body: <c>{ ObjectId }</c>.
+        /// </summary>
+        FileCommit,
+
+        /// <summary>
+        /// List NFS exports (<c>POST /v1.0/admin/nfs/exports/enumerate</c>). Body: the query <c>{ MaxResults, Skip, ContinuationToken, ContainerName, Prefix }</c>.
+        /// </summary>
+        NfsExportList,
+
+        /// <summary>
+        /// Create an NFS export (<c>POST /v1.0/admin/nfs/exports</c>). Body: the export request. 201.
+        /// </summary>
+        NfsExportCreate,
+
+        /// <summary>
+        /// Read an NFS export (<c>GET /v1.0/admin/nfs/exports/{id}</c>). Body: <c>{ Id }</c>.
+        /// </summary>
+        NfsExportRead,
+
+        /// <summary>
+        /// Replace an NFS export (<c>PUT /v1.0/admin/nfs/exports/{id}</c>). Body: <c>{ Id, ...request }</c>.
+        /// </summary>
+        NfsExportUpdate,
+
+        /// <summary>
+        /// Delete an NFS export (<c>DELETE /v1.0/admin/nfs/exports/{id}</c>). Body: <c>{ Id }</c>. 204.
+        /// </summary>
+        NfsExportDelete,
+
+        /// <summary>
+        /// List SMB shares (<c>POST /v1.0/admin/smb/shares/enumerate</c>). Body: the query.
+        /// </summary>
+        SmbShareList,
+
+        /// <summary>
+        /// Create an SMB share (<c>POST /v1.0/admin/smb/shares</c>). Body: the share.
+        /// </summary>
+        SmbShareCreate,
+
+        /// <summary>
+        /// Read an SMB share (<c>GET /v1.0/admin/smb/shares/{id}</c>). Key: the share ID.
+        /// </summary>
+        SmbShareRead,
+
+        /// <summary>
+        /// Replace an SMB share (<c>PUT /v1.0/admin/smb/shares/{id}</c>). Key: the share ID; Body: the share.
+        /// </summary>
+        SmbShareUpdate,
+
+        /// <summary>
+        /// Delete an SMB share (<c>DELETE /v1.0/admin/smb/shares/{id}</c>). Key: the share ID.
+        /// </summary>
+        SmbShareDelete,
+
+        /// <summary>
+        /// List SMB accounts (<c>POST /v1.0/admin/smb/accounts/enumerate</c>). Body: the query.
+        /// </summary>
+        SmbAccountList,
+
+        /// <summary>
+        /// Create an SMB account (<c>POST /v1.0/admin/smb/accounts</c>). Body: the account.
+        /// </summary>
+        SmbAccountCreate,
+
+        /// <summary>
+        /// Read an SMB account (<c>GET /v1.0/admin/smb/accounts/{name}</c>). Key: the account name.
+        /// </summary>
+        SmbAccountRead,
+
+        /// <summary>
+        /// Replace an SMB account's IDs (<c>PUT /v1.0/admin/smb/accounts/{name}</c>). Key: the account name; Body: the account.
+        /// </summary>
+        SmbAccountUpdate,
+
+        /// <summary>
+        /// Delete an SMB account (<c>DELETE /v1.0/admin/smb/accounts/{name}</c>). Key: the account name.
+        /// </summary>
+        SmbAccountDelete,
+
+        /// <summary>
+        /// Set or generate an SMB account's password (<c>PUT /v1.0/admin/smb/accounts/{name}/password</c>). Key: the account
+        /// name; Body: <c>{ Password }</c> or <c>{ Generate: true }</c>.
+        /// </summary>
+        SmbAccountSetPassword,
+
+        /// <summary>
+        /// List the open files and locks of NFS and SMB clients (<c>GET /v1.0/admin/files/holds</c>). Body: the query.
+        /// </summary>
+        FileHoldEnumerate,
+
+        /// <summary>
+        /// Release an open file or lock, or everything a client holds (<c>POST /v1.0/admin/files/holds/release</c>). Body: the request.
+        /// </summary>
+        FileHoldRelease
     }
 }

@@ -79,12 +79,13 @@ namespace Test.Shared
         private readonly bool _BinaryKeys;
 
         // The binary key alphabet (M24-13, PEPPERX_FUZZ_KEYS=binary). Each char stands for one byte (0x00 to 0xFF):
-        // NUL, lone and invalid bytes, an overlong form, an encoded surrogate, a truncated sequence, valid two- and
-        // three-byte characters, and CR LF TAB. A pool slot always maps to the same suffix, so the pool keeps its size
-        // and commands still meet each other's keys.
+        // a control byte, lone and invalid bytes, an overlong form, an encoded surrogate, a truncated sequence, valid two-
+        // and three-byte characters, and CR LF TAB. A pool slot always maps to the same suffix, so the pool keeps its size
+        // and commands still meet each other's keys. The control byte is 0x1F, not NUL: since 0.7.0 a key is a file path
+        // and PepperX refuses a key holding NUL (archive/FILE_PROTOCOLS_PLAN.md F15), a known incompatibility with Redis.
         private static readonly string[] _BinarySlots = new string[]
         {
-            "\u0000", "\u00ff\u0080", "\u00c3\u00a9\u00ed\u00a0\u0080"
+            "\u001f", "\u00ff\u0080", "\u00c3\u00a9\u00ed\u00a0\u0080"
         };
 
         private static readonly string[] _BinaryMissing = new string[]
@@ -107,7 +108,7 @@ namespace Test.Shared
         public double ArityShare { get; set; } = 0.04;
 
         /// <summary>
-        /// True when keys use the binary alphabet. Every key then holds bytes that are not valid UTF-8 (or NUL, CR, LF),
+        /// True when keys use the binary alphabet. Every key then holds bytes that are not valid UTF-8 (or 0x1F, CR, LF),
         /// each char of a key standing for one byte: send the arguments with <see cref="Encode"/>.
         /// </summary>
         public bool BinaryKeys => _BinaryKeys;
@@ -292,8 +293,10 @@ namespace Test.Shared
                 case 3: return Exact("TYPE", k);
                 case 4: return Exact("RENAME", k, Key(fam));
                 case 5: return Exact("RENAMENX", k, Key(fam));
-                case 6: return Exact("COPY", k, Key(fam), "REPLACE");
-                case 7: return Exact("COPY", k, Key(fam));
+                // No COPY: Redis refuses it for the sketches and vector sets, and PepperX copies them (docs/RESP_COMPATIBILITY.md). A key
+                // of any family can hold one. The keyspace cases of each type cover COPY.
+                case 6: return Exact("EXISTS", k);
+                case 7: return Exact("TYPE", Key(fam));
                 case 8: return Exact("EXPIRE", k, Pick("1000", "100000"), Pick("NX", "XX", "GT", "LT"));
                 case 9: return Exact("PEXPIRE", k, "100000000");
                 case 10: return Exact("PERSIST", k);

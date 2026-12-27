@@ -9,6 +9,7 @@ namespace PepperX.Core.Database.Memory.Implementations
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.FileState;
     using PepperX.Core.Memory.Engine;
     using PepperX.Core.Memory;
     using PepperX.Core.Models;
@@ -20,11 +21,12 @@ namespace PepperX.Core.Database.Memory.Implementations
     /// expired entry met on any access path is removed on the spot (lazy expiry) and reported once through
     /// <see cref="MemoryStore.EntryRemoved"/>.
     /// </summary>
-    public sealed class MemoryExtentMethods : IExtentMethods
+    public sealed partial class MemoryExtentMethods : IExtentMethods
     {
         #region Private-Members
 
         private readonly MemoryStore _Store;
+        private const int _AnyAccess = (int)(FileShareAccessEnum.Read | FileShareAccessEnum.Write | FileShareAccessEnum.Delete);
 
         #endregion
 
@@ -60,6 +62,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             {
                 RequirePresent(container);
                 if (_Store.GetEntryForWrite(container, extent.Key) != null) throw new ObjectAlreadyExistsException(extent.ContainerId, extent.Key);
+                AssignIdentity(container, extent, _Store.GetEntryIncludingExpired(container, extent.Key));
                 MemoryEntry entry = Insert(container, extent, null);
                 CopyBack(entry, extent);
             }
@@ -81,7 +84,51 @@ namespace PepperX.Core.Database.Memory.Implementations
             if (key == null) throw new ArgumentNullException(nameof(key));
             MemoryContainer? container = _Store.GetContainer(containerId);
             if (container == null) return null;
-            return await _Store.ReadLiveExtentAsync(container, key, true, token).ConfigureAwait(false);
+            Extent? extent = await _Store.ReadLiveExtentAsync(container, key, true, token).ConfigureAwait(false);
+            // FP6.8: with a file open somewhere, any access may be denied; RequireShareAsync looks.
+            if (extent != null && ShareModeScope.Client != null && _Store.ShareModes?.Any == true) extent.ShareDenied = _AnyAccess;
+            return extent;
+        }
+
+        /// <inheritdoc />
+        public Task RequireShareAsync(Extent extent, FileShareAccessEnum access, string client, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(extent);
+            _Store.ShareModes?.Require(extent.ContainerId, extent.ObjectId, extent.Key, access, client);
+            return Task.CompletedTask;
+        }
+
+        /// <inheritdoc />
+        public async Task<IReadOnlyDictionary<long, Extent>> ReadCurrentRowsAsync(string containerId, IReadOnlyCollection<long> objectIds, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(objectIds);
+            Dictionary<long, Extent> rows = new Dictionary<long, Extent>();
+            foreach (long objectId in objectIds)
+            {
+                Extent? row = await ReadCurrentByObjectIdAsync(objectId, token).ConfigureAwait(false);
+                if (row != null && row.State == ExtentStateEnum.Active && String.Equals(row.ContainerId, containerId, StringComparison.Ordinal)) rows[objectId] = row;
+            }
+            return rows;
+        }
+
+        /// <inheritdoc />
+        public async Task<Extent?> ReadCurrentByObjectIdAsync(long objectId, CancellationToken token = default)
+        {
+            if (objectId <= 0) return null;
+            MemoryObjectLocation? hint = _Store.LocateObject(objectId);
+            if (hint != null)
+            {
+                Extent? hinted = await ReadActiveAsync(hint.ContainerId, hint.Key, token).ConfigureAwait(false);
+                if (hinted != null && hinted.ObjectId == objectId) return hinted;
+            }
+            // F26: an object unlinked while open has no name and is read through its unlinked row.
+            Extent? unlinked = _Store.Unlinked.GetRow(objectId);
+            if (unlinked != null) return unlinked;
+            // Renamed since its place was read: read once more.
+            MemoryObjectLocation? moved = hint == null ? null : _Store.LocateObject(objectId);
+            if (moved == null || ReferenceEquals(moved, hint)) return null;
+            Extent? found = await ReadActiveAsync(moved.ContainerId, moved.Key, token).ConfigureAwait(false);
+            return found != null && found.ObjectId == objectId ? found : null;
         }
 
         /// <summary>
@@ -330,6 +377,60 @@ namespace PepperX.Core.Database.Memory.Implementations
             }
         }
 
+        /// <inheritdoc />
+        public async Task<Extent?> SetPosixAsync(string containerId, string key, PosixAttributes posix, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            if (posix == null) throw new ArgumentNullException(nameof(posix));
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) return null;
+            while (!_Store.IsLinkedName(container, key))
+            {
+                using (MemoryKeyLock held = await _Store.LockKeyAsync(container, key, token).ConfigureAwait(false))
+                {
+                    if (_Store.IsLinkedName(container, key)) continue;
+                    return SetPosixLocked(container, key, posix);
+                }
+            }
+
+            // One name of a linked object (FP3.12): the attributes are the object's, so every name changes in the same step.
+            await container.Gate.EnterWriteAsync(token).ConfigureAwait(false);
+            try
+            {
+                Extent? changed = SetPosixLocked(container, key, posix);
+                MemoryEntry? entry = _Store.GetEntryForWrite(container, key);
+                if (changed != null && entry != null) _Store.MirrorAttributes(container, entry);
+                return changed;
+            }
+            finally
+            {
+                container.Gate.ExitWrite();
+            }
+        }
+
+        // The body of SetPosixAsync, with the key's stripe or the container's gate (write side) held.
+        private Extent? SetPosixLocked(MemoryContainer container, string key, PosixAttributes posix)
+        {
+            MemoryEntry? entry = _Store.GetEntryForWrite(container, key);
+            if (entry == null || entry.Metadata.ValueType != ValueTypeEnum.String) return null;
+            DateTime now = _Store.Clock.UtcNow;
+            PosixAttributes updated = (entry.Metadata.Posix ?? PosixAttributes.Defaults).Clone();
+            updated.Mode = posix.Mode;
+            updated.Uid = posix.Uid;
+            updated.Gid = posix.Gid;
+            updated.DosAttributes = posix.DosAttributes;
+            if (posix.AccessedUtc.HasValue) updated.AccessedUtc = posix.AccessedUtc;
+            if (posix.ModifiedUtc.HasValue) updated.ModifiedUtc = posix.ModifiedUtc;
+            updated.ChangedUtc = now;
+            if (!updated.BirthUtc.HasValue) updated.BirthUtc = entry.Metadata.CreatedUtc;
+            entry.Metadata.Posix = PosixAttributes.NullIfDefault(updated);
+            entry.Metadata.LastUpdateUtc = now;
+            // The version is the change counter file clients revalidate against (FP1.6), as in Durable mode.
+            entry.SetVersion(_Store.NextVersion());
+            return entry.ToExtent();
+        }
+
         /// <summary>
         /// Claim up to <paramref name="limit"/> expired entries for reclamation, earliest expiry first: tombstone
         /// them and release their counters. An entry whose stripe is busy is skipped (the equivalent of
@@ -438,44 +539,31 @@ namespace PepperX.Core.Database.Memory.Implementations
         {
             if (newExtent == null) throw new ArgumentNullException(nameof(newExtent));
             MemoryContainer container = RequireContainer(newExtent.ContainerId);
-            using (MemoryKeyLock held = await _Store.LockKeyAsync(container, newExtent.Key, token).ConfigureAwait(false))
+            while (!_Store.IsLinkedName(container, newExtent.Key))
+            {
+                using (MemoryKeyLock held = await _Store.LockKeyAsync(container, newExtent.Key, token).ConfigureAwait(false))
+                {
+                    // A link made before the stripe was taken: the write goes through the gate below instead.
+                    if (_Store.IsLinkedName(container, newExtent.Key)) continue;
+                    RequirePresent(container);
+                    return ReplaceLocked(container, newExtent, condition);
+                }
+            }
+
+            // One name of a linked object (FP3.12): every name gets the new content in the same step, under the gate.
+            await container.Gate.EnterWriteAsync(token).ConfigureAwait(false);
+            try
             {
                 RequirePresent(container);
-                ExtentReplaceResult result = new ExtentReplaceResult();
-                MemoryEntry? old = _Store.GetEntryIncludingExpired(container, newExtent.Key);
-
-                // S13.1: a conditional write commits only if the key's live current entry is still the one its condition
-                // was evaluated against (or there still is none), checked under the key's stripe lock.
-                RequireCondition(old, newExtent.Key, condition);
-                result.Replaced = old != null;
-
-                // A new extent marked RewritesCurrentVersion with the current version's ID rewrites that version in place (a metadata update
-                // keeps the version ID): the old entry is replaced outright, nothing becomes noncurrent.
-                bool sameVersion = container.IsVersioned()
-                    && old != null
-                    && !old.IsExpiredAt(_Store.Clock.UtcNow)
-                    && newExtent.RewritesCurrentVersion
-                    && String.Equals(old.Metadata.VersionId, newExtent.VersionId, StringComparison.Ordinal);
-                if (!container.IsVersioned() || sameVersion)
-                {
-                    MemoryEntry entry = Insert(container, newExtent, old, sameVersion);
-                    CopyBack(entry, newExtent);
-                    if (old != null) result.ReclaimedIds.Add(old.ExtentId);
-                    return result;
-                }
-
-                // Versioned (V2, D10): the old value, string or structured, stays as a noncurrent version; a suspended
-                // container's null version is replaced outright.
-                MemoryEntry prepared = Prepare(newExtent);
-                if (old != null)
-                {
-                    _Store.SupersedeEntry(container, old);
-                    if (old.Metadata.State == ExtentStateEnum.Noncurrent) result.Noncurrent = old.ToExtent();
-                }
-
-                _Store.CommitEntry(container, prepared);
-                CopyBack(prepared, newExtent);
+                ExtentReplaceResult result = ReplaceLocked(container, newExtent, condition);
+                MemoryEntry? written = _Store.GetEntryIncludingExpired(container, newExtent.Key);
+                // The other names leave the old content in this same step, so it is reclaimed as for a single name.
+                if (written != null) _Store.MirrorLinks(container, written);
                 return result;
+            }
+            finally
+            {
+                container.Gate.ExitWrite();
             }
         }
 
@@ -490,6 +578,7 @@ namespace PepperX.Core.Database.Memory.Implementations
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
             if (key == null) throw new ArgumentNullException(nameof(key));
+            _Store.ShareModes?.Require(containerId, key, FileShareAccessEnum.Delete, ShareModeScope.Client);
             ExtentCurrentDeleteResult result = new ExtentCurrentDeleteResult();
             MemoryContainer? container = _Store.GetContainer(containerId);
             if (container == null)
@@ -498,60 +587,35 @@ namespace PepperX.Core.Database.Memory.Implementations
                 return result;
             }
 
-            if (!container.IsVersioned() && condition != null)
+            while (true)
             {
+                // One name of a linked object (FP3.12): only that name goes, under the gate; the content stays the other names'.
+                if (_Store.IsLinkedName(container, key))
+                {
+                    await container.Gate.EnterWriteAsync(token).ConfigureAwait(false);
+                    try
+                    {
+                        MemoryEntry? entry = _Store.GetEntryIncludingExpired(container, key);
+                        RequireCondition(entry, key, condition);
+                        if (entry != null && _Store.RemoveName(container, key))
+                        {
+                            result.Found = true;
+                            result.Marker = NewestMarker(container, key);
+                            return result;
+                        }
+                    }
+                    finally
+                    {
+                        container.Gate.ExitWrite();
+                    }
+                }
+
                 using (MemoryKeyLock held = await _Store.LockKeyAsync(container, key, token).ConfigureAwait(false))
                 {
-                    MemoryEntry? entry = _Store.GetEntryIncludingExpired(container, key);
-                    RequireCondition(entry, key, condition);
-                    if (entry == null) return result;
-                    if (liveOnly && _Store.ExpireIfDue(container, entry)) return result;
-                    Extent? tomb = _Store.TombstoneEntry(container, entry);
-                    if (tomb == null) return result;
-                    result.Found = true;
-                    result.Reclaimed.Add(tomb);
-                    return result;
+                    // A link made before the key was locked: the object has another name now, so it must not go with this one.
+                    if (_Store.IsLinkedName(container, key)) continue;
+                    return DeleteCurrentLocked(container, key, liveOnly, alwaysMarker, condition, result);
                 }
-            }
-
-            if (!container.IsVersioned())
-            {
-                Extent? tomb = await MarkDeletingAsync(containerId, key, liveOnly, token).ConfigureAwait(false);
-                if (tomb == null) return result;
-                result.Found = true;
-                result.Reclaimed.Add(tomb);
-                return result;
-            }
-
-            using (MemoryKeyLock held = await _Store.LockKeyAsync(container, key, token).ConfigureAwait(false))
-            {
-                MemoryEntry? entry = _Store.GetEntryIncludingExpired(container, key);
-                RequireCondition(entry, key, condition);
-                bool markerAdded = false;
-                if (entry != null && liveOnly && _Store.ExpireIfDue(container, entry))
-                {
-                    // Expiry is itself a delete without a version ID: it already left a marker (D2).
-                    markerAdded = true;
-                    entry = null;
-                }
-
-                if (entry != null && _Store.DeleteEntry(container, entry, MemoryRemovalReasonEnum.Deleted))
-                {
-                    result.Found = true;
-                    markerAdded = true;
-                    if (entry.Metadata.State == ExtentStateEnum.Noncurrent) result.Noncurrent = entry.ToExtent();
-                }
-
-                if (markerAdded)
-                {
-                    result.Marker = NewestMarker(container, key);
-                }
-                else if (alwaysMarker)
-                {
-                    result.Marker = _Store.AddDeleteMarker(container, key);
-                }
-
-                return result;
             }
         }
 
@@ -889,13 +953,98 @@ namespace PepperX.Core.Database.Memory.Implementations
 
         #region Private-Methods
 
+        // The body of a delete of a key that is its object's only name, with the key's stripe held.
+        private ExtentCurrentDeleteResult DeleteCurrentLocked(MemoryContainer container, string key, bool liveOnly, bool alwaysMarker, ObjectWriteCondition? condition, ExtentCurrentDeleteResult result)
+        {
+            MemoryEntry? entry = _Store.GetEntryIncludingExpired(container, key);
+            RequireCondition(entry, key, condition);
+            if (!container.IsVersioned())
+            {
+                if (entry == null) return result;
+                if (liveOnly && _Store.ExpireIfDue(container, entry)) return result;
+                return RemoveOrUnlink(container, entry, result);
+            }
+
+            bool markerAdded = false;
+            if (entry != null && liveOnly && _Store.ExpireIfDue(container, entry))
+            {
+                // Expiry is itself a delete without a version ID: it already left a marker (D2).
+                markerAdded = true;
+                entry = null;
+            }
+
+            if (entry != null && _Store.DeleteEntry(container, entry, MemoryRemovalReasonEnum.Deleted))
+            {
+                result.Found = true;
+                markerAdded = true;
+                if (entry.Metadata.State == ExtentStateEnum.Noncurrent) result.Noncurrent = entry.ToExtent();
+            }
+
+            if (markerAdded)
+            {
+                result.Marker = NewestMarker(container, key);
+            }
+            else if (alwaysMarker)
+            {
+                result.Marker = _Store.AddDeleteMarker(container, key);
+            }
+
+            return result;
+        }
+
+        // The body of a replace, with the key's stripe or the container's gate (write side) held.
+        private ExtentReplaceResult ReplaceLocked(MemoryContainer container, Extent newExtent, ObjectWriteCondition? condition)
+        {
+            // FP6.8: new content is a write. A metadata update rewrites the row with the content it has.
+            if (!newExtent.RewritesCurrentVersion) _Store.ShareModes?.Require(container.Id, newExtent.Key, FileShareAccessEnum.Write, ShareModeScope.Client);
+            ExtentReplaceResult result = new ExtentReplaceResult();
+            MemoryEntry? old = _Store.GetEntryIncludingExpired(container, newExtent.Key);
+
+            // S13.1: a conditional write commits only if the key's live current entry is still the one its condition
+            // was evaluated against (or there still is none), checked under the key's stripe lock.
+            RequireCondition(old, newExtent.Key, condition);
+            result.Replaced = old != null;
+            AssignIdentity(container, newExtent, old);
+            ResolveMemoryPieces(newExtent);
+
+            // A new extent marked RewritesCurrentVersion with the current version's ID rewrites that version in place (a metadata update
+            // keeps the version ID): the old entry is replaced outright, nothing becomes noncurrent.
+            bool sameVersion = container.IsVersioned()
+                && old != null
+                && !old.IsExpiredAt(_Store.Clock.UtcNow)
+                && newExtent.RewritesCurrentVersion
+                && String.Equals(old.Metadata.VersionId, newExtent.VersionId, StringComparison.Ordinal);
+            if (!container.IsVersioned() || sameVersion)
+            {
+                MemoryEntry entry = Insert(container, newExtent, old, sameVersion);
+                CopyBack(entry, newExtent);
+                ReleaseDataRecords(newExtent);
+                if (old != null) result.ReclaimedIds.Add(old.ExtentId);
+                return result;
+            }
+
+            // Versioned (V2, D10): the old value, string or structured, stays as a noncurrent version; a suspended
+            // container's null version is replaced outright.
+            MemoryEntry prepared = Prepare(newExtent);
+            if (old != null)
+            {
+                _Store.SupersedeEntry(container, old, true);
+                if (old.Metadata.State == ExtentStateEnum.Noncurrent) result.Noncurrent = old.ToExtent();
+            }
+
+            _Store.CommitEntry(container, prepared);
+            CopyBack(prepared, newExtent);
+            ReleaseDataRecords(newExtent);
+            return result;
+        }
+
         private Extent? ReadById(string id)
         {
             MemoryEntry? entry = _Store.GetEntryById(id);
             if (entry != null && !entry.Removed) return entry.ToExtent();
             MemoryVersion? version = _Store.GetVersionById(id);
             if (version != null && !version.Dropped) return VersionExtent(version);
-            return _Store.GetTombstone(id);
+            return _Store.GetTombstone(id) ?? _Store.Unlinked.GetRowById(id);
         }
 
         /// <summary>
@@ -913,7 +1062,7 @@ namespace PepperX.Core.Database.Memory.Implementations
         {
             Extent metadata = MemoryStore.CopyExtent(extent);
             metadata.State = ExtentStateEnum.Active;
-            long objectBytes = 0;
+            long objectBytes = metadata.MetadataObjectJson?.LongLength ?? 0;
             MemoryValue value;
             MemoryPayloadRecord record;
             if (extent.ValueType == ValueTypeEnum.String)
@@ -922,6 +1071,20 @@ namespace PepperX.Core.Database.Memory.Implementations
                 {
                     value = new MemoryStringValue(record);
                     objectBytes = record.ObjectBytes;
+                }
+                else if (metadata.ContentForm == ContentFormEnum.Inline)
+                {
+                    // FP4.1: content written through the file data path reads the same over RESP as over any protocol.
+                    byte[] inline = metadata.InlineContent ?? Array.Empty<byte>();
+                    MemoryPayload held = MemoryPayload.Adopt(inline);
+                    value = new MemoryStringValue(inline.LongLength, 0, inline.Length > 0 ? new MemoryPayload[] { held } : null, () => held);
+                }
+                else if (metadata.ContentForm == ContentFormEnum.Pieces)
+                {
+                    Extent pieces = metadata;
+                    // A hole takes no memory, and a piece keeps the whole payload it reads from: each payload is charged once, in full,
+                    // among the versions, links, and copies that hold it.
+                    value = new MemoryStringValue(extent.SizeBytes, pieces.StoredPieces?.Count ?? 0, MemoryStore.PayloadsOf(pieces.StoredPieces), () => Materialize(pieces));
                 }
                 else
                 {
@@ -933,12 +1096,86 @@ namespace PepperX.Core.Database.Memory.Implementations
                 value = EmptyValue(extent.ValueType);
             }
 
-            return _Store.PrepareEntry(metadata, value, objectBytes, 0);
+            MemoryEntry entry = _Store.PrepareEntry(metadata, value, objectBytes, 0);
+
+            // A piece list has no whole-object digest: its entity tag is its object ID and change counter (FP1.3), unless its
+            // writer set one to keep (FP2.5, FP2.6, FP2.7).
+            if (metadata.ContentForm == ContentFormEnum.Pieces && !extent.ExplicitEtag) metadata.Etag = Helpers.ContentEtag.For(metadata.ObjectId, entry.Version);
+            return entry;
+        }
+
+        // FP4.1: the bytes of a piece list, holes as zeros, for the engine's commands (RESP GET, GETRANGE, APPEND and the rest),
+        // which read a payload. Built on each use from the pieces' immutable payloads.
+        private static MemoryPayload Materialize(Extent extent)
+        {
+            if (extent.SizeBytes > Array.MaxLength) throw new InsufficientStorageException("Key '" + PepperX.Core.DataTypes.RedisKeyCodec.Display(extent.Key) + "' is too large to read as one value.");
+            byte[] bytes = new byte[extent.SizeBytes];
+            if (extent.StoredPieces != null)
+            {
+                foreach (ContentPiece piece in extent.StoredPieces)
+                {
+                    if (piece.MemorySource == null || piece.ObjectOffset >= bytes.LongLength) continue;
+                    long take = Math.Min(piece.Length, bytes.LongLength - piece.ObjectOffset);
+                    piece.MemorySource.Read(piece.ExtentOffset, bytes.AsSpan((int)piece.ObjectOffset, (int)take));
+                }
+            }
+            return MemoryPayload.Adopt(bytes);
+        }
+
+        // FP1.8: in memory a piece holds the immutable payload it reads, so no file needs keeping for it. The payload of a
+        // data extent written for the commit, or of the version a piece reads from, is taken before that record can go.
+        private void ResolveMemoryPieces(Extent extent)
+        {
+            if (extent.ContentForm != ContentFormEnum.Pieces || extent.CommitPieces == null) return;
+            List<ContentPiece> pieces = new List<ContentPiece>(extent.CommitPieces.Count);
+            foreach (ContentPiece piece in extent.CommitPieces)
+            {
+                ContentPiece resolved = piece.Clone();
+                if (resolved.MemorySource == null)
+                {
+                    MemoryPayload? payload = _Store.TryGetPayloadRecord(resolved.StorageLocation, out MemoryPayloadRecord record) ? record.Payload : EntryPayload(resolved.StorageLocation);
+                    if (payload == null)
+                        throw new ConcurrentModificationException("The bytes of a piece of key '" + PepperX.Core.DataTypes.RedisKeyCodec.Display(extent.Key) + "' are gone; retry the operation.");
+                    resolved.MemorySource = payload;
+                }
+                pieces.Add(resolved);
+            }
+            extent.StoredPieces = pieces;
+        }
+
+        // The payload of a value that has no record of its own: one a data type command wrote, or a hard link's other name. It
+        // lives in its entry, found by the extent ID in the location. The caller has checked, under the key's lock, that the
+        // version its pieces were made from is still current.
+        private MemoryPayload? EntryPayload(string location)
+        {
+            MemoryEntry? entry = _Store.GetReadableEntryById(location.Substring(location.LastIndexOf('/') + 1));
+            if (entry == null || !String.Equals(entry.Metadata.StorageLocation, location, StringComparison.Ordinal)) return null;
+            MemoryStringValue? text = entry.Value as MemoryStringValue;
+            return text == null || text.ContentBacked ? null : text.Payload;
+        }
+
+        // The data extents' bytes now belong to the version that holds them: their staged records go.
+        private void ReleaseDataRecords(Extent extent)
+        {
+            if (extent.CommitDataExtents == null) return;
+            foreach (Extent data in extent.CommitDataExtents) _Store.RemovePayloadRecord(data.StorageLocation);
+        }
+
+        // A new value of a key keeps the key's object ID and, unless its writer set them, the object's attributes and birth
+        // time (archive/FILE_PROTOCOLS_PLAN.md, "Identity", "Attributes"). Caller holds the key's stripe.
+        private void AssignIdentity(MemoryContainer container, Extent extent, MemoryEntry? old)
+        {
+            // As in Durable mode, the replaced value's attributes and birth time carry over even when the writer already knows the
+            // object ID (a content commit names it), so a range write keeps a chmod and the birth time.
+            if (old != null) extent.InheritFrom(old.Metadata);
+            if (extent.ObjectId > 0) return;
+            extent.ObjectId = _Store.ResolveObjectId(container, extent.Key);
         }
 
         private static void CopyBack(MemoryEntry entry, Extent extent)
         {
             extent.Version = entry.Version;
+            extent.ObjectId = entry.Metadata.ObjectId;
             extent.VersionId = entry.Metadata.VersionId;
             extent.VersionSequence = entry.Metadata.VersionSequence;
         }
@@ -1017,7 +1254,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             if (replacing != null)
             {
                 MemoryRemovalReasonEnum reason = replacing.IsExpiredAt(_Store.Clock.UtcNow) ? MemoryRemovalReasonEnum.Expired : MemoryRemovalReasonEnum.Deleted;
-                _Store.TombstoneEntry(container, replacing, reason);
+                _Store.TombstoneEntry(container, replacing, reason, true);
             }
 
             _Store.CommitEntry(container, entry, keepVersionId);
@@ -1128,7 +1365,8 @@ namespace PepperX.Core.Database.Memory.Implementations
         {
             foreach (MemoryEntry entry in Candidates(container, query, keyOrdered, out presorted))
             {
-                if (entry.Removed) continue;
+                // A key that a write is replacing at this moment is listed: its entry leaves the index only with the new one in place.
+                if (entry.Removed && !entry.Superseded) continue;
                 if (liveAt.HasValue && entry.IsExpiredAt(liveAt.Value)) continue;
                 if (filter.Matches(entry)) matched.Add(entry);
             }

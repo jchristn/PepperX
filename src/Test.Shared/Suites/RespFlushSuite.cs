@@ -202,11 +202,22 @@ namespace Test.Shared.Suites
             double[] oneSeen;
             double[] moreSeen;
             List<string> passSeen;
+
+            // The sweeper must not destroy the deleted rows before the test has measured beside them, however fast it is: a
+            // transaction that begins after the FLUSHDB holds them, and the sweeper leaves out rows that another session holds. It
+            // sees the old versions of those rows as gone, so it does not keep them in the way as the older transaction does.
+            await using NpgsqlConnection holder = await database.OpenConnectionAsync(token).ConfigureAwait(false);
+            await using NpgsqlTransaction held = await holder.BeginTransactionAsync(IsolationLevel.ReadCommitted, token).ConfigureAwait(false);
             await using (NpgsqlConnection older = await database.OpenConnectionAsync(token).ConfigureAwait(false))
             await using (NpgsqlTransaction open = await older.BeginTransactionAsync(IsolationLevel.RepeatableRead, token).ConfigureAwait(false))
             {
                 await using (NpgsqlCommand look = new NpgsqlCommand("SELECT count(*) FROM containers;", older, open)) await look.ExecuteScalarAsync(token).ConfigureAwait(false);
                 await OkAsync(client, "FLUSHDB").ConfigureAwait(false);
+                await using (NpgsqlCommand hold = new NpgsqlCommand("SELECT count(*) FROM (SELECT id FROM extents WHERE state = 'Deleting' AND object_key >= convert_to('seeded:', 'UTF8') FOR UPDATE) h;", holder, held))
+                {
+                    hold.CommandTimeout = 0;
+                    await hold.ExecuteScalarAsync(token).ConfigureAwait(false);
+                }
                 oneSeen = await FlushesAsync(1).ConfigureAwait(false);
                 moreSeen = await FlushesAsync(200).ConfigureAwait(false);
                 passSeen = await PassAsync(database, token).ConfigureAwait(false);
@@ -215,11 +226,12 @@ namespace Test.Shared.Suites
             double[] more = await FlushesAsync(200).ConfigureAwait(false);
             List<string> pass = await PassAsync(database, token).ConfigureAwait(false);
             long left = await DeletingAsync(server, token).ConfigureAwait(false);
+            await held.RollbackAsync(token).ConfigureAwait(false);
 
             Report("beside " + left + " deleted rows", one, more, pass);
             Report("while an older transaction sees them", oneSeen, moreSeen, passSeen);
 
-            // The sweeper goes on meanwhile, but the index keeps an entry for each of the 400000 rows, and those are what counts.
+            // The sweeper goes on meanwhile but leaves the held rows, and the index keeps an entry for each of the 400000 rows; those are what counts.
             Check.True(left > 100000, "rows left to destroy: " + left);
             Check.True(Pages(passSeen) > 50000, "pages of the deleted rows: " + Pages(passSeen));
 

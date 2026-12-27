@@ -13,7 +13,7 @@ namespace PepperX.Core.Memory
     /// <see cref="MemoryStore"/> under the key's stripe, which keeps the indexes and accounting exact; readers
     /// take a snapshot with <see cref="ToExtent"/>.
     /// </summary>
-    public sealed class MemoryEntry
+    public sealed class MemoryEntry : MemoryHolder
     {
         #region Public-Members
 
@@ -164,11 +164,11 @@ namespace PepperX.Core.Memory
         /// <summary>
         /// Total accounted bytes (what <c>MEMORY USAGE</c> reports).
         /// </summary>
-        public long AccountedBytes
+        public override long AccountedBytes
         {
             get
             {
-                return _BaseBytes + _ChargedValueBytes;
+                return _BaseBytes + _ChargedValueBytes + SharedBytes;
             }
         }
 
@@ -192,7 +192,7 @@ namespace PepperX.Core.Memory
         {
             get
             {
-                return _MetadataObject ?? (_Value as MemoryStringValue)?.Record?.Header?.Object;
+                return _MetadataObject ?? (_Value as MemoryStringValue)?.Record?.Header?.Object ?? Helpers.MetadataObjectCodec.Decode(_Metadata.MetadataObjectJson);
             }
             set
             {
@@ -216,7 +216,7 @@ namespace PepperX.Core.Memory
         #region Private-Members
 
         private readonly string _ContainerId;
-        private readonly string _Key;
+        private string _Key;
         private readonly Extent _Metadata;
         private MemoryValue _Value;
         private long _ExpiresAtMs = 0;
@@ -314,15 +314,22 @@ namespace PepperX.Core.Memory
                 VersionSequence = source.VersionSequence,
                 NoncurrentSinceUtc = source.NoncurrentSinceUtc,
                 Attributes = ObjectAttributes.CloneOrNull(source.Attributes),
+                ObjectId = source.ObjectId,
+                ContentForm = source.ContentForm,
+                InlineContent = source.InlineContent,
+                MetadataObjectJson = source.MetadataObjectJson,
+                Posix = PosixAttributes.CloneOrNull(source.Posix),
+                Manifested = source.Manifested,
+                StoredPieces = source.StoredPieces,
                 CreatedUtc = source.CreatedUtc,
                 LastUpdateUtc = source.LastUpdateUtc
             };
 
             // A string written by the data-type engine carries no stored checksums; its value computes them once,
             // on the first read that reports them (P9). Its stored ETag is kept: only a COPY of a multipart object sets
-            // one, and an in-place change clears it (S06).
+            // one, and an in-place change clears it (S06). A value over stored content (FP4.1) keeps the stored checksums.
             MemoryStringValue? text = value as MemoryStringValue;
-            if (text != null && text.Record == null && text.Payload != null)
+            if (text != null && text.Record == null && !text.ContentBacked && text.Payload != null)
             {
                 copy.SizeBytes = text.Length;
                 copy.Sha256 = text.Sha256;
@@ -348,6 +355,21 @@ namespace PepperX.Core.Memory
         #endregion
 
         #region Internal-Methods
+
+        /// <summary>
+        /// Give the entry a new key (archive/FILE_PROTOCOLS_PLAN.md FP3.12, a Memory rename in place). The caller holds the container's gate
+        /// on the write side, has taken the entry out of the container's key indexes, and puts it back under the new key.
+        /// </summary>
+        /// <param name="key">New key.</param>
+        /// <returns>The change in base bytes, which the caller charges.</returns>
+        internal long Rekey(string key)
+        {
+            long before = _BaseBytes;
+            _Key = key;
+            _Metadata.Key = key;
+            _BaseBytes = MemoryAccountant.EntryBaseBytes(_Key, _Metadata.LabelsIfAny, _Metadata.TagsIfAny, _MetadataObjectBytes, _Metadata.Attributes);
+            return _BaseBytes - before;
+        }
 
         internal void SetValue(MemoryValue value)
         {
@@ -395,6 +417,18 @@ namespace PepperX.Core.Memory
         }
 
         internal bool OwnsRecord { get; set; } = false;
+
+        /// <summary>
+        /// Another write is replacing this entry: it left the key's locks and counters, and its key stays in the index until the new
+        /// entry takes it, so a reader of names never misses the name (archive/FILE_PROTOCOLS_PLAN.md FP19.2).
+        /// </summary>
+        internal bool Superseded { get; set; } = false;
+
+        /// <inheritdoc />
+        internal override ValueTypeEnum HolderType => _Value.ValueType;
+
+        /// <inheritdoc />
+        internal override string HolderContainerId => _ContainerId;
 
         /// <summary>
         /// The entry was created by a write whose first event has not been published yet (it carries

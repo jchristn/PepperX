@@ -42,7 +42,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             "ObjectList", "ObjectEnumerate", "ObjectVersionList", "ObjectVersionEnumerate", "MultipartList", "MultipartListParts", "SearchIndexList"
         };
 
-        private const string _PreflightMethods = "GET, HEAD, PUT, POST, DELETE, OPTIONS";
+        private const string _PreflightMethods = "GET, HEAD, PUT, POST, PATCH, DELETE, OPTIONS";
 
         // The node's version headers stay readable from a browser even when a node does not expose them itself.
         private const string _ExposedHeaders = CorsPolicy.ExposedHeaders + ", x-pepperx-version-id, x-pepperx-delete-marker";
@@ -275,6 +275,14 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 string? changed = null;
                 parameters?.TryGetValue("id", out changed);
                 state.AcceptedAudit = StorageChanges.NodeRecord(context, scope.RequestType, changed);
+                if (FileHoldAudit.IsRelease(scope.RequestType))
+                {
+                    JsonObject? release;
+                    GatewayDecision? unread = Surface.ReadJson(gateway, state, context, out release);
+                    if (unread != null) return unread;
+                    state.AcceptedAudit = FileHoldAudit.Record(context, release!);
+                }
+
                 return Surface.Forward(state, context, CanonicalPath(route, gateway.Path, null), null, false);
             }
 
@@ -368,6 +376,13 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             else
             {
                 scopes.Add(scope);
+                if (String.Equals(scope.RequestType, OperationScopeMap.FileRenameRequestType, StringComparison.Ordinal))
+                {
+                    // FP6: a rename that replaces its target also removes that target, so it needs Object:Delete too.
+                    GatewayDecision? refusal = Surface.ReadJson(gateway, state, context, out body);
+                    if (refusal != null) return refusal;
+                    if (RestPayload.GetBool(body!, "Replace")) scopes.Add(OperationScopeMap.FileRenameReplace);
+                }
             }
 
             OperationScope? script = scripting == null ? null : RestScripts.ScopeOf(scopes);
@@ -455,7 +470,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
 
             string method = gateway.Method.ToUpperInvariant();
             if (method == "HEAD" || scope.RequestType == "ObjectRead") state.Mode = RestRewriteModeEnum.Headers;
-            else if (scope.IsPayloadDependent) state.Mode = RestRewriteModeEnum.ErrorsOnly;
+            else if (scope.IsPayloadDependent || scope.RequestType == OperationScopeMap.FileZipRequestType) state.Mode = RestRewriteModeEnum.ErrorsOnly;
             else state.Mode = RestRewriteModeEnum.Json;
 
             Stopwatch rewrite = Stopwatch.StartNew();

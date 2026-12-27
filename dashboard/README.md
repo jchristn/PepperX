@@ -3,7 +3,7 @@
 An administrative console for operating a PepperX controller in either mode (Durable or Memory):
 containers and objects with a viewer and editor for every data type, a command console, the Query
 Engine, backups, container snapshots and clones, cross-container metadata search, capacity, memory, and cluster health, request
-history, and an API explorer. Version 0.6.0, alpha.
+history, and an API explorer. Version 0.7.0, alpha.
 
 ```bash
 npm install
@@ -35,9 +35,10 @@ src/
   utils/
     api.js            ApiClient, the single point of backend access.
     snapshots.js      Snapshot helpers, and the route inventory of the Snapshots pages.
+    keyRenames.js     Renamed keys: links, the Home line and its dismissal, whether a container has any.
     analytics.js      Analytics tab keys, protocol colors, URL parsing, window arithmetic.
     analyticsMock.js  Dev-only mock of /v1.0/admin/analytics, also used by the tests.
-    navigation.js     Sections (Data, Node), their tabs, and the old URLs that redirect to them.
+    navigation.js     Sections (Data, Storage, File sharing, Node), their tabs, and the old URLs that redirect to them.
     valueTypes.js     Value types, envelopes, notification flags, geohashes, command replies.
     search.js         FT.SEARCH and FT.AGGREGATE builders.
     snippets.js       Client snippets for the Connect page.
@@ -53,6 +54,7 @@ src/
   components/         Shared UI. Built before the views, and used by all of them.
     values/           The value viewer per type, the envelope editor, the command console, and the Lua script editor.
     analytics/        Analytics tabs, toolbar, ChartFrame, and the SVG chart kit.
+    files/            The NFS export dialog and its folder picker.
     snapshots/        Container tabs, snapshot columns, and the snapshot, rollback, restore, clone, and schedule dialogs.
   views/              One file per route.
     analytics/        One lazily loaded panel per Analytics tab.
@@ -84,9 +86,10 @@ history) have a checkbox column with a select-all for the page, a bar with the c
 and "Clear selection", a confirmation that names the count, and a list of the rows that could not be
 deleted and why (they stay selected).
 
-**Related pages are tabs, not sidebar entries.** The sidebar has seven entries: Home, Data, Analytics,
-API Explorer, Cluster, Storage, and Controller. Data (`/data/<tab>`) holds Containers, Objects, Uploads, Search,
-Query, Backups, and Snapshots; Storage (`/storage/<tab>`) holds Overview, Volumes, Policies, Jobs, and Rebalance; Controller
+**Related pages are tabs, not sidebar entries.** The sidebar has eight entries: Home, Data, Analytics,
+API Explorer, Cluster, Storage, File sharing, and Controller. Data (`/data/<tab>`) holds Containers, Objects, Uploads, Search,
+Query, Backups, and Snapshots; Storage (`/storage/<tab>`) holds Overview, Volumes, Policies, Jobs, and Rebalance; File sharing
+(`/files/<tab>`) holds NFS exports, SMB shares, SMB accounts, Open files and locks, and Renamed keys; Controller
 (`/node/<tab>`) holds Capacity, Connect, and Settings. Each tab is a link with its own URL
 (`SectionTabs.jsx`), so back, forward, and bookmarks land on it; the section URL opens the first tab. The
 old top-level URLs (`/containers`, `/containers/:container`, `/capacity`, `/settings#analytics-settings`,
@@ -233,7 +236,7 @@ The controllers, the storage nodes, and the protection of stored data. The desig
 | `/storage/overview` | `StorageOverviewView` | `storage/health`, `storage/nodes`, `storage/policies`, `storage/orphans` | delete files without a record |
 | `/storage/volumes` | `VolumesView` | `storage/volumes` | drain, cancel drain, return to service, retire a volume |
 | `/storage/policies` (`?edit=ID`) | `PoliciesView` | `storage/policies` | create, edit, make default, delete, re-protect |
-| `/storage/jobs` (`?job=ID`) | `StorageJobsView` | `storage/jobs` | retry, cancel |
+| `/storage/jobs` (`?job=ID`) | `StorageJobsView` | `storage/jobs` | retry, cancel; links to `/jobs` |
 | `/storage/rebalance` | `RebalanceView` | `storage/rebalance/plans` | new dry run |
 | `/storage/rebalance/:id` | `RebalancePlanView` | the plan and its moves | execute, pause, resume, cancel, discard, retry |
 
@@ -249,6 +252,30 @@ the space left and used on disk, and Settings has the Storage nodes card.
   5 seconds while work is in progress and no dialog is open. Health that could not be loaded reads "Cannot
   tell", never healthy.
 - **Memory mode shows the same pages read-only**: no create buttons, and the menu entries say why they are off.
+
+---
+
+## Jobs
+
+`/jobs` (`JobsView`, FP3.10) shows every background job of every kind in one place: folder renames, deferred deletes,
+expiry sweeps, and the data protection kinds (repair, drain, re-protect, rebalance, file cleanup). It reads
+`/v1.0/admin/jobs` (list, with `kind`, `state`, and `container` filters and server paging), `/jobs/summary`,
+`/jobs/kinds`, `/jobs/schedules`, and `/jobs/liveness`; `?job=ID` opens one job (`/jobs/{id}`).
+
+- Summary: pending (queued, running, or failed), failed, and the lag, then the same per kind with units per second and
+  a totals row. A kind's name filters the list to it.
+- Jobs: kind, state, progress in units done of total (keys, objects, or extents), container, attempts, created.
+- Detail: progress in units and bytes, the payload as JSON, the lease owner (`OwnerNodeId`), lease epoch and expiry,
+  attempts and the next one, error and error code, schedule and parent job, and the timestamps. Cancel
+  (`/jobs/{id}/cancel`, after a confirmation) is enabled only when the job is `Cancellable`; Retry (`/jobs/{id}/retry`)
+  only when it is Failed. A data protection job links to its page under Storage jobs, which keeps the failed extents.
+- Schedules: on or off (a checkbox, `PUT /jobs/schedules/{id}` with `Enabled`), the timing (an interval in seconds
+  from 1 to 2,592,000 or a cron expression, never both), Reset to defaults when the schedule was changed, Run now
+  (`/jobs/schedules/{id}/run`), last result, last run, next run, runs, and failures.
+- Liveness: each loop's state, last tick, time since it, ticks, failures, and last error.
+
+Storage jobs and Jobs link to each other. Home lists failed jobs of every kind under Needs attention (from the job
+summary), with a link to `/jobs?state=Failed`; a controller without the jobs routes keeps the failed storage jobs line.
 
 ---
 
@@ -359,11 +386,60 @@ Undelete, which deletes the marker by its version ID. Delete markers offer no do
 its version ID answers 405. Capacity shows each container's noncurrent figures, and the backup form has
 "Include all versions". Strings live under `versioning.*`.
 
+## Renamed keys
+
+The keys the 0.7.0 upgrade renamed so every key is also a valid file path (F20, `design/files/UX.md` U13), from
+`GET /v1.0/admin/key-renames`. They show in three places:
+
+- **File sharing > Renamed keys** (`KeyRenamesView`, `/files/key-renames`): container, old key, new key, rule, and when,
+  filtered by container and rule (`?container=` and `?rule=`, so other pages can link to a filtered list), paged by
+  continuation token. **Download CSV** asks the same route with `Accept: text/csv` for every matching row. An old key that
+  was not text (not UTF-8, or with a NUL byte) is shown in its quoted form with a (Binary) badge. Row menu: Copy old key,
+  Copy new key, Open object (the Objects view at the new key), View JSON.
+- **A container's Renamed keys tab** (`/data/containers/:c/key-renames`, the same view with the container fixed), shown in
+  `ContainerTabs` only when that container has renames. A Memory controller is not asked: it has nothing to rename.
+- **Home**: a "Needs attention" line with the count of keys and containers and a link to the list, until dismissed. The
+  dismissal is kept per controller in local storage, with the count it was dismissed at, so more renames bring it back.
+
+Strings live under `keyRenames.*`.
+
+## Files
+
+A container as folders and files, the way NFS and SMB clients see it (`design/files/UX.md`). `ROUTES.md` lists what is
+built and where it differs from the design.
+
+- **The Files tab** (`FilesView`, `/data/containers/:c/files?path=`): one folder at a time, 200 entries a page, with a
+  filter on the start of the name. Upload files and folders (also by drop), download, new folder, rename, move, delete,
+  and details with owner and permissions. `pathBase64=` names a path that is not text.
+- **Names are used exactly as stored.** Nothing trims them; a space at either end is drawn as a box. Every change names
+  its entry by the folder's object ID and the listed name, and a delete says which kind it expects, so it never follows a
+  path that changed hands. `utils/files.js` holds these rules.
+- **Deleting a folder** counts what is in it first and says so. Above 1,000 entries it asks for the name. The server
+  removes only empty folders, so the browser goes through them and can be stopped.
+- **New container** has a Files section (`utils/containerFiles.js`): chunk size, whether names differ by case, and the
+  owner and permissions of new files. They cannot be changed later.
+- **Connect** has an NFS card and an SMB card. `utils/nfsSnippets.js` and `utils/smbSnippets.js` build the commands from
+  the listener settings. A block must work when it is pasted as it is; `qa/mount.mjs` pastes them into a real client.
+
+Strings live under `files.*`, `permissions.*`, and `filesSettings.*`.
+
+## Open files and locks
+
+File sharing > Open files and locks (`FileHoldsView`, `/files/open-files`): what NFS and SMB clients have open and the byte
+ranges they lock (`GET /v1.0/admin/files/holds`), filtered by `?kind=`, `?protocol=`, and `?container=`. Release takes one,
+or everything a client holds, away from a client that is gone (`POST .../holds/release`). The dialog says that nothing
+checks that it is gone and what the client notices, and then shows what was released, is pending, or failed. SMB clients
+before 2.1 share an ID of zeros, so theirs are released one by one.
+
+`components/files/FileHolds.jsx`, `ReleaseHoldsDialog.jsx`, and `utils/fileHolds.js` are the same files in Warden's
+dashboard. Strings live under `fileHolds.*`.
+
 ## Snapshots, clones, and lineage
 
 Container snapshots (`archive/SNAPSHOTS_AND_CLONES_PLAN.md` SN12). Which page calls which route is listed at the top of
 `utils/snapshots.js`. A container's pages have their own tabs under the header (`components/snapshots/ContainerTabs.jsx`):
-Objects (`/data/containers/:c`), Snapshots (`.../snapshots`), and Lineage (`.../lineage`); the Containers row menu opens
+Objects (`/data/containers/:c`), Snapshots (`.../snapshots`), Lineage (`.../lineage`), and, when there are any, Renamed keys
+(`.../key-renames`, see [Renamed keys](#renamed-keys)); the Containers row menu opens
 the last two, and its Create snapshot and Create clone open the dialogs of the Snapshots tab where it is.
 
 - **Snapshots tab** (`ContainerSnapshotsView`): the space split from `snapshot-space` (live, held only by snapshots,

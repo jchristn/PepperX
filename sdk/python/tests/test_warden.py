@@ -20,19 +20,45 @@ from pepperx import (
     PepperXError,
     WardenAuditEventType,
     WardenAuditQuery,
+    WardenAuditRecord,
     WardenAuthMode,
+    WardenAuthScheme,
+    WardenClientCertificate,
+    WardenClientCertificateRequest,
+    WardenCredential,
     WardenCredentialRequest,
+    WardenCredentialSecret,
     WardenEnumerationOrder,
     WardenEnumerationQuery,
     WardenError,
+    WardenFileAuthMode,
+    WardenFilesSettings,
+    WardenKerberosFlavor,
+    WardenKerberosKeytabEntry,
+    WardenKerberosPrincipalMap,
+    WardenKerberosPrincipalMapRequest,
+    WardenKerberosRealm,
+    WardenKerberosRealmRequest,
     WardenManagementClient,
+    WardenNfsAuthMethod,
+    WardenNfsListenerSettings,
+    WardenNfsTenantSettings,
+    WardenNfsTenantSettingsRequest,
+    WardenPrincipalMappingRule,
     WardenPrincipalType,
     WardenProtectionPolicyPublicationRequest,
     WardenProtocol,
+    WardenProxyProtocolSettings,
     WardenPublicationScope,
     WardenRequestHistoryQuery,
     WardenResourceType,
     WardenS3ProtocolSettings,
+    WardenSmbAuthMethod,
+    WardenSmbEncryption,
+    WardenSmbListenerSettings,
+    WardenSmbTenantSettingsRequest,
+    WardenTenantFileProtocols,
+    WardenTenantFileProtocolsRequest,
     WardenTenantNukeResult,
     WardenUser,
     WardenUserRequest,
@@ -499,3 +525,539 @@ def test_protection_policies_are_published_and_listed() -> None:
             warden.policy_publication("")
     path = "/v1.0/protection-policies/pol_1/publication"
     assert seen[:2] == [("PUT", path, {"scope": "tenants", "tenantIds": ["ten_a"]}), ("GET", path, None)]
+
+
+# ------------------------------------------------------------------------------------ NFS through Warden (FP9)
+
+
+def nfs_routes(request: httpx.Request) -> httpx.Response:
+    """Answers the FP9 routes with canned records."""
+    path = request.url.path
+    if path.endswith("/file-protocols"):
+        return httpx.Response(200, json=FILE_PROTOCOLS)
+    if "/certificates" in path:
+        if path.endswith("/enumerate") or (request.method == "GET" and path.endswith("/certificates")):
+            return httpx.Response(200, json=page_json([CERTIFICATE], None, True))
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(201 if path.endswith("/certificates") else 200, json=CERTIFICATE)
+    if "/principals" in path:
+        if path.endswith("/enumerate") or (request.method == "GET" and path.endswith("/principals")):
+            return httpx.Response(200, json=page_json([PRINCIPAL], None, True))
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(201 if path.endswith("/principals") else 200, json=PRINCIPAL)
+    if path.endswith("/keytab"):
+        return httpx.Response(204) if request.method == "DELETE" else httpx.Response(200, json=REALM)
+    if "/kerberos-realms" in path:
+        if path.endswith("/enumerate") or (request.method == "GET" and path.endswith("/kerberos-realms")):
+            return httpx.Response(200, json=page_json([REALM], None, True))
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(201 if path.endswith("/kerberos-realms") else 200, json=REALM)
+    return httpx.Response(404, json={"error": "NotFound", "message": "No route."})
+
+
+FILE_PROTOCOLS: dict[str, Any] = {
+    "tenantId": "ten_a",
+    "nfs": {
+        "enabled": True,
+        "tls": "allowed",
+        "kerberos": "required",
+        "kerberosMinimumFlavor": "krb5i",
+        "kerberosFlavors": ["krb5i", "krb5p"],
+    },
+    "system": {
+        "nfsListening": True,
+        "allowedNfsMethods": ["tls", "kerberos"],
+        "nfsHostnames": ["nfs.example"],
+        "nfsPort": 2049,
+    },
+    "createdUtc": "2026-01-02T03:04:05.000000Z",
+    "lastUpdateUtc": "2026-01-02T03:04:06.000000Z",
+}
+
+CERTIFICATE: dict[str, Any] = {
+    "id": "ccr_1",
+    "tenantId": "ten_a",
+    "credentialId": "crd_1",
+    "userId": "usr_1",
+    "name": "laptop",
+    "thumbprint": "ab" * 32,
+    "subject": "CN=laptop",
+    "issuer": "CN=ca",
+    "serialNumber": "01",
+    "notBeforeUtc": "2026-01-01T00:00:00.000000Z",
+    "notAfterUtc": "2027-01-01T00:00:00.000000Z",
+    "certificatePem": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n",
+    "active": True,
+    "lastUsedUtc": None,
+    "createdUtc": "2026-01-02T00:00:00.000000Z",
+    "lastUpdateUtc": "2026-01-02T00:00:00.000000Z",
+}
+
+REALM: dict[str, Any] = {
+    "id": "krb_1",
+    "tenantId": "ten_a",
+    "realm": "CORP.EXAMPLE",
+    "kdcs": ["kdc1.corp.example"],
+    "mappingRule": "nameAtDomain",
+    "mappingDomain": "corp.example",
+    "hasKeytab": True,
+    "keytabEntries": [
+        {
+            "principal": "nfs/nfs.example@CORP.EXAMPLE",
+            "keyVersion": 3,
+            "encryptionType": 18,
+            "encryptionTypeName": "aes256-cts-hmac-sha1-96",
+            "supported": True,
+        }
+    ],
+    "keytabUploadedUtc": "2026-01-03T00:00:00.000000Z",
+    "active": True,
+    "createdUtc": "2026-01-02T00:00:00.000000Z",
+    "lastUpdateUtc": "2026-01-03T00:00:00.000000Z",
+}
+
+PRINCIPAL: dict[str, Any] = {
+    "id": "kpm_1",
+    "tenantId": "ten_a",
+    "realmId": "krb_1",
+    "principal": "alice",
+    "userId": "usr_1",
+    "createdUtc": "2026-01-02T00:00:00.000000Z",
+    "lastUpdateUtc": "2026-01-02T00:00:00.000000Z",
+}
+
+
+def test_file_protocols_read_and_update() -> None:
+    client, recorder = sync_client(nfs_routes, api_key="k")
+    settings = client.tenant("ten_a").file_protocols.get()
+    assert recorder.requests[-1].method == "GET"
+    assert recorder.requests[-1].url.path == "/v1.0/tenants/ten_a/file-protocols"
+    assert isinstance(settings, WardenTenantFileProtocols) and settings.tenant_id == "ten_a"
+    nfs = settings.nfs
+    assert nfs.enabled and nfs.tls == WardenFileAuthMode.ALLOWED and nfs.kerberos == WardenFileAuthMode.REQUIRED
+    assert nfs.kerberos_minimum_flavor == WardenKerberosFlavor.KRB5I
+    assert nfs.kerberos_flavors == [WardenKerberosFlavor.KRB5I, WardenKerberosFlavor.KRB5P]
+    assert settings.system is not None and settings.system.nfs_listening and settings.system.nfs_port == 2049
+    assert settings.system.allowed_nfs_methods == [WardenNfsAuthMethod.TLS, WardenNfsAuthMethod.KERBEROS]
+    assert settings.system.nfs_hostnames == ["nfs.example"]
+    assert settings.created_utc == datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+
+    request = WardenTenantFileProtocolsRequest(
+        nfs=WardenNfsTenantSettingsRequest(
+            enabled=True, kerberos=WardenFileAuthMode.ALLOWED, kerberos_minimum_flavor=WardenKerberosFlavor.KRB5P
+        )
+    )
+    client.tenant("ten_a").file_protocols.update(request)
+    assert recorder.requests[-1].method == "PUT"
+    assert recorder.requests[-1].url.path == "/v1.0/tenants/ten_a/file-protocols"
+    assert recorder.body() == {"nfs": {"enabled": True, "kerberos": "allowed", "kerberosMinimumFlavor": "krb5p"}}
+    assert WardenTenantFileProtocolsRequest().to_wire() == {}
+    assert WardenNfsTenantSettingsRequest(tls="required").to_wire() == {"tls": "required"}
+
+
+def connect_routes(request: httpx.Request) -> httpx.Response:
+    if request.url.path.endswith("/connect"):
+        nfs = {"enabled": True, "listening": True, "tls": "required", "kerberosFlavors": ["krb5p"], "port": 2049}
+        smb = {"enabled": True, "accessKey": True, "encryption": "required", "hostnames": ["f.example"], "port": 445}
+        return httpx.Response(200, json={"tenantId": "ten_a", "nfs": nfs, "smb": {**smb, "minDialect": "3.0"}})
+    access = {"nfs": True, "smb": False, "readOnly": True}
+    return httpx.Response(200, json={"id": "con_1", "name": "media", "fileAccess": access})
+
+
+def test_connect_and_container_file_access() -> None:
+    client, recorder = sync_client(connect_routes, api_key="k")
+    connect = client.tenant("ten_a").file_protocols.get_connect()
+    assert recorder.requests[-1].url.path == "/v1.0/tenants/ten_a/file-protocols/connect"
+    assert connect.nfs.enabled and connect.nfs.listening and connect.nfs.tls == WardenFileAuthMode.REQUIRED
+    assert connect.nfs.kerberos == WardenFileAuthMode.OFF
+    assert connect.nfs.kerberos_flavors == [WardenKerberosFlavor.KRB5P]
+    assert connect.smb.access_key and not connect.smb.password and connect.smb.encryption == "required"
+    assert (connect.smb.hostnames, connect.smb.port, connect.smb.min_dialect) == (["f.example"], 445, "3.0")
+
+    changed = client.tenant("ten_a").containers.set_file_access("con_1", smb=False, read_only=True)
+    assert (recorder.requests[-1].method, recorder.body()) == ("PUT", {"smb": False, "readOnly": True})
+    assert recorder.requests[-1].url.path == "/v1.0/tenants/ten_a/containers/con_1/file-access"
+    access = changed.file_access
+    assert access is not None and access.nfs and not access.smb and access.read_only
+
+
+async def test_async_connect_and_container_file_access() -> None:
+    recorder = Recorder(connect_routes)
+    client = AsyncWardenManagementClient("http://127.0.0.1:9000", api_key="k")
+    await client._http.aclose()
+    client._http = httpx.AsyncClient(base_url=client.base_url, transport=httpx.MockTransport(recorder))
+    assert (await client.tenant("ten_a").file_protocols.get_connect()).smb.port == 445
+    await client.tenant("ten_a").containers.set_file_access("con_1", nfs=False)
+    assert recorder.body() == {"nfs": False}
+    await client.close()
+
+
+def test_file_protocols_defaults_and_unknown_values() -> None:
+    empty = WardenTenantFileProtocols.from_wire({"tenantId": "ten_b"})
+    assert empty.nfs.enabled is False and empty.nfs.tls == WardenFileAuthMode.OFF and empty.system is None
+    assert empty.nfs.kerberos_minimum_flavor == WardenKerberosFlavor.KRB5 and empty.nfs.kerberos_flavors == []
+    odd = WardenNfsTenantSettings.from_wire({"tls": "Required", "kerberos": "someday"})
+    assert odd.tls == WardenFileAuthMode.REQUIRED and odd.kerberos == "someday"
+
+
+def smb_routes(request: httpx.Request) -> httpx.Response:
+    """Answers the FP10 routes with canned records."""
+    if request.url.path.endswith("/smb-password"):
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(200, json={"id": "usr 1", "smbPasswordSetUtc": "2026-01-02T03:04:05Z"})
+    if request.url.path.endswith("/file-protocols"):
+        return httpx.Response(200, json=SMB_PROTOCOLS)
+    if request.method == "GET":
+        smb = {"enabled": True, "port": 445, "minDialect": "3.0", "serverHostnames": ["files.example"]}
+        smb["proxyProtocol"] = {"enabled": True, "trustedProxies": ["10.0.0.0/8"]}
+        return httpx.Response(200, json={"files": {"allowedSmbMethods": ["password"]}, "dataPlane": {"smb": smb}})
+    return httpx.Response(200, json={"settings": {}, "restartRequired": ["DataPlane.Smb.Port"], "persisted": True})
+
+
+SMB_PROTOCOLS: dict[str, Any] = {
+    "tenantId": "ten_a",
+    "smb": {"enabled": True, "accessKey": True, "password": False, "kerberos": False, "encryption": "preferred"},
+    "system": {
+        "smbListening": True,
+        "allowedSmbMethods": ["accessKey", "password", "kerberos"],
+        "smbKerberosAvailable": True,
+        "smbHostnames": ["files.example"],
+        "smbPort": 445,
+        "smbMinDialect": "2.0.2",
+    },
+}
+
+
+def test_smb_file_protocols() -> None:
+    client, recorder = sync_client(smb_routes, api_key="k")
+    settings = client.tenant("ten_a").file_protocols.get()
+    assert settings.smb.enabled and settings.smb.access_key and not settings.smb.password
+    assert settings.smb.encryption == WardenSmbEncryption.PREFERRED
+    assert settings.system is not None and settings.system.smb_listening and settings.system.smb_port == 445
+    assert settings.system.allowed_smb_methods == [WardenSmbAuthMethod.ACCESS_KEY, WardenSmbAuthMethod.PASSWORD, WardenSmbAuthMethod.KERBEROS]
+    assert settings.system.smb_kerberos_available
+    assert settings.system.smb_min_dialect == "2.0.2" and settings.system.smb_hostnames == ["files.example"]
+    change = WardenSmbTenantSettingsRequest(password=True, encryption=WardenSmbEncryption.REQUIRED)
+    client.tenant("ten_a").file_protocols.update(WardenTenantFileProtocolsRequest(smb=change))
+    assert recorder.body() == {"smb": {"password": True, "encryption": "required"}}
+    empty = WardenTenantFileProtocols.from_wire({"tenantId": "ten_b"})
+    assert not empty.smb.enabled and empty.smb.encryption == WardenSmbEncryption.PREFERRED
+
+
+def test_smb_password() -> None:
+    client, recorder = sync_client(smb_routes, api_key="k")
+    user = client.tenant("ten_a").users.set_smb_password("usr 1", "an smb password")
+    assert recorder.requests[-1].method == "PUT"
+    assert recorder.requests[-1].url.raw_path == b"/v1.0/tenants/ten_a/users/usr%201/smb-password"
+    assert recorder.body() == {"password": "an smb password"}
+    assert user.smb_password_set_utc == datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    client.tenant("ten_a").users.remove_smb_password("usr 1")
+    assert recorder.requests[-1].method == "DELETE"
+    with pytest.raises(ValueError):
+        client.tenant("ten_a").users.set_smb_password("usr 1", "")
+
+
+def test_smb_settings() -> None:
+    client, recorder = sync_client(smb_routes, api_key="k")
+    assert client.get_files_settings().allowed_smb_methods == [WardenSmbAuthMethod.PASSWORD]
+    smb = client.get_smb_settings()
+    assert isinstance(smb, WardenSmbListenerSettings)
+    assert smb.enabled and smb.port == 445 and smb.min_dialect == "3.0" and smb.server_hostnames == ["files.example"]
+    assert smb.proxy_protocol is not None and smb.proxy_protocol.trusted_proxies == ["10.0.0.0/8"]
+    change = WardenSmbListenerSettings(min_dialect="3.1.1", proxy_protocol=WardenProxyProtocolSettings(enabled=True))
+    client.update_smb_settings(change)
+    assert recorder.body() == {"dataPlane": {"smb": {"minDialect": "3.1.1", "proxyProtocol": {"enabled": True}}}}
+
+
+def test_fp10_enum_members() -> None:
+    assert WardenProtocol("Smb") == WardenProtocol.SMB
+    assert WardenAuthScheme("ntlmAccessKey") == WardenAuthScheme.NTLM_ACCESS_KEY
+    assert WardenAuthScheme("ntlmSmbPassword") == WardenAuthScheme.NTLM_SMB_PASSWORD
+    assert WardenAuditEventType("smbPasswordSet") == WardenAuditEventType.SMB_PASSWORD_SET
+    assert WardenAuditEventType("smbPasswordRemoved") == WardenAuditEventType.SMB_PASSWORD_REMOVED
+    assert WardenAuditQuery(protocol=WardenProtocol.SMB).to_params() == {"protocol": "Smb"}
+
+
+def test_client_certificates_on_a_credential() -> None:
+    client, recorder = sync_client(nfs_routes, api_key="k")
+    certificates = client.tenant("ten_a").credentials.certificates("crd_1")
+    base = "/v1.0/tenants/ten_a/credentials/crd_1/certificates"
+    assert recorder.requests == []
+
+    page = certificates.list(WardenEnumerationQuery(max_results=5))
+    assert (recorder.requests[-1].method, recorder.requests[-1].url.path) == ("GET", base)
+    assert recorder.requests[-1].url.params["maxResults"] == "5"
+    cert = page.objects[0]
+    assert isinstance(cert, WardenClientCertificate) and cert.id == "ccr_1" and cert.thumbprint == "ab" * 32
+    assert cert.not_after_utc == datetime(2027, 1, 1, tzinfo=timezone.utc) and cert.last_used_utc is None
+    assert cert.credential_id == "crd_1" and cert.user_id == "usr_1" and cert.subject == "CN=laptop"
+
+    certificates.enumerate()
+    assert (recorder.requests[-1].method, recorder.requests[-1].url.path) == ("POST", base + "/enumerate")
+    assert [c.id for c in certificates.all()] == ["ccr_1"]
+
+    pem = CERTIFICATE["certificatePem"]
+    created = certificates.create(WardenClientCertificateRequest(name="laptop", certificate_pem=pem))
+    assert created.name == "laptop"
+    assert (recorder.requests[-1].method, recorder.requests[-1].url.path) == ("PUT", base)
+    assert recorder.body() == {"name": "laptop", "certificatePem": pem}
+
+    certificates.read("ccr_1")
+    assert (recorder.requests[-1].method, recorder.requests[-1].url.path) == ("GET", base + "/ccr_1")
+    certificates.update("ccr_1", WardenClientCertificateRequest(active=False))
+    assert (recorder.requests[-1].method, recorder.requests[-1].url.path) == ("PUT", base + "/ccr_1")
+    assert recorder.body() == {"active": False}
+    certificates.delete("ccr_1")
+    assert (recorder.requests[-1].method, recorder.requests[-1].url.path) == ("DELETE", base + "/ccr_1")
+    with pytest.raises(ValueError):
+        client.tenant("ten_a").credentials.certificates("")
+
+
+def test_kerberos_realms_keytabs_and_principals() -> None:
+    client, recorder = sync_client(nfs_routes, api_key="k")
+    realms = client.tenant("ten_a").kerberos_realms
+    base = "/v1.0/tenants/ten_a/kerberos-realms"
+
+    created = realms.create(
+        WardenKerberosRealmRequest(
+            realm="CORP.EXAMPLE",
+            kdcs=["kdc1.corp.example"],
+            mapping_rule=WardenPrincipalMappingRule.NAME_AT_DOMAIN,
+            mapping_domain="corp.example",
+        )
+    )
+    assert (recorder.requests[-1].method, recorder.requests[-1].url.path) == ("PUT", base)
+    assert recorder.body() == {
+        "realm": "CORP.EXAMPLE",
+        "kdcs": ["kdc1.corp.example"],
+        "mappingRule": "nameAtDomain",
+        "mappingDomain": "corp.example",
+    }
+    assert isinstance(created, WardenKerberosRealm) and created.realm == "CORP.EXAMPLE" and created.has_keytab
+    assert created.mapping_rule == WardenPrincipalMappingRule.NAME_AT_DOMAIN
+    entry = created.keytab_entries[0]
+    assert isinstance(entry, WardenKerberosKeytabEntry)
+    assert (entry.principal, entry.key_version, entry.encryption_type, entry.supported) == (
+        "nfs/nfs.example@CORP.EXAMPLE",
+        3,
+        18,
+        True,
+    )
+    assert created.keytab_uploaded_utc == datetime(2026, 1, 3, tzinfo=timezone.utc)
+
+    realms.list()
+    assert (recorder.requests[-1].method, recorder.requests[-1].url.path) == ("GET", base)
+    realms.enumerate()
+    assert (recorder.requests[-1].method, recorder.requests[-1].url.path) == ("POST", base + "/enumerate")
+    assert [r.id for r in realms.all()] == ["krb_1"]
+    realms.read("krb_1")
+    assert (recorder.requests[-1].method, recorder.requests[-1].url.path) == ("GET", base + "/krb_1")
+    realms.update("krb_1", WardenKerberosRealmRequest(active=False, kdcs=[]))
+    assert (recorder.requests[-1].method, recorder.requests[-1].url.path) == ("PUT", base + "/krb_1")
+    assert recorder.body() == {"kdcs": [], "active": False}
+
+    keytab = bytes([5, 2, 0, 0, 0, 255])
+    realms.upload_keytab("krb_1", keytab)
+    assert (recorder.requests[-1].method, recorder.requests[-1].url.path) == ("PUT", base + "/krb_1/keytab")
+    assert recorder.body() == {"keytabBase64": "BQIAAAD/"}
+    realms.upload_keytab_base64("krb_1", "BQI=")
+    assert recorder.body() == {"keytabBase64": "BQI="}
+    with pytest.raises(ValueError):
+        realms.upload_keytab("krb_1", b"")
+    realms.remove_keytab("krb_1")
+    assert (recorder.requests[-1].method, recorder.requests[-1].url.path) == ("DELETE", base + "/krb_1/keytab")
+
+    principals = realms.principals("krb_1")
+    pbase = base + "/krb_1/principals"
+    mapped = principals.create(WardenKerberosPrincipalMapRequest(principal="alice", user_id="usr_1"))
+    assert (recorder.requests[-1].method, recorder.requests[-1].url.path) == ("PUT", pbase)
+    assert recorder.body() == {"principal": "alice", "userId": "usr_1"}
+    assert isinstance(mapped, WardenKerberosPrincipalMap) and mapped.realm_id == "krb_1"
+    assert principals.list().objects[0].principal == "alice"
+    assert (recorder.requests[-1].method, recorder.requests[-1].url.path) == ("GET", pbase)
+    principals.enumerate()
+    assert recorder.requests[-1].url.path == pbase + "/enumerate"
+    assert [p.id for p in principals.all()] == ["kpm_1"]
+    principals.read("kpm_1")
+    assert (recorder.requests[-1].method, recorder.requests[-1].url.path) == ("GET", pbase + "/kpm_1")
+    principals.delete("kpm_1")
+    assert (recorder.requests[-1].method, recorder.requests[-1].url.path) == ("DELETE", pbase + "/kpm_1")
+    assert not hasattr(principals, "update")
+
+    realms.delete("krb_1")
+    assert (recorder.requests[-1].method, recorder.requests[-1].url.path) == ("DELETE", base + "/krb_1")
+
+
+async def test_async_nfs_management() -> None:
+    recorder = Recorder(nfs_routes)
+    client = AsyncWardenManagementClient("http://127.0.0.1:9000", api_key="k")
+    await client._http.aclose()
+    client._http = httpx.AsyncClient(base_url=client.base_url, transport=httpx.MockTransport(recorder))
+    scope = client.tenant("ten_a")
+    assert (await scope.file_protocols.get()).nfs.kerberos == WardenFileAuthMode.REQUIRED
+    await scope.file_protocols.update(
+        WardenTenantFileProtocolsRequest(nfs=WardenNfsTenantSettingsRequest(enabled=False))
+    )
+    assert recorder.body() == {"nfs": {"enabled": False}}
+
+    certificates = scope.credentials.certificates("crd_1")
+    assert [c.id async for c in certificates.all()] == ["ccr_1"]
+    await certificates.create(WardenClientCertificateRequest(certificate_pem="pem"))
+    assert recorder.requests[-1].url.path == "/v1.0/tenants/ten_a/credentials/crd_1/certificates"
+    await certificates.delete("ccr_1")
+    assert recorder.requests[-1].method == "DELETE"
+
+    realm = await scope.kerberos_realms.upload_keytab("krb_1", b"\x05\x02")
+    assert realm.has_keytab and recorder.body() == {"keytabBase64": "BQI="}
+    await scope.kerberos_realms.remove_keytab("krb_1")
+    assert recorder.requests[-1].url.path == "/v1.0/tenants/ten_a/kerberos-realms/krb_1/keytab"
+    principals = scope.kerberos_realms.principals("krb_1")
+    assert (await principals.create(WardenKerberosPrincipalMapRequest(principal="bob", user_id="usr_2"))).id == "kpm_1"
+    assert [p.principal async for p in principals.all()] == ["alice"]
+    await principals.delete("kpm_1")
+    assert recorder.requests[-1].url.path == "/v1.0/tenants/ten_a/kerberos-realms/krb_1/principals/kpm_1"
+    await client.close()
+
+
+def test_posix_ids_on_users_and_credentials() -> None:
+    user = WardenUser.from_wire({"id": "usr_1", "posixUid": 100000, "posixGid": 100000})
+    assert (user.posix_uid, user.posix_gid) == (100000, 100000)
+    assert WardenUser.from_wire({"id": "usr_2", "posixUid": None}).posix_uid is None
+    credential = WardenCredential.from_wire({"id": "crd_1", "posixUid": 100001, "posixGid": 100000})
+    assert (credential.posix_uid, credential.posix_gid) == (100001, 100000)
+    secret = WardenCredentialSecret.from_wire({"credential": {"id": "crd_1", "posixUid": 5000}, "secretKey": "s"})
+    assert secret.credential.posix_uid == 5000
+    assert WardenUserRequest(posix_uid=5000, posix_gid=5001).to_wire() == {"posixUid": 5000, "posixGid": 5001}
+    assert WardenCredentialRequest(user_id="usr_1", posix_gid=5001).to_wire() == {"userId": "usr_1", "posixGid": 5001}
+    assert "posixUid" not in WardenUserRequest(email="a@x.test").to_wire()
+
+
+def test_fp9_enum_members() -> None:
+    assert WardenProtocol("nfs") == WardenProtocol.NFS
+    assert WardenAuthScheme("clientCertificate") == WardenAuthScheme.CLIENT_CERTIFICATE
+    assert WardenAuthScheme("Kerberos") == WardenAuthScheme.KERBEROS
+    names = [
+        "fileProtocolsUpdated",
+        "fileHoldsReleased",
+        "clientCertificateRegistered",
+        "clientCertificateUpdated",
+        "clientCertificateRemoved",
+        "kerberosRealmCreated",
+        "kerberosRealmUpdated",
+        "kerberosRealmDeleted",
+        "kerberosKeytabUploaded",
+        "kerberosKeytabRemoved",
+        "kerberosPrincipalMapped",
+        "kerberosPrincipalUnmapped",
+        "posixIdsChanged",
+        "containerFileAccessUpdated",
+    ]
+    assert [WardenAuditEventType(n).value for n in names] == names
+    record = WardenAuditRecord.from_wire(
+        {"eventType": "kerberosKeytabUploaded", "protocol": "nfs", "authScheme": "kerberos"}
+    )
+    assert record.event_type == WardenAuditEventType.KERBEROS_KEYTAB_UPLOADED
+    assert record.protocol == WardenProtocol.NFS and record.auth_scheme == WardenAuthScheme.KERBEROS
+    assert WardenAuditQuery(protocol=WardenProtocol.NFS).to_params() == {"protocol": "Nfs"}
+    assert [m.value for m in WardenPrincipalMappingRule] == ["explicit", "principalAsEmail", "nameAtDomain"]
+
+
+NFS_SETTINGS: dict[str, Any] = {
+    "files": {
+        "allowedNfsMethods": ["tls", "kerberos"],
+        "enforceModeBits": False,
+        "posixIdFirst": 100000,
+        "posixIdLast": 2147483646,
+    },
+    "dataPlane": {
+        "nfs": {
+            "enabled": True,
+            "hostname": "*",
+            "serverHostnames": ["nfs.example"],
+            "port": 2049,
+            "mountPort": 20048,
+            "lockManagerPort": 32803,
+            "rpcBindPort": 111,
+            "nsmPort": 662,
+            "enableNsmUdp": True,
+            "enableV3": True,
+            "enableV40": True,
+            "enableV41": True,
+            "enableV42": True,
+            "pemCertificateFile": None,
+            "pemPrivateKeyFile": None,
+            "clientCaPemFile": None,
+            "requireTls": False,
+            "maxConnections": 1024,
+            "maxIoBytes": 1048576,
+            "attributeCacheMs": 1000,
+            "nodeTimeoutMs": 30000,
+            "nodeConnections": 64,
+            "lockClientTimeoutSeconds": 600,
+            "snapshotDirectory": False,
+            "proxyProtocol": {"enabled": False, "trustedProxies": [], "headerTimeoutMs": 5000},
+        }
+    },
+}
+
+
+def nfs_settings_handler(request: httpx.Request) -> httpx.Response:
+    if request.method == "GET":
+        return httpx.Response(200, json=NFS_SETTINGS)
+    return httpx.Response(
+        200,
+        json={
+            "settings": NFS_SETTINGS,
+            "appliedLive": [],
+            "restartRequired": ["DataPlane.Nfs.Port"],
+            "persisted": True,
+        },
+    )
+
+
+def test_files_and_nfs_settings() -> None:
+    client, recorder = sync_client(nfs_settings_handler, api_key="k")
+    files = client.get_files_settings()
+    assert isinstance(files, WardenFilesSettings)
+    assert files.allowed_nfs_methods == [WardenNfsAuthMethod.TLS, WardenNfsAuthMethod.KERBEROS]
+    assert files.enforce_mode_bits is False and files.posix_id_first == 100000 and files.posix_id_last == 2147483646
+    client.update_files_settings(WardenFilesSettings(allowed_nfs_methods=[WardenNfsAuthMethod.TLS]))
+    assert recorder.requests[-1].method == "PUT" and recorder.requests[-1].url.path == "/v1.0/settings"
+    assert recorder.body() == {"files": {"allowedNfsMethods": ["tls"]}}
+
+    nfs = client.get_nfs_settings()
+    assert isinstance(nfs, WardenNfsListenerSettings)
+    assert nfs.enabled and nfs.server_hostnames == ["nfs.example"] and nfs.port == 2049 and nfs.rpc_bind_port == 111
+    assert nfs.nsm_port == 662 and nfs.enable_nsm_udp is True
+    assert nfs.enable_v42 and nfs.pem_certificate_file is None and nfs.max_io_bytes == 1048576
+    assert nfs.lock_client_timeout_seconds == 600 and nfs.snapshot_directory is False
+    assert isinstance(nfs.proxy_protocol, WardenProxyProtocolSettings) and nfs.proxy_protocol.header_timeout_ms == 5000
+    result = client.update_nfs_settings(
+        WardenNfsListenerSettings(port=12049, proxy_protocol=WardenProxyProtocolSettings(enabled=True))
+    )
+    assert recorder.body() == {"dataPlane": {"nfs": {"port": 12049, "proxyProtocol": {"enabled": True}}}}
+    assert result.restart_required == ["DataPlane.Nfs.Port"]
+    client.update_nfs_settings(nfs)
+    sent = recorder.body()["dataPlane"]["nfs"]
+    assert "raw" not in sent and "raw" not in sent["proxyProtocol"] and sent["mountPort"] == 20048
+
+    empty, _ = sync_client(lambda r: httpx.Response(200, json={}), api_key="k")
+    assert empty.get_nfs_settings().port is None and empty.get_files_settings().posix_id_first is None
+
+
+async def test_async_files_and_nfs_settings() -> None:
+    recorder = Recorder(nfs_settings_handler)
+    client = AsyncWardenManagementClient("http://127.0.0.1:9000", api_key="k")
+    await client._http.aclose()
+    client._http = httpx.AsyncClient(base_url=client.base_url, transport=httpx.MockTransport(recorder))
+    assert (await client.get_files_settings()).posix_id_first == 100000
+    assert (await client.get_nfs_settings()).mount_port == 20048
+    await client.update_files_settings(WardenFilesSettings(enforce_mode_bits=True))
+    assert recorder.body() == {"files": {"enforceModeBits": True}}
+    await client.update_nfs_settings(WardenNfsListenerSettings(server_hostnames=["a.example"]))
+    assert recorder.body() == {"dataPlane": {"nfs": {"serverHostnames": ["a.example"]}}}
+    await client.close()

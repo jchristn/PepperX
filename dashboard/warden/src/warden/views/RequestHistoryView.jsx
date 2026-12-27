@@ -28,7 +28,7 @@ import { enumLabel, isConnectionEntry } from '../format.js';
 import { FailureState, UnavailableState } from '../components/UnavailableState.jsx';
 import { S3_STATUS_CODES, statusLabel } from '../s3.js';
 
-export const PROTOCOLS = ['Management', 'Rest', 'S3', 'WebSocket', 'McpHttp', 'McpTcp', 'Resp'];
+export const PROTOCOLS = ['Management', 'Rest', 'S3', 'WebSocket', 'McpHttp', 'McpTcp', 'Resp', 'Nfs', 'Smb'];
 export const METHODS = ['GET', 'POST', 'PUT', 'DELETE', 'HEAD', 'PATCH', 'SESSION'];
 
 const EMPTY_FILTERS = { method: '', statusCode: '', pathContains: '', protocol: '', userId: '', tenantId: '' };

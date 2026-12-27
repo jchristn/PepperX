@@ -87,6 +87,12 @@ import {
   toSnapshotRollbackResult,
   toSnapshotSchedule,
   toSnapshotSchedulePreview,
+  keyRenameQueryToString,
+  keyRenameQueryToWire,
+  toKeyRename,
+  nfsExportQueryToWire,
+  nfsExportRequestToWire,
+  toNfsExport,
   toObjectVersionPage,
   toRetention,
   toVersionRestoreResult,
@@ -110,8 +116,31 @@ import {
   toWireQuery,
   toWireTime,
   toWriteResult,
+  updateMetadataToWire,
 } from './mappers.js';
-import { PepperXStorageClient, type StorageRequest } from './storage.js';
+import {
+  fileEntriesToWire,
+  fsObjectPath,
+  fsPath,
+  restDataReadResult,
+  snapshotFsPath,
+  toFileReadResult,
+  toFolderSnapshot,
+  toSnapshotFile,
+  toSnapshotFileList,
+  type FileEntryReference,
+  type FileName,
+  type FileObjectId,
+  type FileReadResult,
+  type FileRequest,
+  type FileResponse,
+  type FolderSnapshot,
+  type SnapshotFile,
+  type SnapshotFileList,
+  type SnapshotFileRef,
+} from './files.js';
+import { PepperXFileHoldClient } from './file-holds.js';
+import type { StorageRequest } from './storage.js';
 import type {
   Backup,
   BackupCreateRequest,
@@ -140,6 +169,11 @@ import type {
   CreateContainerOptions,
   EnumerationQuery,
   EnumerationResult,
+  KeyRename,
+  KeyRenameQuery,
+  NfsExport,
+  NfsExportQuery,
+  NfsExportRequest,
   HealthInfo,
   MemoryStatistics,
   MemoryUpdateRequest,
@@ -287,6 +321,13 @@ async function payloadBytes(payload: ObjectPayload): Promise<Uint8Array> {
   return new Uint8Array(await new Response(payload as BodyInit).arrayBuffer());
 }
 
+const NFS_EXPORTS_PATH = '/v1.0/admin/nfs/exports';
+
+function nfsExportId(id: string): string {
+  if (!id) throw new TypeError('An NFS export ID is required.');
+  return encodeURIComponent(id);
+}
+
 function containerPath(container: string): string {
   return `/v1.0/containers/${encodeURIComponent(container)}`;
 }
@@ -336,7 +377,7 @@ export function backupRestoreToWire(request: BackupRestoreRequest): Record<strin
  * Every method returns a typed object. Failures raise {@link PepperXError} (or one of its
  * subclasses); reads of missing resources resolve to `null` instead.
  */
-export class PepperXClient extends PepperXStorageClient {
+export class PepperXClient extends PepperXFileHoldClient {
   /** Base URL of the target node. */
   readonly baseUrl: string;
 
@@ -668,11 +709,7 @@ export class PepperXClient extends PepperXStorageClient {
     key: ObjectKey,
     options: UpdateMetadataOptions = {},
   ): Promise<ObjectWriteResult> {
-    const body: Record<string, unknown> = { ClearObject: options.clearObject ?? false };
-    if (options.labels !== undefined) body.Labels = options.labels;
-    if (options.tags !== undefined) body.Tags = options.tags;
-    if (options.metadataObject !== undefined) body.Object = options.metadataObject;
-
+    const body = updateMetadataToWire(options);
     const response = await this.send('PUT', this.objectMetadataPath(container, key, options.versionId), { json: body });
     await this.throwIfError(response);
     return toWriteResult(await response.json());
@@ -1077,6 +1114,63 @@ export class PepperXClient extends PepperXStorageClient {
   }
 
   /**
+   * List the snapshots that hold a live folder, newest first, with the path it had in each
+   * (`GET .../fs/objects/{id}/snapshots`): what NFS shows in `.snapshot` and SMB as previous versions.
+   * @throws {StaleObjectError} When the ID names nothing.
+   * @throws {NotADirectoryError} When it is not a folder.
+   */
+  async listFolderSnapshots(container: string, objectId: FileObjectId): Promise<FolderSnapshot[]> {
+    const result = await this.snapshotSend('GET', `${fsObjectPath(container, objectId)}/snapshots`);
+    return (result as unknown as Record<string, any>[]).map(toFolderSnapshot);
+  }
+
+  /**
+   * Read what a snapshot holds at a path or `nodeId`: kind, size, attributes as they were, and a link's target
+   * (`GET .../snapshots/{snapshot}/fs/entry`). Resolves null when there is no such snapshot or it does not hold it.
+   */
+  async readSnapshotFile(container: string, snapshot: string, at: SnapshotFileRef = ''): Promise<SnapshotFile | null> {
+    const result = await this.snapshotSend('GET', snapshotFsPath(container, snapshot, 'entry', at), undefined, true);
+    return result && toSnapshotFile(result);
+  }
+
+  /**
+   * List a folder of a snapshot by page, in byte order (`GET .../snapshots/{snapshot}/fs/entries`).
+   * @throws {NotADirectoryError} When it is not a folder.
+   */
+  async listSnapshotFiles(
+    container: string,
+    snapshot: string,
+    at: SnapshotFileRef = '',
+    options: { maxResults?: number; continuationToken?: string | null } = {},
+  ): Promise<SnapshotFileList> {
+    let path = snapshotFsPath(container, snapshot, 'entries', at);
+    if (options.maxResults != null) path += `&maxResults=${options.maxResults}`;
+    if (options.continuationToken) path += `&continuationToken=${encodeURIComponent(options.continuationToken)}`;
+    return toSnapshotFileList((await this.snapshotSend('GET', path))!);
+  }
+
+  /**
+   * Read up to `count` bytes of a file as a snapshot holds it (`GET .../snapshots/{snapshot}/fs/data`). A read past the
+   * end resolves zero bytes with `eof` true. Resolves null when there is no such snapshot or it does not hold the file.
+   * The answer has no ETag, object ID, or change counter.
+   * @throws {IsADirectoryError} For a folder.
+   */
+  async readSnapshotFileData(
+    container: string,
+    snapshot: string,
+    at: SnapshotFileRef,
+    offset = 0,
+    count?: number,
+  ): Promise<FileReadResult | null> {
+    const path = `${snapshotFsPath(container, snapshot, 'data', at)}&offset=${offset}` + (count != null ? `&count=${count}` : '');
+    const response = await this.send('GET', path);
+    if (response.status === 404) return null;
+    await this.throwIfError(response);
+    const data = new Uint8Array(await response.arrayBuffer());
+    return toFileReadResult(restDataReadResult(response.headers, data.length), data, offset);
+  }
+
+  /**
    * Show what a rollback to a snapshot would do now, changing nothing: the counts, and up to 1000 of the keys it would
    * restore or delete. Writers go on, so a rollback made later can differ.
    */
@@ -1225,6 +1319,112 @@ export class PepperXClient extends PepperXStorageClient {
     if (nullWhenMissing && response.status === 404) return null;
     await this.throwIfError(response);
     return response.status === 204 ? {} : await response.json();
+  }
+
+  // ---------------------------------------------------------------- key renames
+
+  /**
+   * List the keys the 0.7.0 migration renamed because they could not be file paths, ordered by container then old key
+   * (`POST /v1.0/admin/key-renames/enumerate`). A record whose old key was not text has `oldKey` null and
+   * `oldKeyBase64` set. A Memory-mode node lists none.
+   */
+  async enumerateKeyRenames(query: KeyRenameQuery = {}): Promise<EnumerationResult<KeyRename>> {
+    const response = await this.send('POST', '/v1.0/admin/key-renames/enumerate', { json: keyRenameQueryToWire(query) });
+    await this.throwIfError(response);
+    return toPage(await response.json(), toKeyRename);
+  }
+
+  /** Every key rename that matches the query, across pages. The query is not modified. */
+  async *allKeyRenames(query: KeyRenameQuery = {}): AsyncGenerator<KeyRename, void, undefined> {
+    let page: KeyRenameQuery = { ...query };
+    for (;;) {
+      const result = await this.enumerateKeyRenames(page);
+      yield* result.objects;
+      if (result.endOfResults || result.objects.length === 0) return;
+      page = result.continuationToken
+        ? { ...page, skip: 0, continuationToken: result.continuationToken }
+        : { ...page, skip: (page.skip ?? 0) + result.objects.length, continuationToken: null };
+    }
+  }
+
+  /**
+   * Every key rename that matches the filters as CSV (`GET /v1.0/admin/key-renames` with `Accept: text/csv`), unpaged,
+   * header row first: `container,old_key,old_key_base64,new_key,rule,renamed_utc`. Only `container`, `rule`,
+   * `createdAfterUtc`, and `createdBeforeUtc` apply; paging is ignored.
+   */
+  async exportKeyRenamesCsv(query: KeyRenameQuery = {}): Promise<string> {
+    const response = await this.send('GET', '/v1.0/admin/key-renames' + keyRenameQueryToString(query), {
+      headers: { Accept: 'text/csv' },
+    });
+    await this.throwIfError(response);
+    return await response.text();
+  }
+
+  // ---------------------------------------------------------------- NFS exports
+
+  /**
+   * Create an NFS export (`POST /v1.0/admin/nfs/exports`). The export is saved even while NFS is off; `warnings` on the
+   * answer says so, and warns about `0.0.0.0/0` or `::/0` networks and `squash: 'None'`. Throws `NotADirectoryError`
+   * when `path` names a file, and a `PepperXError` for an invalid field (400, `Context.Field` in the body), a missing
+   * container or folder (404), or a taken name or TLS without a certificate (409).
+   */
+  async createNfsExport(request: NfsExportRequest): Promise<NfsExport> {
+    const response = await this.send('POST', NFS_EXPORTS_PATH, { json: nfsExportRequestToWire(request) });
+    await this.throwIfError(response);
+    return toNfsExport(await response.json());
+  }
+
+  /**
+   * List NFS exports, ordered by name (`POST /v1.0/admin/nfs/exports/enumerate`, the body form of
+   * `GET /v1.0/admin/nfs/exports?container=&prefix=`).
+   */
+  async enumerateNfsExports(query: NfsExportQuery = {}): Promise<EnumerationResult<NfsExport>> {
+    const response = await this.send('POST', `${NFS_EXPORTS_PATH}/enumerate`, { json: nfsExportQueryToWire(query) });
+    await this.throwIfError(response);
+    return toPage(await response.json(), toNfsExport);
+  }
+
+  /** Every NFS export that matches the query, across pages. The query is not modified. */
+  async *allNfsExports(query: NfsExportQuery = {}): AsyncGenerator<NfsExport, void, undefined> {
+    let page: NfsExportQuery = { ...query };
+    for (;;) {
+      const result = await this.enumerateNfsExports(page);
+      yield* result.objects;
+      if (result.endOfResults || result.objects.length === 0) return;
+      page = result.continuationToken
+        ? { ...page, skip: 0, continuationToken: result.continuationToken }
+        : { ...page, skip: (page.skip ?? 0) + result.objects.length, continuationToken: null };
+    }
+  }
+
+  /** Read an NFS export (`GET /v1.0/admin/nfs/exports/{id}`), or resolve null when it does not exist. */
+  async readNfsExport(id: string): Promise<NfsExport | null> {
+    const response = await this.send('GET', `${NFS_EXPORTS_PATH}/${nfsExportId(id)}`);
+    if (response.status === 404) return null;
+    await this.throwIfError(response);
+    return toNfsExport(await response.json());
+  }
+
+  /**
+   * Replace an NFS export (`PUT /v1.0/admin/nfs/exports/{id}`). Every field is saved, a field left out as its default,
+   * so start from `nfsExportToRequest(export)` to change only some. Throws as {@link createNfsExport}, and 404 when
+   * the export does not exist.
+   */
+  async updateNfsExport(id: string, request: NfsExportRequest): Promise<NfsExport> {
+    const response = await this.send('PUT', `${NFS_EXPORTS_PATH}/${nfsExportId(id)}`, { json: nfsExportRequestToWire(request) });
+    await this.throwIfError(response);
+    return toNfsExport(await response.json());
+  }
+
+  /**
+   * Delete an NFS export (`DELETE /v1.0/admin/nfs/exports/{id}`). Resolves false when it did not exist. The container
+   * and its data are not touched.
+   */
+  async deleteNfsExport(id: string): Promise<boolean> {
+    const response = await this.send('DELETE', `${NFS_EXPORTS_PATH}/${nfsExportId(id)}`);
+    if (response.status === 404) return false;
+    await this.throwIfError(response);
+    return true;
   }
 
   // ---------------------------------------------------------------------- admin
@@ -1498,6 +1698,40 @@ export class PepperXClient extends PepperXStorageClient {
     if (nullWhenMissing && response.status === 404) return null;
     await this.throwIfError(response);
     return response.status === 204 ? {} : await response.json();
+  }
+
+  protected async sendFile(request: FileRequest, nullWhenMissing = false): Promise<FileResponse | null> {
+    const headers: Record<string, string> = { ...(request.headers ?? {}) };
+    let response: Response;
+    if (request.data !== undefined) {
+      headers['Content-Type'] = 'application/octet-stream';
+      response = await this.send(request.method, request.path, { body: request.data as BodyInit, headers });
+    } else {
+      response = await this.send(request.method, request.path, { json: request.body, headers });
+    }
+    if (nullWhenMissing && response.status === 404) {
+      await response.body?.cancel().catch(() => undefined);
+      return null;
+    }
+    await this.throwIfError(response);
+    if (request.binaryResponse) {
+      const data = new Uint8Array(await response.arrayBuffer());
+      return { status: response.status, result: restDataReadResult(response.headers, data.length), data };
+    }
+    const result = response.status === 204 ? {} : ((await response.json()) ?? {});
+    return { status: response.status, result, data: null };
+  }
+
+  /**
+   * Read files and folders, with everything in them, as one zip archive (`POST .../fs/zip`), as a stream that the server
+   * writes while it is read. Links that leave the archive, structured values, and files that cannot be read are listed in
+   * its `NOT INCLUDED.txt`. Reading fails when the server could not finish the archive; what was read is then not one.
+   * @param entries 1 to 1000 paths, or references by folder and name. An empty path is the whole container.
+   */
+  async openZip(container: string, entries: readonly (FileName | FileEntryReference)[]): Promise<ReadableStream<Uint8Array>> {
+    const response = await this.send('POST', `${fsPath(container)}/zip`, { json: fileEntriesToWire(entries) });
+    await this.throwIfError(response);
+    return response.body!;
   }
 
   private tokenRoutes(): TokenRoutes {

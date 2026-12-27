@@ -13,6 +13,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.FileState;
     using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
@@ -30,15 +31,21 @@ namespace PepperX.Core.Services
     /// replace that tombstones any prior extent (destroyed asynchronously). Metadata updates are performed as
     /// an extent rewrite because extents are immutable.
     /// </summary>
-    public sealed class ObjectWriteService
+    public sealed partial class ObjectWriteService
     {
         #region Public-Members
 
         /// <summary>
-        /// The refusal the object operations of REST, S3, WebSockets, and MCP return for the empty key (D40), which
-        /// only RESP and the command interface can address.
+        /// The refusal the object operations of REST, S3, WebSockets, and MCP return for the empty key. Keys must be file paths
+        /// (archive/FILE_PROTOCOLS_PLAN.md F15), so the empty key is refused on every protocol, RESP and the command interface included.
         /// </summary>
-        public static string EmptyKeyMessage => "The empty key is reachable only over RESP and the command interface.";
+        public static string EmptyKeyMessage => "Keys must be file paths, so the empty key is refused on every protocol.";
+
+        /// <summary>
+        /// The <c>Command</c> of the <c>MetadataUpdated</c> event a change of file attributes publishes (archive/FILE_PROTOCOLS_PLAN.md
+        /// FP4.4), whatever protocol made it: <c>setattr</c>.
+        /// </summary>
+        public const string SetAttributesEventCommand = "setattr";
 
         /// <summary>
         /// The data-type engine that restores structured versions (<see cref="RestoreVersionAsync"/>), or null on a node
@@ -49,6 +56,11 @@ namespace PepperX.Core.Services
         #endregion
 
         #region Private-Members
+
+        // Labels of pepperx.files.extent_bytes.
+        private const string _SourceFile = "file";
+        private const string _SourceCompaction = "compaction";
+        private const string _SourceObject = "object";
 
         // Each attempt lost means another write to the same key succeeded.
         private const int _MetadataAttempts = 20;
@@ -62,6 +74,7 @@ namespace PepperX.Core.Services
         private readonly LoggingModule? _Logging;
         private readonly ObjectEventBus? _Events;
         private readonly S3Settings _S3Settings;
+        private readonly FilesSettings _FilesSettings;
         private readonly string _Header = "[ObjectWriteService] ";
         // Writes that could not be abandoned because PostgreSQL did not answer.
         private readonly AbandonedWrites _Abandoned;
@@ -90,6 +103,7 @@ namespace PepperX.Core.Services
             _Storage = storage ?? throw new ArgumentNullException(nameof(storage));
             _StorageSettings = settings.Storage;
             _S3Settings = settings.S3;
+            _FilesSettings = settings.Files;
             _ReadService = readService ?? throw new ArgumentNullException(nameof(readService));
             _DeleteService = deleteService ?? throw new ArgumentNullException(nameof(deleteService));
             _Cache = cache ?? throw new ArgumentNullException(nameof(cache));
@@ -146,6 +160,9 @@ namespace PepperX.Core.Services
         /// <param name="condition">Compare-and-write condition (S13.1, from <see cref="ResolveConditionAsync"/>), or null for
         /// none. Checked under the key lock in the commit's transaction; when the key's current object no longer satisfies
         /// it the written extent is abandoned and nothing changes. Ignored with <paramref name="noOverwrite"/>.</param>
+        /// <param name="fileAttributes">File attributes to set on the version (the <c>x-pepperx-file-*</c> headers, FP1.6), or
+        /// null for none. Applied in the commit's transaction over the previous version's attributes (an existing object) or
+        /// the container's defaults (a new one), so no reader sees the version with any other attributes.</param>
         /// <returns>The write result.</returns>
         /// <exception cref="ConditionalWriteConflictException">The key changed after <paramref name="condition"/> was evaluated.</exception>
         /// <exception cref="ArgumentException">The expiry is not in the future, or the attributes are malformed.</exception>
@@ -171,7 +188,8 @@ namespace PepperX.Core.Services
             ObjectAttributes? attributes = null,
             byte[]? expectedMd5 = null,
             S3PayloadChecksum? checksum = null,
-            ObjectWriteCondition? condition = null)
+            ObjectWriteCondition? condition = null,
+            PepperX.Core.Models.FileAttributes? fileAttributes = null)
         {
             long __ts = Stopwatch.GetTimestamp();
             using Activity? __act = PepperXTelemetry.StartActivity("object.write", ActivityKind.Internal);
@@ -189,6 +207,7 @@ namespace PepperX.Core.Services
                 Dictionary<string, string> normalizedTags = tags ?? new Dictionary<string, string>();
                 ValidateMetadata(normalizedLabels, normalizedTags, metadataObject);
                 ObjectAttributes? normalizedAttributes = ObjectAttributesRules.Normalize(attributes, _StorageSettings.MaxUserMetadataBytes);
+                if (fileAttributes != null) ValidatePosix(fileAttributes.ApplyTo(PosixAttributes.Defaults), nameof(fileAttributes));
                 DateTime? expiresUtc = await ResolveExpiryAsync(container, key, expiry ?? ObjectExpiry.Default, token).ConfigureAwait(false);
 
                 ExtentHeader header = BuildHeader(container, key, contentType, normalizedLabels, normalizedTags, metadataObject, etagOverride, expiresUtc, normalizedAttributes);
@@ -216,7 +235,9 @@ namespace PepperX.Core.Services
                 byte[]? capturedPayload = null;
 
                 // D37: the intent row names the file before it exists, so no file is ever without a row.
-                string? intentLocation = await RecordIntentAsync(container.Id, key, header.ExtentId, token).ConfigureAwait(false);
+                string? intentLocation = await RecordIntentAsync(container, key, header, token).ConfigureAwait(false);
+                // The file carries the attributes the writer named, so a rebuild from its header restores them.
+                if (fileAttributes != null) header.Posix = PosixAttributes.NullIfDefault(fileAttributes.ApplyTo(header.Posix ?? DefaultPosix(container) ?? PosixAttributes.Defaults));
                 bool committed = false;
                 string? writtenLocation = intentLocation;
                 try
@@ -234,6 +255,13 @@ namespace PepperX.Core.Services
                     ObjectAttributesRules.RequireLayoutMatches(normalizedAttributes, result.SizeBytes);
 
                     extent = BuildExtent(container, key, contentType, result, metadataObject != null, normalizedLabels, normalizedTags, header);
+                    if (fileAttributes != null)
+                    {
+                        // A new object takes the defaults with the named attributes over them; an existing one takes them
+                        // over its previous version's, in the commit's transaction (Extent.InheritFrom).
+                        extent.PosixUpdate = fileAttributes;
+                        extent.Posix = PosixAttributes.NullIfDefault(fileAttributes.ApplyTo(extent.Posix ?? PosixAttributes.Defaults));
+                    }
                     extent.Etag = etagOverride;
                     extent.ExpiresUtc = expiresUtc;
                     if (intentLocation != null) extent.State = ExtentStateEnum.Pending;
@@ -283,10 +311,12 @@ namespace PepperX.Core.Services
                         ContainerName = container.Name,
                         Key = key,
                         ExtentId = extent.Id,
+                        ObjectId = extent.ObjectId > 0 ? extent.ObjectId : null,
                         SizeBytes = extent.SizeBytes,
                         ExpiresUtc = extent.ExpiresUtc,
                         Version = extent.Version,
                         Created = !replaced,
+                        Reason = ChangeOrigin.KeepsFolder ? ObjectEvent.FolderKept : null,
                         TimestampUtc = DateTime.UtcNow
                     });
                 }
@@ -370,6 +400,7 @@ namespace PepperX.Core.Services
                 PepperX.Core.DataTypes.Engine.DataTypeContext context = new PepperX.Core.DataTypes.Engine.DataTypeContext(
                     new PepperX.Core.DataTypes.Engine.DataTypeContainer(container.Id, container.Name, container.RespDatabaseIndex));
                 context.Source = source;
+                context.ShareClient = PepperX.Core.FileState.ShareModeScope.Client;
 
                 // The expiry is resolved here (container default included), so the engine must not apply the default
                 // again: NoDefaultTtl keeps an explicit "never expires" from turning into the default TTL.
@@ -385,6 +416,7 @@ namespace PepperX.Core.Services
                     NoOverwrite = noOverwrite,
                     Condition = noOverwrite ? null : condition
                 };
+                await using CachingChange? changing = await _Db.ChangingAsync(container.Id, key, token).ConfigureAwait(false);
                 PepperX.Core.DataTypes.Engine.ValueReplaceResult result = await engine.ValueReplaceAsync(context, request, token).ConfigureAwait(false);
 
                 ObjectWriteResponse response = new ObjectWriteResponse
@@ -525,6 +557,7 @@ namespace PepperX.Core.Services
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             if (String.IsNullOrEmpty(versionId)) return await UpdateMetadataAsync(containerName, key, request, token).ConfigureAwait(false);
+            if (request.FileAttributes != null) throw new ArgumentException("FileAttributes belong to the object, not to one version: send them without a version ID.", nameof(request));
 
             Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
             Extent? current = await _Db.Extents.ReadActiveAsync(container.Id, key, token).ConfigureAwait(false);
@@ -557,8 +590,20 @@ namespace PepperX.Core.Services
         /// <exception cref="ConcurrentModificationException">Other writes kept replacing the object while it was being rewritten.</exception>
         public async Task<ObjectWriteResponse> UpdateMetadataAsync(string containerName, string key, UpdateMetadataRequest request, CancellationToken token = default)
         {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            PepperX.Core.Models.FileAttributes? file = request.FileAttributes;
+            bool onlyFile = file != null && request.Labels == null && request.Tags == null && request.Object == null && !request.ClearObject;
+            if (onlyFile)
+            {
+                // FP1.6: attributes change in place; nothing is rewritten.
+                Extent changed = await SetAttributesAsync(containerName, key, file!, false, token).ConfigureAwait(false);
+                return BuildResponse(changed, false);
+            }
+
+            if (file != null && file.Any()) ValidatePosix(file.ApplyTo(PosixAttributes.Defaults), nameof(request));
             ObjectWriteResponse? written = await UpdateCurrentMetadataAsync(containerName, key, request, null, token).ConfigureAwait(false);
-            return written ?? throw new ObjectNotFoundException(containerName, key);
+            if (written == null) throw new ObjectNotFoundException(containerName, key);
+            return written;
         }
 
         /// <summary>
@@ -704,7 +749,7 @@ namespace PepperX.Core.Services
             ObjectAttributes? normalizedAttributes = ObjectAttributesRules.Normalize(attributes, _StorageSettings.MaxUserMetadataBytes);
             ObjectAttributesRules.RequireLayoutMatches(normalizedAttributes, payload.LongLength);
             ExtentHeader header = BuildHeader(container, key, contentType, normalizedLabels, normalizedTags, metadataObject, etag, expiresUtc, normalizedAttributes);
-            string? intentLocation = await RecordIntentAsync(container.Id, key, header.ExtentId, token).ConfigureAwait(false);
+            string? intentLocation = await RecordIntentAsync(container, key, header, token).ConfigureAwait(false);
             ExtentWriteResult result;
             Func<CancellationToken, Task>? writeFile = null;
             if (intentLocation != null)
@@ -755,7 +800,7 @@ namespace PepperX.Core.Services
             }
             if (staged.Command == null)
             {
-                _Events?.Publish(ObjectEventTypeEnum.Written, staged.Container.Id, staged.Container.Name, staged.Extent.Key, staged.Extent.Id, staged.Extent.SizeBytes, staged.Extent.ExpiresUtc);
+                _Events?.Publish(ObjectEventTypeEnum.Written, staged.Container.Id, staged.Container.Name, staged.Extent.Key, staged.Extent.Id, staged.Extent.SizeBytes, staged.Extent.ExpiresUtc, staged.Extent.ObjectId, staged.Created);
                 return;
             }
             if (_Events == null || !_Events.Active) return;
@@ -852,6 +897,7 @@ namespace PepperX.Core.Services
             Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
             PepperX.Core.DataTypes.Engine.DataTypeContext context = new PepperX.Core.DataTypes.Engine.DataTypeContext(
                 new PepperX.Core.DataTypes.Engine.DataTypeContainer(container.Id, container.Name, container.RespDatabaseIndex));
+            await using CachingChange? changing = await _Db.ChangingAsync(container.Id, key, token).ConfigureAwait(false);
             PepperX.Core.DataTypes.Engine.ValueRestoreVersionResult result = await engine.ValueRestoreVersionAsync(
                 context, new PepperX.Core.DataTypes.Engine.ValueRestoreVersionRequest { Key = key, VersionId = versionId }, token).ConfigureAwait(false);
             if (!result.Found) throw new ObjectNotFoundException(containerName, key);
@@ -900,12 +946,7 @@ namespace PepperX.Core.Services
                 // object it read: without this, an INCR, a MULTI, or a script that committed meanwhile would be undone.
                 ObjectWriteCondition unchanged = ObjectWriteCondition.Current(existing.Id, existing.Version);
 
-                object? existingObject = null;
-                if (existing.HasMetadataObject)
-                {
-                    ExtentHeader oldHeader = await _Storage.For(existing).ReadHeaderAsync(existing.StorageLocation, token).ConfigureAwait(false);
-                    existingObject = oldHeader.Object;
-                }
+                object? existingObject = await MetadataObjectCodec.ReadAsync(_Storage.For(existing), existing, token).ConfigureAwait(false);
 
                 List<string> labels = NormalizeLabels(request.Labels ?? existing.Labels);
                 Dictionary<string, string> tags = request.Tags ?? existing.Tags;
@@ -931,7 +972,9 @@ namespace PepperX.Core.Services
 
                     Extent newExtent;
                     byte[]? capturedPayload = null;
-                    string? intentLocation = await RecordIntentAsync(container.Id, key, header.ExtentId, token).ConfigureAwait(false);
+                    string? intentLocation = await RecordIntentAsync(container, key, header, token).ConfigureAwait(false);
+                    PepperX.Core.Models.FileAttributes? fileUpdate = request.FileAttributes != null && request.FileAttributes.Any() ? request.FileAttributes : null;
+                    if (fileUpdate != null) header.Posix = PosixAttributes.NullIfDefault(fileUpdate.ApplyTo(header.Posix ?? PosixAttributes.Defaults));
                     bool committed = false;
                     string? writtenLocation = intentLocation;
                     try
@@ -939,6 +982,10 @@ namespace PepperX.Core.Services
                         ExtentWriteResult result = await _Storage.WriteAsync(header, (Stream?)capture ?? handle.Payload, token).ConfigureAwait(false);
                         writtenLocation = result.Location;
                         newExtent = BuildExtent(container, key, existing.ContentType, result, metadataObject != null, labels, tags, header);
+                        // FP1.9: file attributes sent with the metadata change in the same transaction.
+                        newExtent.PosixUpdate = fileUpdate;
+                        // FP4.3: the bytes are the same, so the entity tag is too (S3 keeps the ETag across tag and metadata
+                        // changes), whatever form the content had: a piece list's change-counter tag stays as it was.
                         newExtent.Etag = existing.Etag;
                         newExtent.ExpiresUtc = existing.ExpiresUtc;
                         // A metadata update rewrites the current version in place: it keeps its version ID and creates
@@ -967,7 +1014,7 @@ namespace PepperX.Core.Services
                     }
 
                     PopulateCacheOnWrite(container, key, newExtent, capturedPayload, metadataObject);
-                    _Events?.Publish(ObjectEventTypeEnum.MetadataUpdated, container.Id, container.Name, key, newExtent.Id, newExtent.SizeBytes, newExtent.ExpiresUtc);
+                    _Events?.Publish(ObjectEventTypeEnum.MetadataUpdated, container.Id, container.Name, key, newExtent.Id, newExtent.SizeBytes, newExtent.ExpiresUtc, newExtent.ObjectId);
                     return BuildResponse(newExtent, true);
                 }
             }
@@ -1009,6 +1056,7 @@ namespace PepperX.Core.Services
                 ContainerName = staged.Container.Name,
                 Key = staged.Extent.Key,
                 ExtentId = staged.Extent.Id,
+                ObjectId = staged.Extent.ObjectId > 0 ? staged.Extent.ObjectId : null,
                 SizeBytes = staged.Extent.SizeBytes,
                 ValueType = ValueTypeEnum.String,
                 Command = command,
@@ -1096,6 +1144,7 @@ namespace PepperX.Core.Services
 
         private async Task<ExtentReplaceResult> ReplaceWithRetryAsync(Extent extent, ObjectWriteCondition? condition, CancellationToken token)
         {
+            await using CachingChange? changing = await _Db.ChangingAsync(extent.ContainerId, extent.Key, token).ConfigureAwait(false);
             // A retried replace checks a condition again under the lock, so a lost race still fails as a conflict.
             int attempts = _StorageSettings.ReplaceRetryCount + 1;
             for (int i = 0; i < attempts; i++)
@@ -1129,8 +1178,10 @@ namespace PepperX.Core.Services
             });
         }
 
-        private async Task<string?> RecordIntentAsync(string containerId, string key, string extentId, CancellationToken token)
+        private async Task<string?> RecordIntentAsync(Container container, string key, ExtentHeader header, CancellationToken token)
         {
+            string containerId = container.Id;
+            string extentId = header.ExtentId;
             string? location = _Storage.ResolveLocation(containerId, extentId);
             if (location == null) return null;
             Extent intent = new Extent
@@ -1143,7 +1194,13 @@ namespace PepperX.Core.Services
                 StorageLocation = location
             };
             bool recorded = await _Db.Extents.RecordPendingAsync(intent, token).ConfigureAwait(false);
-            return recorded ? location : null;
+            if (!recorded) return null;
+
+            // The file names its object (OQ9) and, when not the defaults, the attributes it keeps (the prior version's,
+            // unless the write set its own), so a rebuild restores both.
+            header.ObjectId = intent.ObjectId;
+            if (header.Posix == null) header.Posix = intent.PriorFound ? intent.Posix : DefaultPosix(container);
+            return location;
         }
 
         private async Task AbandonWriteAsync(bool intent, string extentId, string? location)
@@ -1210,8 +1267,8 @@ namespace PepperX.Core.Services
 
         private void ValidateKey(string key, bool allowEmpty)
         {
-            // The engine path (RESP and the command interface) allows the empty key (D40); the object operations do
-            // not, and their protocol handlers refuse it first with EmptyKeyMessage.
+            // The engine path (RESP and the command interface) refuses the empty key through the key rules (F15); the object
+            // operations refuse it here, after their protocol handlers, with EmptyKeyMessage.
             if (key == null) throw new ArgumentNullException(nameof(key));
             if (key.Length == 0 && !allowEmpty) throw new ArgumentException(EmptyKeyMessage);
             if (RedisKeyCodec.GetByteCount(key) > _StorageSettings.MaxKeyBytes)
@@ -1317,6 +1374,10 @@ namespace PepperX.Core.Services
             return new Extent
             {
                 Id = header.ExtentId,
+                ObjectId = header.ObjectId,
+                // FP1.6: a new object takes the container's default attributes; a new version of an existing one keeps the
+                // object's attributes (applied when the row is committed, against the version it replaces).
+                Posix = DefaultPosix(container),
                 ContainerId = container.Id,
                 Key = key,
                 State = PepperX.Core.Enums.ExtentStateEnum.Active,
@@ -1350,7 +1411,8 @@ namespace PepperX.Core.Services
                 ExpiresUtc = extent.ExpiresUtc,
                 ValueType = extent.ValueType,
                 Version = extent.Version,
-                VersionId = extent.VersionId
+                VersionId = extent.VersionId,
+                FileAttributes = PepperX.Core.Models.FileAttributes.From(extent)
             };
         }
 

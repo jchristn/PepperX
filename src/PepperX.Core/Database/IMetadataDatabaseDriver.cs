@@ -5,6 +5,7 @@ namespace PepperX.Core.Database
     using System.Threading.Tasks;
     using PepperX.Core.Database.Interfaces;
     using PepperX.Core.Enums;
+    using PepperX.Core.FileState;
 
     /// <summary>
     /// Provider-neutral metadata database driver. Exposes domain-specific method groups rather than a generic
@@ -87,6 +88,11 @@ namespace PepperX.Core.Database
         IExtentShardMethods? Shards => null;
 
         /// <summary>
+        /// The object manifest queue and segments (FP1.5), or null when nothing rebuilds from storage (Memory mode).
+        /// </summary>
+        IManifestMethods? Manifests => null;
+
+        /// <summary>
         /// Storage nodes, volumes, and protection policies, or null when extents are not kept on storage nodes.
         /// </summary>
         IStorageClusterMethods? StorageCluster => null;
@@ -102,6 +108,18 @@ namespace PepperX.Core.Database
         IStorageJobMethods? StorageJobs => null;
 
         /// <summary>
+        /// Background jobs of every kind and the schedules that enqueue recurring ones (archive/FILE_PROTOCOLS_PLAN.md F27). Both modes
+        /// have it; null only in drivers that run no jobs.
+        /// </summary>
+        IJobMethods? Jobs => null;
+
+        /// <summary>
+        /// The database side of the <c>Rename</c> job kind (archive/FILE_PROTOCOLS_PLAN.md F25). Null in Memory mode, where a rename is
+        /// synchronous.
+        /// </summary>
+        IRenameJobMethods? RenameJobs => null;
+
+        /// <summary>
         /// Rebalance plans. Null in Memory mode.
         /// </summary>
         IRebalanceMethods? Rebalance => null;
@@ -115,6 +133,43 @@ namespace PepperX.Core.Database
         /// What the conversion from the old Disk driver needs, or null where there is nothing to convert.
         /// </summary>
         IStorageConversionMethods? StorageConversion => null;
+
+        /// <summary>
+        /// The keys the 0.7.0 migration renamed (F20). Null in Memory mode, which has nothing to migrate.
+        /// </summary>
+        IKeyRenameMethods? KeyRenames => null;
+
+        /// <summary>
+        /// Stored NFS exports and the NFS filehandle secret (FP7.2).
+        /// </summary>
+        INfsExportMethods? NfsExports => null;
+
+        /// <summary>
+        /// SMB shares and API accounts (FP8.2): PostgreSQL in Durable mode, process memory in Memory mode.
+        /// </summary>
+        ISmbMethods? Smb => null;
+
+        /// <summary>
+        /// Takes back what file protocol clients cache of an object before it changes (archive/FILE_PROTOCOLS_PLAN.md FP13). Null until the node
+        /// has file protocol state, and then every change of an object asks it.
+        /// </summary>
+        CachingGrantService? CachingGrants { get; set; }
+
+        /// <summary>
+        /// The per-controller entry cache (FP3.2), or null where paths are not resolved through an entry tree.
+        /// </summary>
+        EntryCache? EntryCache => null;
+
+        /// <summary>
+        /// Namespace methods (FP3): names, links, and folders.
+        /// </summary>
+        INamespaceMethods? Namespace => null;
+
+        /// <summary>
+        /// Unlink while open (archive/FILE_PROTOCOLS_PLAN.md F26): open handles by object ID and deferred deletes, or null where file
+        /// protocol hosts cannot hold objects open.
+        /// </summary>
+        IDeferredDeleteMethods? DeferredDeletes => null;
 
         /// <summary>
         /// Initialize the driver: open the connection pool and apply pending migrations.

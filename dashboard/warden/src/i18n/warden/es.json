@@ -119,7 +119,11 @@
     "storageVolumes": "Volúmenes",
     "storagePolicies": "Políticas",
     "storageJobs": "Trabajos",
-    "storageRebalance": "Reequilibrio"
+    "storageRebalance": "Reequilibrio",
+    "fileProtocols": "Protocolos de archivos",
+    "jobs": "Trabajos",
+    "shares": "Recursos compartidos",
+    "fileHolds": "Archivos abiertos y bloqueos"
   },
   "auth": {
     "restoring": "Restaurando tu sesión",
@@ -178,7 +182,11 @@
     "searchPlaceholder": "Buscar por nombre",
     "apply": "Aplicar",
     "noMatches": "Nada coincide con esta búsqueda.",
-    "anyValue": "Cualquier {{field}}"
+    "anyValue": "Cualquier {{field}}",
+    "groupShow": "{{count}} idénticos, mostrar cada uno",
+    "groupHide": "{{count}} idénticos, mostrar una fila",
+    "groupTimes": "{{count}} veces",
+    "groupClosed": "Esta fila representa varios registros. Muéstrelos para elegirlos."
   },
   "form": {
     "required": "Obligatorio",
@@ -221,7 +229,10 @@
     "nukeUser": "Eliminar todo el usuario",
     "setRespIndex": "Definir índice RESP",
     "reconcile": "Conciliar ahora",
-    "s3Connect": "Conexión S3"
+    "s3Connect": "Conexión S3",
+    "clientCertificates": "Certificados de cliente",
+    "smbPassword": "Contraseña SMB",
+    "connectSmb": "Instrucciones de SMB"
   },
   "confirm": {
     "deleteTitle": "¿Eliminar {{noun}}?",
@@ -335,7 +346,10 @@
     "container": "Contenedor",
     "s3Endpoint": "Endpoint S3",
     "statusDescription": "Descripción del estado",
-    "details": "Detalles"
+    "details": "Detalles",
+    "posixUid": "ID de usuario POSIX",
+    "posixGid": "ID de grupo POSIX",
+    "smbPassword": "Contraseña SMB establecida"
   },
   "help": {
     "accountId": "La cuenta a la que pertenece este inquilino. Déjalo vacío para usar la cuenta predeterminada.",
@@ -352,7 +366,10 @@
     "permissionId": "El ID del permiso que se concede.",
     "roleIdOrName": "Indica un ID de rol, o déjalo vacío e indica el nombre del rol.",
     "resourceId": "Solo para el ámbito Recurso: el ID del contenedor u otro recurso.",
-    "s3BaseDomain": "Las solicitudes S3 de host virtual a <bucket>.<domain> hechas con credenciales de este inquilino se dirigen al bucket de este inquilino. Requiere un nombre DNS comodín que apunte a Warden."
+    "s3BaseDomain": "Las solicitudes S3 de host virtual a <bucket>.<domain> hechas con credenciales de este inquilino se dirigen al bucket de este inquilino. Requiere un nombre DNS comodín que apunte a Warden.",
+    "posixUidUser": "El ID de usuario que ven los clientes NFS para este usuario. Déjalo vacío para conservar el actual (un usuario nuevo recibe uno del rango del sistema). De 1000 a 2147483646, no 65534, y único en el inquilino.",
+    "posixUidCredential": "El ID de usuario que ven los clientes NFS para esta credencial. Déjalo vacío para conservar el actual (una credencial nueva recibe uno del rango del sistema). De 1000 a 2147483646, no 65534, y único en el inquilino.",
+    "posixGid": "El ID de grupo que ven los clientes NFS. Déjalo vacío para conservar el actual. De 1000 a 2147483646, no 65534."
   },
   "enum": {
     "principalType": {
@@ -372,7 +389,11 @@
       "passwordHeaders": "Encabezados de contraseña",
       "accessKeySecret": "Clave de acceso y secreto",
       "accessKeySignature": "Firma con clave de acceso",
-      "adminApiKey": "Clave de API de administración"
+      "adminApiKey": "Clave de API de administración",
+      "clientCertificate": "Certificado de cliente",
+      "kerberos": "Kerberos",
+      "ntlmAccessKey": "Clave de acceso por SMB (NTLMv2)",
+      "ntlmSmbPassword": "Contraseña SMB (NTLMv2)"
     },
     "permissionType": {
       "permit": "Permitir",
@@ -402,6 +423,7 @@
       "script": "Script",
       "backup": "Copia de seguridad",
       "snapshot": "Instantánea",
+      "snapshotContent": "Contenido de instantánea",
       "analytics": "Analítica",
       "requestHistory": "Historial de solicitudes",
       "node": "Controlador",
@@ -425,7 +447,9 @@
       "webSocket": "WebSocket",
       "mcpHttp": "MCP sobre HTTP",
       "mcpTcp": "MCP sobre TCP",
-      "resp": "RESP"
+      "resp": "RESP",
+      "nfs": "NFS",
+      "smb": "SMB"
     },
     "authenticationResult": {
       "none": "Ninguno",
@@ -525,7 +549,52 @@
       "snapshotDeleted": "Instantánea eliminada",
       "snapshotRolledBack": "Contenedor revertido",
       "snapshotRestored": "Instantánea restaurada",
-      "containerCloned": "Contenedor clonado"
+      "containerCloned": "Contenedor clonado",
+      "fileProtocolsUpdated": "Protocolos de archivos actualizados",
+      "clientCertificateRegistered": "Certificado de cliente registrado",
+      "clientCertificateUpdated": "Certificado de cliente actualizado",
+      "clientCertificateRemoved": "Certificado de cliente quitado",
+      "kerberosRealmCreated": "Reino de Kerberos creado",
+      "kerberosRealmUpdated": "Reino de Kerberos actualizado",
+      "kerberosRealmDeleted": "Reino de Kerberos eliminado",
+      "kerberosKeytabUploaded": "Keytab subido",
+      "kerberosKeytabRemoved": "Keytab quitado",
+      "kerberosPrincipalMapped": "Principal de Kerberos asignado",
+      "kerberosPrincipalUnmapped": "Asignación de principal de Kerberos quitada",
+      "posixIdsChanged": "IDs POSIX cambiados",
+      "smbPasswordSet": "Contraseña SMB establecida",
+      "smbPasswordRemoved": "Contraseña SMB quitada",
+      "fileHoldsReleased": "Archivos abiertos o bloqueos liberados",
+      "containerFileAccessUpdated": "Acceso a archivos del contenedor cambiado"
+    },
+    "fileAuthMode": {
+      "off": "Desactivado",
+      "allowed": "Permitido",
+      "required": "Obligatorio"
+    },
+    "kerberosFlavor": {
+      "krb5": "krb5 (autenticación)",
+      "krb5i": "krb5i (más integridad)",
+      "krb5p": "krb5p (más privacidad)"
+    },
+    "kerberosMappingRule": {
+      "explicit": "Solo asignaciones explícitas",
+      "principalAsEmail": "El principal es el correo del usuario",
+      "nameAtDomain": "Nombre en un dominio"
+    },
+    "nfsMethod": {
+      "tls": "TLS mutuo",
+      "kerberos": "Kerberos"
+    },
+    "smbMethod": {
+      "accessKey": "Clave de acceso",
+      "password": "Contraseña SMB",
+      "kerberos": "Kerberos (SMB)"
+    },
+    "smbEncryption": {
+      "off": "Desactivado (solo firma)",
+      "preferred": "Cuando el cliente pueda",
+      "required": "Obligatorio"
     }
   },
   "pages": {
@@ -634,7 +703,7 @@
     },
     "audit": {
       "title": "Auditoría",
-      "summary": "Eventos de seguridad: inicios de sesión, decisiones de acceso y cada cambio en usuarios, credenciales y roles.",
+      "summary": "Eventos de seguridad: inicios de sesión, decisiones de acceso y cada cambio en usuarios, credenciales y roles. Las denegaciones idénticas en 10 segundos comparten una fila con su número; se conservan todos los registros y las páginas cuentan registros.",
       "noun": "registro de auditoría",
       "empty": "No hay registros de auditoría en este intervalo.",
       "anyEvent": "Cualquier evento"
@@ -726,11 +795,20 @@
       "summary": "Crea un inquilino, su primer usuario, una credencial para las aplicaciones y un primer contenedor, paso a paso. Puedes volver a ejecutarlo cuando lo necesites."
     },
     "connect": {
-      "summary": "Acceda a los buckets del inquilino por S3 a través de Warden: endpoints y fragmentos para AWS CLI, boto3, JavaScript v3 y AWSSDK.S3.",
+      "summary": "Accede a los contenedores del inquilino a través de Warden: móntalos por NFS o SMB, o usa S3 con AWS CLI, boto3, JavaScript v3 o AWSSDK.S3.",
       "noTenant": "No hay inquilino elegido, así que no se muestra el dominio base S3 propio del inquilino. Elija un inquilino en la barra superior.",
       "sharedDomainsHidden": "Los dominios base S3 compartidos los define un administrador del sistema en Configuración y no se muestran aquí. El estilo de ruta siempre funciona; pida al administrador un dominio de host virtual.",
       "postUploadsOff": "Las cargas POST desde el navegador están desactivadas (dataPlane.s3Protocol.postObjectEnabled), así que un POST prefirmado se rechaza con 403 AccessDenied.",
       "cardTitle": "S3 del inquilino {{tenant}}"
+    },
+    "fileProtocols": {
+      "summary": "Cómo entran los clientes NFS y SMB del inquilino a través de Warden. NFS acepta un certificado de cliente con TLS mutuo, Kerberos o ambos, nunca AUTH_SYS por sí solo; SMB acepta claves de acceso, contraseñas SMB o Kerberos, nunca un invitado."
+    },
+    "kerberosRealms": {
+      "title": "Reinos de Kerberos",
+      "summary": "Reinos cuyos tickets presentan los clientes NFS y SMB del inquilino. Cada uno necesita un keytab con el principal de servicio nfs/ o cifs/ de cada nombre de host al que se conectan los clientes.",
+      "noun": "reino de Kerberos",
+      "empty": "Todavía no hay reinos de Kerberos en este inquilino."
     }
   },
   "home": {
@@ -845,10 +923,14 @@
     "appliedLive": "Aplicado ahora: {{fields}}",
     "sections": {
       "general": "General",
-      "scripting": "Scripts"
+      "scripting": "Scripts",
+      "files": "Archivos",
+      "dataPlane": "Plano de datos"
     },
     "sectionHelp": {
-      "scripting": "Scripts Lua y funciones por RESP, y scripts y llamadas a funciones por REST y WebSockets, que además necesitan el ajuste Resp.Scripting.AllowOnCommandInterface del controlador. MCP no ejecuta scripts. Mientras enabled está desactivado, Warden deniega todos los comandos de scripts. Todos los campos se aplican al instante. 0 en maxConcurrentPerTenant o maxDurationMs significa el límite del controlador."
+      "scripting": "Scripts Lua y funciones por RESP, y scripts y llamadas a funciones por REST y WebSockets, que además necesitan el ajuste Resp.Scripting.AllowOnCommandInterface del controlador. MCP no ejecuta scripts. Mientras enabled está desactivado, Warden deniega todos los comandos de scripts. Todos los campos se aplican al instante. 0 en maxConcurrentPerTenant o maxDurationMs significa el límite del controlador.",
+      "files": "NFS y SMB para todos los inquilinos. allowedNfsMethods enumera los métodos que los inquilinos pueden activar (tls, kerberos); un método que falte se rechaza para todos. enforceModeBits comprueba los bits de modo POSIX además de los permisos de Warden. posixIdFirst y posixIdLast son el rango del que los usuarios y credenciales nuevos reciben sus IDs POSIX (de 1000 a 2147483646). Todos los campos de aquí se aplican al instante. allowedSmbMethods enumera los métodos de inicio de sesión SMB que los inquilinos pueden activar (accessKey, password, kerberos).",
+      "dataPlane": "Los listeners de Warden. dataPlane.nfs es el listener NFS: sus nombres de host, puertos, versiones de NFS, archivos de certificado y límites necesitan un reinicio; serverHostnames se aplica al instante. rpcBindPort 0 desactiva el asignador de puertos. nsmPort es el monitor de estado de NFSv3, 0 para un puerto libre. enableNsmUdp también lo atiende por UDP, donde se puede falsificar un mensaje que libera los bloqueos de un cliente. dataPlane.smb es el listener SMB: su puerto, versiones de SMB y límites necesitan un reinicio; serverHostnames se aplica al instante."
     },
     "notPersisted": "Se aplicó al servidor en ejecución, pero no se pudo escribir el archivo de configuración; el cambio se pierde al reiniciar.",
     "s3": {
@@ -918,7 +1000,8 @@
   "dataPlane": {
     "unavailableTitle": "Plano de datos no disponible",
     "unreachable": "El plano de datos REST de Warden en {{url}} no respondió. Comprueba la URL del plano de datos en la página de inicio de sesión y que Warden llegue a un controlador PepperX.",
-    "failed": "El plano de datos REST de Warden en {{url}} respondió {{status}}: {{message}}"
+    "failed": "El plano de datos REST de Warden en {{url}} respondió {{status}}: {{message}}",
+    "denied": "No tienes permiso para hacer esto. Hace falta el permiso {{permission}}; un administrador del inquilino puede darlo."
   },
   "scripts": {
     "notAllowed": "Warden o el controlador rechazó el script. Los scripts necesitan el permiso Script, el ajuste scripting.enabled de Warden y el ajuste Resp.Scripting.AllowOnCommandInterface del controlador."
@@ -955,7 +1038,13 @@
     "openContainer": "Abrir el contenedor",
     "goHome": "Ir a Inicio",
     "failed": "El paso falló.",
-    "noDataPlane": "Los contenedores se crean a través del plano de datos de Warden y no hay ninguna URL de plano de datos configurada. Configúrala en la página de inicio de sesión u omite este paso."
+    "noDataPlane": "Los contenedores se crean a través del plano de datos de Warden y no hay ninguna URL de plano de datos configurada. Configúrala en la página de inicio de sesión u omite este paso.",
+    "role": "Rol de la credencial",
+    "roleNone": "Sin rol todavía",
+    "roleHelp": "Sin rol, la clave de acceso inicia sesión pero no puede hacer nada. Viewer lee; Editor también escribe y elimina. Ninguno puede hacer más que el propietario.",
+    "roleFailed": "La credencial se creó, pero no se asignó su rol: {{message}} Asígnalo en Acceso > Asignaciones.",
+    "userRoleHelp": "Sin rol, el usuario no puede hacer nada en los contenedores del inquilino, y tampoco una credencial suya. Viewer lee; Editor también escribe y elimina.",
+    "userRoleFailed": "El usuario se creó, pero no se asignó el rol: {{message}} Asígnalo en Acceso > Asignaciones."
   },
   "tour": {
     "take": "Hacer el recorrido",
@@ -973,7 +1062,7 @@
     "groups": {
       "start": "Inicio resume el tráfico y los rechazos recientes. El asistente de configuración guía por un primer inquilino, usuario, credencial y contenedor.",
       "data": "Las páginas de PepperX para el inquilino seleccionado, a través del plano de datos de Warden. Datos agrupa en pestañas contenedores, objetos, cargas, búsqueda, consultas, el registro de contenedores, las copias de seguridad y las instantáneas; Analítica representa el tráfico.",
-      "govern": "Quién existe y qué puede hacer cada uno. Inquilinos agrupa inquilinos y cuentas; Acceso agrupa usuarios, credenciales, roles, permisos, asignaciones y permisos efectivos; Actividad agrupa el historial de solicitudes, la auditoría y las sesiones.",
+      "govern": "Quién existe y qué puede hacer cada uno. Inquilinos agrupa inquilinos y cuentas; Acceso agrupa usuarios, credenciales, roles, permisos, asignaciones y permisos efectivos; Actividad agrupa el historial de solicitudes, la auditoría, las sesiones y los archivos abiertos y bloqueos.",
       "system": "El clúster detrás de Warden (sus controladores, sus nodos de almacenamiento y si los datos están a salvo), la capacidad, las conexiones de clientes y la configuración de un controlador, el propio Warden y un explorador para llamar a la API directamente."
     },
     "finishTitle": "Fin del recorrido",
@@ -1053,6 +1142,7 @@
     "deleted": "Instantánea {{name}} eliminada.",
     "objectsTitle": "Objetos",
     "objectsNotReady": "Los objetos se pueden explorar cuando la instantánea está lista.",
+    "objectsNotAllowed": "Su rol muestra qué instantáneas hay, pero no lo que contienen.",
     "prefix": "Prefijo",
     "applyPrefix": "Aplicar",
     "includeVersions": "Incluir versiones no actuales y marcadores de eliminación",
@@ -1285,7 +1375,9 @@
     "wardenSettingsLink": "Ajustes de Warden",
     "clusterNote": "Los controladores y nodos de almacenamiento detrás de Warden, de todos los inquilinos. Para detener el tráfico de clientes hacia un controlador, use la página Proxy:",
     "storageNote": "Todos los inquilinos comparten el almacenamiento. Los cambios que haga aquí afectan a todos.",
-    "proxyLink": "Proxy"
+    "proxyLink": "Proxy",
+    "jobsNote": "Los trabajos, las programaciones y los bucles pertenecen a los controladores y sirven a todos los inquilinos. Los cambios aquí afectan a todos.",
+    "filesBypassWarden": "NFS o SMB está activado en este controlador, que está detrás de Warden. Los clientes podrían llegar a sus datos sin Warden. Desactiva Nfs.Enabled y Smb.Enabled."
   },
   "capacity": {
     "nodeNote": "Estas cifras son de todo PepperX, de todos los inquilinos, y nombran los contenedores por su nombre de backend (wx-). La vista Inquilino muestra lo que Warden cuenta para el inquilino elegido en la barra superior.",
@@ -1375,5 +1467,296 @@
     "notAllowed": "Esta política no se ofrece a su inquilino. Elija otra.",
     "notAvailable": "El almacenamiento no puede guardar datos con esta política en este momento. Elija otra o vuelva a intentarlo más tarde.",
     "loadFailed": "No se pudieron cargar las políticas que se ofrecen a su inquilino."
+  },
+  "fileProtocols": {
+    "nfsTitle": "NFS",
+    "nfsHelp": "Desactivado hasta que lo actives. Cada método está desactivado, permitido (un cliente puede usarlo) u obligatorio (todos los clientes deben usarlo). Si ambos son obligatorios, las llamadas Kerberos solo se aceptan dentro de una conexión con TLS mutuo.",
+    "enabled": "NFS activado para este inquilino",
+    "enabledHelp": "Los clientes montan los contenedores del inquilino a través del listener NFS de Warden. Necesita TLS mutuo o Kerberos.",
+    "tls": "TLS mutuo",
+    "tlsHelp": "El cliente presenta un certificado registrado en una de las credenciales del inquilino (Acceso > Credenciales > Certificados de cliente) y actúa como esa credencial.",
+    "kerberos": "Kerberos",
+    "kerberosHelp": "El cliente presenta un ticket de uno de los reinos de abajo, asignado a un usuario del inquilino.",
+    "tlsNotAllowed": "El sistema no permite TLS mutuo para NFS (files.allowedNfsMethods). Un administrador del sistema puede permitirlo en Sistema > Configuración.",
+    "kerberosNotAllowed": "El sistema no permite Kerberos para NFS (files.allowedNfsMethods). Un administrador del sistema puede permitirlo en Sistema > Configuración.",
+    "needsMethod": "Activa TLS mutuo o Kerberos para activar NFS: AUTH_SYS por sí solo nunca se acepta.",
+    "minimumFlavor": "Variante de Kerberos más débil aceptada",
+    "flavor": "Variante de Kerberos",
+    "flavorHelp": "Los clientes pueden usar: {{flavors}}.",
+    "flavorOff": "Kerberos está desactivado.",
+    "current": "Guardado:",
+    "on": "Activado",
+    "off": "Desactivado",
+    "listenerOff": "El listener NFS de Warden está desactivado (dataPlane.nfs.enabled), así que ningún cliente puede montar todavía. Un administrador del sistema lo activa en Sistema > Configuración.",
+    "systemTitle": "Lo que permite el sistema",
+    "systemHelp": "Lo define un administrador del sistema en Sistema > Configuración; aquí es de solo lectura.",
+    "listener": "Listener NFS",
+    "listening": "Activado",
+    "notListening": "Desactivado",
+    "allowedMethods": "Métodos que pueden usar los inquilinos",
+    "noMethods": "Ninguno",
+    "hostnames": "Nombres de host que montan los clientes",
+    "port": "Puerto",
+    "posixInvalid": "Escribe un número entero.",
+    "posixRange": "Debe estar entre 1000 y 2147483646.",
+    "posixNobody": "65534 es el ID de nobody y no se puede usar."
+  },
+  "certificates": {
+    "title": "Certificados de cliente de {{name}}",
+    "summary": "Un cliente NFS que presenta uno de estos certificados por TLS mutuo actúa como esta credencial. Un certificado queda fijado por su huella SHA-256, que es única en todo el sistema.",
+    "privateKeyWarning": "Pega solo el certificado. Nunca pegues ni subas una clave privada: se queda en el cliente.",
+    "empty": "Esta credencial todavía no tiene certificados de cliente.",
+    "add": "Registrar certificado",
+    "full": "Una credencial tiene como máximo {{count}} certificados.",
+    "registerTitle": "Registrar un certificado",
+    "nameHelp": "Opcional. Si se deja vacío, se usa el nombre común (CN) del certificado.",
+    "pem": "Certificado (PEM)",
+    "pemPlaceholder": "-----BEGIN CERTIFICATE-----",
+    "pemHelp": "Pega el texto PEM o elige un archivo .pem o .crt abajo.",
+    "file": "Archivo de certificado",
+    "fileUnreadable": "No se pudo leer el archivo.",
+    "pemRequired": "Pega un certificado o elige un archivo.",
+    "privateKey": "Este texto contiene una clave privada. Quítala y envía solo el certificado.",
+    "notPem": "Esto no es un certificado PEM (BEGIN CERTIFICATE ... END CERTIFICATE).",
+    "register": "Registrar",
+    "registered": "Certificado registrado.",
+    "thumbprint": "Huella (SHA-256)",
+    "subject": "Sujeto",
+    "issuer": "Emisor",
+    "validity": "Validez",
+    "validFrom": "Desde {{date}}",
+    "validTo": "Hasta {{date}}",
+    "expired": "Caducado",
+    "rename": "Cambiar nombre",
+    "renameTitle": "Cambiar el nombre del certificado",
+    "enable": "Activar",
+    "enabled": "Certificado activado.",
+    "disable": "Desactivar",
+    "disabled": "Certificado desactivado.",
+    "remove": "Quitar",
+    "removeTitle": "¿Quitar el certificado?",
+    "removeMessage": "Desde ahora se rechazan los clientes NFS que presenten {{name}}.",
+    "removed": "Certificado quitado."
+  },
+  "kerberos": {
+    "realm": "Reino",
+    "realmHelp": "En mayúsculas, por ejemplo CORP.EXAMPLE. No se puede cambiar después, y un reino pertenece a un solo inquilino en todo el sistema.",
+    "kdcs": "KDC",
+    "kdcsHelp": "Un host o host:puerto por línea. Déjalo vacío para encontrarlos por DNS.",
+    "kdcsDns": "Por DNS",
+    "mappingRule": "Regla de asignación",
+    "mappingRuleHelp": "Cómo encuentra su usuario un principal sin asignación explícita. Los principales de máquina (host/..., nfs/...) solo se asignan de forma explícita.",
+    "mappingDomain": "Dominio de asignación",
+    "mappingDomainHelp": "Para Nombre en un dominio: el principal alice se asigna al usuario cuyo correo es alice@ este dominio.",
+    "mappingDomainRequired": "Nombre en un dominio necesita un dominio de asignación.",
+    "deleteDetail": "Su keytab y sus asignaciones de principales se eliminan con él, y sus tickets se rechazan.",
+    "keytab": "Keytab",
+    "keytabEntries_one": "{{count}} clave",
+    "keytabEntries_other": "{{count}} claves",
+    "keytabMissing": "Sin keytab",
+    "keytabAction": "Keytab",
+    "mapsAction": "Asignaciones de principales",
+    "keytabTitle": "Keytab de {{realm}}",
+    "keytabHelp": "El keytab de servicio con el que Warden acepta tickets de {{realm}}. Debe contener una clave AES del principal nfs/ (para NFS) o del principal cifs/ (para SMB) de cada nombre de host al que se conectan los clientes. Se guarda cifrado y no se vuelve a mostrar; solo se listan sus entradas, nunca una clave.",
+    "expected": "Principales que pedirán los clientes:",
+    "keytabStored": "Keytab guardado el {{date}}.",
+    "noKeytab": "No hay keytab guardado, así que se rechazan los tickets de este reino.",
+    "missingPrincipals": "No hay clave compatible para: {{principals}}. Se rechazan los clientes que montan esos nombres de host.",
+    "noEntries": "El keytab no tiene entradas.",
+    "principal": "Principal",
+    "keyVersion": "Versión de clave",
+    "encryptionType": "Tipo de cifrado",
+    "supported": "Compatible",
+    "unsupported": "No compatible",
+    "uploadKeytab": "Subir un keytab",
+    "replaceKeytab": "Reemplazar el keytab",
+    "keytabFile": "Archivo keytab",
+    "keytabFileHelp": "Un keytab MIT de 1 MiB como máximo. Se lee en el navegador y solo se envía a Warden.",
+    "keytab_tooLarge": "El keytab ocupa más de 1 MiB.",
+    "keytab_empty": "El archivo está vacío.",
+    "upload": "Subir",
+    "keytabUploaded": "Keytab guardado.",
+    "removeKeytab": "Quitar keytab",
+    "removeKeytabTitle": "¿Quitar el keytab de {{realm}}?",
+    "removeKeytabMessage": "Los tickets de este reino se rechazan hasta que se suba un keytab nuevo.",
+    "keytabRemoved": "Keytab quitado.",
+    "mapsTitle": "Asignaciones de principales de {{realm}}",
+    "mapsHelp": "Una asignación explícita tiene prioridad sobre la regla del reino ({{rule}}). Un principal se asigna como máximo una vez.",
+    "noMaps": "Todavía no hay asignaciones explícitas.",
+    "addMap": "Asignar un principal",
+    "principalPlaceholder": "alice o host/client.example",
+    "principalHelp": "Sin el reino: se añade @{{realm}}.",
+    "principalHasRealm": "Omite el reino (la parte desde @).",
+    "principalInvalid": "Un principal no tiene espacios.",
+    "map": "Asignar",
+    "mapped": "Principal asignado.",
+    "unmap": "Quitar asignación",
+    "unmapTitle": "¿Quitar la asignación?",
+    "unmapMessage": "{{principal}} ya no se asigna a su usuario. Desde ahora se le aplica la regla del reino.",
+    "unmapped": "Asignación quitada."
+  },
+  "nfsConnect": {
+    "title": "NFS",
+    "summary": "Monta los contenedores del inquilino desde un cliente Linux con TLS mutuo o Kerberos. La ruta de exportación es el nombre del contenedor; / lista los contenedores que puedes leer.",
+    "noTenant": "No hay inquilino elegido, así que no se muestra la configuración NFS del inquilino. Elija un inquilino en la barra superior.",
+    "unknown": "No se pudo leer la configuración NFS del inquilino; se muestran ambos métodos.",
+    "off": "NFS está desactivado para este inquilino. Un administrador del inquilino lo activa en Acceso > Protocolos de archivos.",
+    "openSettings": "Abrir Protocolos de archivos",
+    "listenerOff": "El listener NFS de Warden está desactivado, así que un montaje falla hasta que un administrador del sistema lo active.",
+    "container": "Contenedor",
+    "containerPlaceholder": "mi-contenedor",
+    "containerHelp": "Déjalo vacío para montar / y ver todos los contenedores que puedes leer.",
+    "version": "Versión de NFS",
+    "v42": "NFSv4.2",
+    "v3": "NFSv3",
+    "host": "Nombre de host",
+    "server": "Servidor {{host}}, puerto {{port}}.",
+    "authSys": "AUTH_SYS por sí solo siempre se rechaza.",
+    "tlsTitle": "TLS mutuo",
+    "tlsStep1": "Registra el certificado del cliente en una credencial: Acceso > Credenciales y luego Certificados de cliente en su fila. El cliente actúa como esa credencial.",
+    "tlsStep2": "Instala ktls-utils. Pide a un administrador del sistema la autoridad del certificado NFS de Warden y guárdala como /etc/pki/nfs/warden-ca.pem. Después configura tlshd con el segundo comando.",
+    "tlsStep3": "Monta con xprtsec=mtls.",
+    "tlshd": "Configuración de tlshd",
+    "tlsOff": "TLS mutuo está desactivado para este inquilino.",
+    "kerberosTitle": "Kerberos",
+    "kerberosStep1": "Un administrador del inquilino registra el reino, sube un keytab con nfs/<host>@REALM y asigna principales (o elige una regla de asignación) en Acceso > Protocolos de archivos.",
+    "kerberosStep2": "En el cliente, ejecuta el primer comando de abajo. mount se ejecuta como root, así que root necesita su propio tique; los demás obtienen el suyo con kinit.",
+    "kerberosStep3": "Monta con sec= y una de las variantes que acepta el inquilino.",
+    "kerberosClient": "Ticket y rpc.gssd",
+    "kerberosOff": "Kerberos está desactivado para este inquilino.",
+    "mount": "Montar",
+    "bothRequired": "El inquilino exige ambos métodos, así que un montaje Kerberos también va dentro de TLS mutuo.",
+    "openCredentials": "Abrir Credenciales",
+    "makeCertificate": "Crear un certificado en el cliente",
+    "tlsStepMake": "En el cliente, crea una clave y un certificado con el primer comando de abajo. Muestra el certificado; la clave se queda en el cliente.",
+    "v3Help": "NFSv3 pregunta al puerto 111 de Warden dónde están sus servicios, y en el cliente debe ejecutarse rpcbind. Es preferible NFSv4.2.",
+    "v3Kerberos": "Linux no puede montar NFSv3 con Kerberos: pide el montaje sin el tique. Elija NFSv4.2.",
+    "trouble": {
+      "refused": {
+        "means": "El certificado o el tique fue rechazado, el contenedor no existe o no puedes leerlo.",
+        "action": "Comprueba que el certificado esté registrado, activado y no haya caducado. Un certificado o tique rechazado figura en Actividad > Auditoría. Si no hay nada, la credencial o el usuario no tiene un rol que lea el contenedor."
+      },
+      "tls": {
+        "means": "El kernel del cliente es anterior a 6.5 o tlshd no se está ejecutando.",
+        "action": "Compruébalo con uname -r y systemctl status tlshd."
+      },
+      "denied": {
+        "means": "Tu rol no lo permite.",
+        "action": "Pide el permiso a un administrador del inquilino."
+      }
+    },
+    "roleNote": "La credencial y su propietario necesitan cada uno un rol que lea el contenedor: Acceso > Asignaciones, en Ámbitos de credenciales y Asignaciones de roles a usuarios."
+  },
+  "smb": {
+    "title": "SMB",
+    "help": "Desactivado hasta que lo active. Los clientes Windows, macOS y Linux abren los contenedores del inquilino como recursos compartidos. Nunca se aceptan sesiones de invitado ni anónimas, y todas las sesiones van firmadas.",
+    "enabled": "SMB activado para este inquilino",
+    "discard": "Descartar cambios de SMB",
+    "save": "Guardar configuración de SMB",
+    "listenerOff": "El listener SMB de Warden está desactivado (dataPlane.smb.enabled), así que ningún cliente puede conectarse todavía. Un administrador del sistema lo activa en Sistema > Configuración.",
+    "needsMethod": "Active las claves de acceso, las contraseñas SMB o Kerberos para activar SMB.",
+    "accessKeyHelp": "La clave de acceso es el nombre de usuario y su clave secreta es la contraseña. La credencial debe poder firmar solicitudes.",
+    "accessKeyNotAllowed": "El sistema no permite claves de acceso para SMB (files.allowedSmbMethods). Un administrador del sistema puede permitirlas en Sistema > Configuración.",
+    "passwordNotAllowed": "El sistema no permite contraseñas SMB (files.allowedSmbMethods). Un administrador del sistema puede permitirlas en Sistema > Configuración.",
+    "kerberosHelp": "El cliente presenta un ticket de uno de los reinos de abajo, asignado a un usuario del inquilino.",
+    "kerberosNotAllowed": "El sistema no permite Kerberos para SMB (files.allowedSmbMethods). Un administrador del sistema puede permitirlo en Sistema > Configuración.",
+    "kerberosConnectHelp": "Obtenga primero un ticket: inicie sesión en el dominio o ejecute kinit. Conéctese con un nombre de host para el que el keytab del reino tenga un principal cifs/, no con una dirección IP.",
+    "encryption": "Cifrado (SMB 3)",
+    "encryptionHelp": "Los clientes SMB 2 no pueden cifrar: sus sesiones van firmadas, pero cualquiera en la red puede leerlas.",
+    "listener": "Listener SMB",
+    "allowedMethods": "Métodos de inicio de sesión SMB que pueden usar los inquilinos",
+    "hostnames": "Nombres de host a los que se conectan los clientes SMB",
+    "port": "Puerto SMB",
+    "minDialect": "Versión mínima de SMB",
+    "openSettings": "Abrir Protocolos de archivos",
+    "off": "SMB está desactivado para este inquilino. Un administrador del inquilino lo activa en Acceso > Protocolos de archivos.",
+    "connectHelp": "Abra un contenedor del inquilino como recurso compartido. El nombre del recurso es el nombre del contenedor.",
+    "container": "Recurso compartido (contenedor)",
+    "containerHelp": "Un contenedor creado después de conectarse aparece al conectarse de nuevo.",
+    "signIn": "Iniciar sesión con",
+    "host": "Nombre de host SMB",
+    "otherPort": "El puerto SMB es {{port}}, no 445. La mayoría de las versiones de Windows solo se conectan al puerto 445.",
+    "asksPassword": "Cada comando pide la contraseña.",
+    "client": {
+      "windows": "Windows",
+      "macos": "macOS",
+      "linux": "Linux (cifs-utils)",
+      "smbclient": "smbclient"
+    },
+    "passwordTitle": "Contraseña SMB de {{name}}",
+    "userName": "Nombre de usuario:",
+    "passwordSetOn": "Establecida el {{date}}.",
+    "passwordNone": "Este usuario no tiene contraseña SMB.",
+    "newPassword": "Nueva contraseña SMB",
+    "passwordLength": "De {{min}} a {{max}} caracteres, y distinta de la contraseña de acceso.",
+    "repeatPassword": "Repita la contraseña SMB",
+    "passwordMismatch": "Las dos contraseñas son distintas.",
+    "savePassword": "Establecer contraseña SMB",
+    "removePassword": "Quitar contraseña SMB",
+    "removePasswordTitle": "¿Quitar la contraseña SMB de {{name}}?",
+    "removePasswordMessage": "Terminan las sesiones SMB iniciadas con ella. La contraseña de acceso y las claves de acceso siguen funcionando.",
+    "passwordSaved": "Contraseña SMB establecida.",
+    "passwordRemoved": "Contraseña SMB quitada.",
+    "passwordHelp": "El ID de usuario es el nombre de usuario y la contraseña SMB del usuario es la contraseña. Un administrador la establece en Acceso > Usuarios.",
+    "passwordDialogHelp": "Los clientes SMB inician sesión con el ID de usuario y esta contraseña. Es distinta de la contraseña de acceso y no se vuelve a mostrar.",
+    "accessKey": "Nombre de usuario de SMB (clave de acceso)",
+    "userId": "Nombre de usuario de SMB (ID de usuario)",
+    "userMissing": "Rellénalo antes de copiar un comando. Un administrador lo encuentra en Acceso.",
+    "trouble": {
+      "signIn": {
+        "means": "El nombre de usuario o la contraseña no son correctos, este método está desactivado, o la clave de acceso o el usuario no tiene un rol que lea este contenedor.",
+        "action": "Usa la clave de acceso y su clave secreta, o el ID de usuario y la contraseña de SMB, no la contraseña de inicio de sesión."
+      },
+      "ticket": {
+        "means": "El cliente no tiene un ticket de Kerberos para este nombre de host.",
+        "action": "Ejecute kinit y luego klist. Use un nombre de host para el que el keytab del reino tenga un principal cifs/."
+      },
+      "dialect": {
+        "means": "El cliente pidió una versión de SMB que Warden no ofrece, o no cifró aunque el inquilino lo exige.",
+        "action": "Usa el comando de arriba: pide vers=3.1.1, y seal si el inquilino exige cifrado."
+      },
+      "share": {
+        "means": "El contenedor no existe o no puedes leerlo.",
+        "action": "Comprueba el nombre en Datos > Recursos compartidos."
+      },
+      "denied": {
+        "means": "Tu rol no lo permite.",
+        "action": "Pide el permiso a un administrador del inquilino."
+      }
+    },
+    "roleNote": "Una clave de acceso no puede hacer nada hasta que ella y su propietario tengan cada uno un rol: Acceso > Asignaciones, en Ámbitos de credenciales y Asignaciones de roles a usuarios.",
+    "noTenant": "No hay inquilino elegido, así que no se muestra la configuración SMB del inquilino. Elija un inquilino en la barra superior.",
+    "unknown": "No se pudo leer la configuración SMB del inquilino; se muestran ambos métodos."
+  },
+  "shares": {
+    "summary": "Cada contenedor del inquilino es una exportación NFS y un recurso compartido SMB mientras el inquilino tenga activado el protocolo, salvo que se haya retirado o puesto en solo lectura en sus detalles, en Archivos. Ves los contenedores que puedes leer.",
+    "changeSettings": "Ajustes de protocolos de archivos",
+    "container": "Contenedor",
+    "nfsExport": "Exportación NFS",
+    "smbShare": "Recurso compartido SMB",
+    "notOffered": "Desactivado",
+    "howToConnect": "Cómo conectarse",
+    "empty": "Todavía no hay contenedores. Crea uno en Contenedores.",
+    "state": {
+      "on": "{{protocol}} está activado.",
+      "off": "{{protocol}} está desactivado para este inquilino. Un administrador del inquilino lo activa en Acceso > Protocolos de archivos.",
+      "listenerOff": "El inquilino tiene {{protocol}} activado, pero el servicio de {{protocol}} de Warden está desactivado: nadie puede conectarse hasta que un administrador del sistema lo active.",
+      "unknown": "No se pudo leer si {{protocol}} está activado."
+    },
+    "withdrawn": "Retirado",
+    "readOnly": "Solo lectura"
+  },
+  "fileHolds": {
+    "noNode": "No respondió ningún controlador. Inténtalo de nuevo."
+  },
+  "fileAccess": {
+    "title": "Acceso a archivos",
+    "nfs": "Ofrecer por NFS",
+    "smb": "Ofrecer por SMB",
+    "readOnly": "Solo lectura para NFS y SMB",
+    "help": "Se aplica a todos, también a los administradores y a los clientes ya conectados. Nunca permite más que un rol. REST y S3 no se ven afectados.",
+    "unknown": "No se pudo leer el acceso a archivos de este contenedor.",
+    "withdrawnNote": "El contenedor {{container}} no se ofrece por {{protocol}}. Un administrador puede volver a ofrecerlo en sus detalles, en Archivos.",
+    "readOnlyNote": "El contenedor {{container}} es de solo lectura para NFS y SMB: los clientes lo leen y se rechaza cualquier cambio, sea cual sea el rol."
   }
 }

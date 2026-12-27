@@ -11,6 +11,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
+import useFocusRequest from '@hooks/useFocusRequest.js';
 import useFormatters from '@hooks/useFormatters.js';
 import { MISSING_VALUE } from '../i18n/formatters.js';
 import ActivityChart, { getTimeRange, rangeWindow } from '@components/ActivityChart.jsx';
@@ -21,17 +22,26 @@ import { AlertIcon } from '@components/Icons.jsx';
 import { MemoryGauge, TypeCountGrid } from '@components/DataTypePanels.jsx';
 import { ClusterMetric, StorageBanner, loadStorageGlance, storageAttention } from '@components/storage/HomeStorage.jsx';
 import { hitRate, memoryLevel } from '@utils/valueTypes.js';
+import { NFS_SETTINGS_PATH, nfsState } from '@utils/nfsExports.js';
+import { SMB_SETTINGS_PATH, smbRestartPending } from '@utils/smb.js';
+import { dismissKeyRenames, dismissedCount, keyRenamesPath, loadKeyRenameSummary } from '@utils/keyRenames.js';
 
 export default function HomeView() {
   const { t } = useTranslation();
-  const { client, mode } = useApp();
+  const { client, mode, endpoint, serverInfo } = useApp();
   const formatters = useFormatters();
   const navigate = useNavigate();
+  const focusAttention = useFocusRequest('home-attention');
 
   const [rangeId, setRangeId] = useState('day');
   const [stats, setStats] = useState(null);
   const [summary, setSummary] = useState(null);
   const [glance, setGlance] = useState(null);
+  // Keys the 0.7.0 upgrade renamed (F20): a line here until dismissed, remembered per controller.
+  const [renames, setRenames] = useState(null);
+  const [unshared, setUnshared] = useState([]);
+  const [unstarted, setUnstarted] = useState([]);
+  const [renamesDismissedAt, setRenamesDismissedAt] = useState(() => dismissedCount(endpoint));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -64,6 +74,48 @@ export default function HomeView() {
     void load(rangeId);
   }, [load, rangeId]);
 
+  useEffect(() => {
+    setRenamesDismissedAt(dismissedCount(endpoint));
+  }, [endpoint]);
+
+  // Read once the mode is known: a Memory controller starts empty and has nothing to rename. A failure leaves the line out.
+  const modeKnown = Boolean(serverInfo);
+  useEffect(() => {
+    let isCurrent = true;
+    setRenames(null);
+    if (!client || !modeKnown || mode === 'Memory') return undefined;
+    loadKeyRenameSummary(client)
+      .then((value) => {
+        if (isCurrent) setRenames(value);
+      })
+      .catch(() => {});
+    return () => {
+      isCurrent = false;
+    };
+  }, [client, modeKnown, mode]);
+
+  // A file protocol that waits for a restart, or is on with nothing to mount. Small reads; a failure leaves the lines out.
+  useEffect(() => {
+    let isCurrent = true;
+    setUnshared([]);
+    setUnstarted([]);
+    if (!client) return undefined;
+    const check = async () => {
+      const settings = await client.serverSettings();
+      if (isCurrent) setUnstarted([...(nfsState(settings) === 'pending' ? ['nfs'] : []), ...(smbRestartPending(settings) ? ['smb'] : [])]);
+      const none = async (isOn, list) => Boolean(isOn) && (await list()).totalCount === 0;
+      const [nfs, smb] = await Promise.all([
+        none(settings?.Nfs?.Enabled, () => client.listNfsExports({ maxResults: 1 })),
+        none(settings?.Smb?.Enabled, () => client.listSmbShares({ pageSize: 1 })),
+      ]);
+      if (isCurrent) setUnshared([...(nfs ? ['nfs'] : []), ...(smb ? ['smb'] : [])]);
+    };
+    check().catch(() => {});
+    return () => {
+      isCurrent = false;
+    };
+  }, [client]);
+
   const nodes = stats?.Nodes ?? [];
   const successRate = summary?.TotalCount > 0 ? summary.TotalSuccess / summary.TotalCount : null;
 
@@ -82,6 +134,30 @@ export default function HomeView() {
     }
   }
   attention.push(...storageLines);
+  if (unstarted.includes('nfs')) attention.push({ key: 'nfs-unstarted', message: t('exports.nfsRestartPending'), to: NFS_SETTINGS_PATH, linkLabel: t('exports.openSettings') });
+  if (unstarted.includes('smb')) attention.push({ key: 'smb-unstarted', message: t('shares.smbRestartPending'), to: SMB_SETTINGS_PATH, linkLabel: t('shares.openSettings') });
+  if (unshared.includes('nfs')) attention.push({ key: 'nfs-unshared', message: t('home.attentionNfsUnshared'), to: '/files/exports?add=', linkLabel: t('exports.add') });
+  if (unshared.includes('smb')) attention.push({ key: 'smb-unshared', message: t('home.attentionSmbUnshared'), to: '/files/shares?add=', linkLabel: t('shares.add') });
+  if (renames && (renamesDismissedAt === null || renames.count > renamesDismissedAt)) {
+    attention.push({
+      key: 'key-renames',
+      message:
+        renames.containers === null
+          ? t('keyRenames.homeLineKeys', { count: renames.count })
+          : t('keyRenames.homeLine', {
+              count: renames.count,
+              containers: t('keyRenames.homeContainers', { count: renames.containers }),
+            }),
+      to: keyRenamesPath(),
+      linkLabel: t('keyRenames.review'),
+      onDismiss: () => {
+        dismissKeyRenames(endpoint, renames.count);
+        setRenamesDismissedAt(renames.count);
+        focusAttention();
+      },
+      dismissLabel: t('keyRenames.dismissLabel'),
+    });
+  }
   if (summary?.TotalFailure > 0) {
     attention.push({
       key: 'failures',
@@ -208,7 +284,7 @@ export default function HomeView() {
       </Card>
 
       <div className="split-grid">
-        <Card title={t('home.attention')}>
+        <Card title={t('home.attention')} titleId="home-attention">
           {attention.length === 0 ? (
             <p className="muted card-padded">{t('home.attentionNone')}</p>
           ) : (
@@ -217,7 +293,12 @@ export default function HomeView() {
                 <li key={item.key}>
                   <AlertIcon size={16} />
                   <span>{item.message}</span>
-                  <Link to={item.to}>{t('common.view')}</Link>
+                  <Link to={item.to}>{item.linkLabel ?? t('common.view')}</Link>
+                  {item.onDismiss ? (
+                    <button type="button" className="link-button" onClick={item.onDismiss} aria-label={item.dismissLabel}>
+                      {t('keyRenames.dismiss')}
+                    </button>
+                  ) : null}
                 </li>
               ))}
             </ul>

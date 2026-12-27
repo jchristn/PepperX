@@ -1,0 +1,138 @@
+# pjdfstest expected results against the PepperX node filesystem REST API
+#
+# pjdfstest commit 85a8aea9e685999ef0540392fd80535f873d7ff7 (classic sh suite), driven by pjdfstest-shim.py.
+# Measured on PepperX 0.7.0 development (branch fp/fpgaps), Memory and Durable mode, Linux container, tmpfs mount.
+#
+# Format: <dir>/<file>  <mode>  points <test points>  <reason>
+#   mode: both, Memory, or Durable. Points are TAP test numbers in that file.
+#   (a) PepperX server behavior a POSIX filesystem would not show
+#   (b) semantics the REST API does not offer (permission enforcement, caller identity)
+#   (c) shim limitation (none remain in this list: the shim's own gaps were fixed or bridged, see README.md)
+# A point listed under a cause failed because of it directly or because an earlier point of the same file failed
+# for that cause (pjdfstest scripts keep going after a failure, so one unexpected success fails the checks after it).
+
+## Failing test points
+
+chmod/00.t  both     points 87-88,91-92,95-96,99-100,103-104,107-108  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+chmod/00.t  both     points 117  (b) setuid and setgid bits are kept where POSIX clears them (chown, chmod 02xxx by a caller outside the group, a write by a non-owner); the API has no caller identity and PATCH stores Mode, Uid, and Gid as sent
+chmod/03.t  both     points 5  (b) a path over _PC_PATH_MAX (1024) whose folders could not be created (each is over the key limit): the shim checks only the 4096-byte kernel PATH_MAX, so the lookup stops at the first missing folder (ENOENT where ENAMETOOLONG is expected)
+chmod/05.t  both     points 8  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+chmod/07.t  both     points 7-8,10-11,17-18,20-21  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+chmod/12.t  both     points 3-4,7-8,11-12  (b) setuid and setgid bits are kept where POSIX clears them (chown, chmod 02xxx by a caller outside the group, a write by a non-owner); the API has no caller identity and PATCH stores Mode, Uid, and Gid as sent
+chown/00.t  both     points 1148-1152,1154-1158,1162-1166,1169-1173,1175-1179,1183-1187,1190-1194,1196-1200,1204-1208,1211-1215,1217-1221,1225-1229,1232-1236,1238-1242,1246-1250,1253-1257,1259-1263,1267-1271,1274-1278  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+chown/00.t  both     points 599,603,614-615,620-621,635,639,701,705,716-717,722-723,737,741,752,756,767-768,773-774,788,792,803,807,818-819,824-825,839,843,854,858,869-870,875-876,890,894  (b) setuid and setgid bits are kept where POSIX clears them (chown, chmod 02xxx by a caller outside the group, a write by a non-owner); the API has no caller identity and PATCH stores Mode, Uid, and Gid as sent
+chown/03.t  both     points 5,10  (b) a path over _PC_PATH_MAX (1024) whose folders could not be created (each is over the key limit): the shim checks only the 4096-byte kernel PATH_MAX, so the lookup stops at the first missing folder (ENOENT where ENAMETOOLONG is expected)
+chown/05.t  both     points 8-9,11  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+chown/07.t  both     points 6-9,11-14,19-22,26-29,31-34,39-42,46-49,51-54,59-62,66-69,71-74,79-82,86-89,91-94,99-102,106-109,111-114,119-122,126-129  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+ftruncate/03.t  both     points 5  (b) a path over _PC_PATH_MAX (1024) whose folders could not be created (each is over the key limit): the shim checks only the 4096-byte kernel PATH_MAX, so the lookup stops at the first missing folder (ENOENT where ENAMETOOLONG is expected)
+ftruncate/05.t  both     points 8,10  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+ftruncate/06.t  both     points 3,6  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+link/00.t  both     points 169-172,176,183,190,197,202  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+link/03.t  both     points 10-11,13  (b) the key limit is 1024 bytes for a file and 1023 for a folder (a folder key ends in '/'); the shim reports _PC_PATH_MAX 1024, so a 1024-byte file path is accepted where ENAMETOOLONG is expected
+link/06.t  both     points 10-11,14,16-18  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+link/07.t  both     points 10,12,15-17  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+mkdir/05.t  both     points 7,9  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+mkdir/06.t  both     points 7,9  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+mkfifo/03.t  both     points 4  (b) the key limit is 1024 bytes for a file and 1023 for a folder (a folder key ends in '/'); the shim reports _PC_PATH_MAX 1024, so a 1024-byte file path is accepted where ENAMETOOLONG is expected
+mkfifo/05.t  both     points 7,9  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+mkfifo/06.t  both     points 7,9  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+mknod/03.t  both     points 4,8,12  (b) the key limit is 1024 bytes for a file and 1023 for a folder (a folder key ends in '/'); the shim reports _PC_PATH_MAX 1024, so a 1024-byte file path is accepted where ENAMETOOLONG is expected
+mknod/05.t  both     points 7,9  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+mknod/06.t  both     points 7,9  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+open/03.t  both     points 4  (b) the key limit is 1024 bytes for a file and 1023 for a folder (a folder key ends in '/'); the shim reports _PC_PATH_MAX 1024, so a 1024-byte file path is accepted where ENAMETOOLONG is expected
+open/05.t  both     points 7  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+open/06.t  both     points 18-19,22-23,26-27,29,31,33,35,37,39,41-43,45-47,49-51,53-55,57-59,61-63,78,82,86,88,90,92,94,96,98,100,102,104,106,108,110,126,128,130,132,134,136,138,140,142  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+open/07.t  both     points 6,8,10,12,14,16,18,20,22  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+open/08.t  both     points 2-3  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+rename/00.t  both     points 95-97,99,103-105,107-109,111-113,115-117,119-122  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+rename/02.t  both     points 4-6  (b) the key limit is 1024 bytes for a file and 1023 for a folder (a folder key ends in '/'); the shim reports _PC_PATH_MAX 1024, so a 1024-byte file path is accepted where ENAMETOOLONG is expected
+rename/04.t  both     points 10-11,14-16,18  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+rename/05.t  both     points 10,12,14,16-17  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+rename/09.t  both     points 300-302,304-305,310-311,316-317,322-323,328-329,334-335,338,342-344,346-347,352-353,358-359,364-365,370-371,376-377,380,674-676,678-679,684-685,690-691,696-697,702-703,708-709,712,716-718,720-721,726-727,732-733,738-739,744-745,750-751,754,1048-1050,1052-1053,1058-1059,1064-1065,1070-1071,1076-1077,1082-1083,1086,1090-1092,1094-1095,1100-1101,1106-1107,1112-1113,1118-1119,1124-1125,1128,1422-1424,1426-1427,1432-1433,1438-1439,1444-1445,1450-1451,1456-1457,1460,1464-1466,1468-1469,1474-1475,1480-1481,1486-1487,1492-1493,1498-1499,1502,1796-1798,1800-1801,1806-1807,1812-1813,1818-1819,1824-1825,1830-1831,1834,1838-1840,1842-1843,1848-1849,1854-1855,1860-1861,1866-1867,1872-1873,1876,2170-2172,2174-2175,2180-2181,2186-2187,2192-2193,2198-2199,2204-2205,2208,2212-2214,2216-2217,2222-2223,2228-2229,2234-2235,2240-2241,2246-2247,2250,2266-2269,2271-2276,2279,2281,2286-2289,2291-2296,2299,2301,2330-2337,2342-2349  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+rename/10.t  both     points 271-273,277-278,283-284,289-290,295-296,301-302,305,311-313,317-318,323-324,329-330,335-336,341-342,345,611-613,617-618,623-624,629-630,635-636,641-642,645,651-653,657-658,663-664,669-670,675-676,681-682,685,951-953,957-958,963-964,969-970,975-976,981-982,985,991-993,997-998,1003-1004,1009-1010,1015-1016,1021-1022,1025,1291-1293,1297-1298,1303-1304,1309-1310,1315-1316,1321-1322,1325,1331-1333,1337-1338,1343-1344,1349-1350,1355-1356,1361-1362,1365,1631-1633,1637-1638,1643-1644,1649-1650,1655-1656,1661-1662,1665,1671-1673,1677-1678,1683-1684,1689-1690,1695-1696,1701-1702,1705,1971-1973,1977-1978,1983-1984,1989-1990,1995-1996,2001-2002,2005,2011-2013,2017-2018,2023-2024,2029-2030,2035-2036,2041-2042,2045,2084-2087,2092-2095  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+rename/24.t  both     points 4-5,8-9  (b) a folder's LinkCount is always 1; POSIX filesystems count '.' and each subfolder's '..' (rename/24 checks 2 and 3)
+rmdir/03.t  both     points 5  (b) a path over _PC_PATH_MAX (1024) whose folders could not be created (each is over the key limit): the shim checks only the 4096-byte kernel PATH_MAX, so the lookup stops at the first missing folder (ENOENT where ENAMETOOLONG is expected)
+rmdir/07.t  both     points 6,8  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+rmdir/08.t  both     points 6,8  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+rmdir/11.t  both     points 36-38,43-45  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+symlink/03.t  both     points 5  (b) the key limit is 1024 bytes for a file and 1023 for a folder (a folder key ends in '/'); the shim reports _PC_PATH_MAX 1024, so a 1024-byte file path is accepted where ENAMETOOLONG is expected
+symlink/03.t  both     points 6  (b) a symlink target may have 4096 bytes, the limit of Linux; pjdfstest expects ENAMETOOLONG at _PC_PATH_MAX, which is 1024 here
+symlink/05.t  both     points 7,9  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+symlink/06.t  both     points 7,9  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+truncate/00.t  both     points 18-19  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+truncate/03.t  both     points 5  (b) a path over _PC_PATH_MAX (1024) whose folders could not be created (each is over the key limit): the shim checks only the 4096-byte kernel PATH_MAX, so the lookup stops at the first missing folder (ENOENT where ENAMETOOLONG is expected)
+truncate/05.t  both     points 8,10  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+truncate/06.t  both     points 3,6  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+unlink/00.t  both     points 52-54,56-58,60-62,64-66,68-70  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+unlink/03.t  both     points 4  (b) a path over _PC_PATH_MAX (1024) whose folders could not be created (each is over the key limit): the shim checks only the 4096-byte kernel PATH_MAX, so the lookup stops at the first missing folder (ENOENT where ENAMETOOLONG is expected)
+unlink/05.t  both     points 6,8  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+unlink/06.t  both     points 6,8  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+unlink/11.t  both     points 39-41,46-48,83-85,90-92,127-129,134-136,171-173,178-180,215-217,222-224,259-261,266-268  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+unlink/14.t  both     points 4,6  (a) after the last name is removed, GET /objects/{id} and its /data answer 404 StaleObject even with an open recorded in /fs/state/opens; POSIX keeps an open file readable
+utimensat/06.t  both     points 4  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+utimensat/07.t  both     points 5-7,9-11  (b) permission checks: the node REST API enforces no mode, owner, or sticky-bit check for the -u/-g caller (EACCES or EPERM expected, the call succeeds); the points after it inherit the changed state
+
+## Skipped test files (pjdfstest's quick_exit: the test does not apply to Linux)
+
+chmod/08.t  both     skipped  chflags(2) file flags: FreeBSD only (quick_exit on Linux)
+chmod/09.t  both     skipped  needs a FreeBSD md(4) UFS image (read-only, full, or link-limit filesystem); quick_exit on Linux
+chown/08.t  both     skipped  chflags(2) file flags: FreeBSD only (quick_exit on Linux)
+chown/09.t  both     skipped  needs a FreeBSD md(4) UFS image (read-only, full, or link-limit filesystem); quick_exit on Linux
+ftruncate/08.t  both     skipped  chflags(2) file flags: FreeBSD only (quick_exit on Linux)
+ftruncate/10.t  both     skipped  needs a FreeBSD md(4) UFS image (read-only, full, or link-limit filesystem); quick_exit on Linux
+ftruncate/11.t  both     skipped  FreeBSD only (EXDEV across mounts, ETXTBSY, O_EXLOCK, or a mount point); quick_exit on Linux
+granular/00.t  both     skipped  NFSv4 ACLs: FreeBSD ZFS only (quick_exit on Linux)
+granular/01.t  both     skipped  NFSv4 ACLs: FreeBSD ZFS only (quick_exit on Linux)
+granular/02.t  both     skipped  NFSv4 ACLs: FreeBSD ZFS only (quick_exit on Linux)
+granular/03.t  both     skipped  NFSv4 ACLs: FreeBSD ZFS only (quick_exit on Linux)
+granular/04.t  both     skipped  NFSv4 ACLs: FreeBSD ZFS only (quick_exit on Linux)
+granular/05.t  both     skipped  NFSv4 ACLs: FreeBSD ZFS only (quick_exit on Linux)
+granular/06.t  both     skipped  NFSv4 ACLs: FreeBSD ZFS only (quick_exit on Linux)
+link/05.t  both     skipped  needs a FreeBSD md(4) UFS image (read-only, full, or link-limit filesystem); quick_exit on Linux
+link/12.t  both     skipped  chflags(2) file flags: FreeBSD only (quick_exit on Linux)
+link/13.t  both     skipped  chflags(2) file flags: FreeBSD only (quick_exit on Linux)
+link/14.t  both     skipped  FreeBSD only (EXDEV across mounts, ETXTBSY, O_EXLOCK, or a mount point); quick_exit on Linux
+link/15.t  both     skipped  needs a FreeBSD md(4) UFS image (read-only, full, or link-limit filesystem); quick_exit on Linux
+link/16.t  both     skipped  FreeBSD only (EXDEV across mounts, ETXTBSY, O_EXLOCK, or a mount point); quick_exit on Linux
+mkdir/08.t  both     skipped  chflags(2) file flags: FreeBSD only (quick_exit on Linux)
+mkdir/09.t  both     skipped  needs a FreeBSD md(4) UFS image (read-only, full, or link-limit filesystem); quick_exit on Linux
+mkdir/11.t  both     skipped  needs a FreeBSD md(4) UFS image (read-only, full, or link-limit filesystem); quick_exit on Linux
+mkfifo/08.t  both     skipped  needs a FreeBSD md(4) UFS image (read-only, full, or link-limit filesystem); quick_exit on Linux
+mkfifo/10.t  both     skipped  chflags(2) file flags: FreeBSD only (quick_exit on Linux)
+mkfifo/11.t  both     skipped  needs a FreeBSD md(4) UFS image (read-only, full, or link-limit filesystem); quick_exit on Linux
+open/09.t  both     skipped  chflags(2) file flags: FreeBSD only (quick_exit on Linux)
+open/10.t  both     skipped  chflags(2) file flags: FreeBSD only (quick_exit on Linux)
+open/11.t  both     skipped  chflags(2) file flags: FreeBSD only (quick_exit on Linux)
+open/14.t  both     skipped  needs a FreeBSD md(4) UFS image (read-only, full, or link-limit filesystem); quick_exit on Linux
+open/15.t  both     skipped  needs a FreeBSD md(4) UFS image (read-only, full, or link-limit filesystem); quick_exit on Linux
+open/18.t  both     skipped  FreeBSD only (EXDEV across mounts, ETXTBSY, O_EXLOCK, or a mount point); quick_exit on Linux
+open/19.t  both     skipped  needs a FreeBSD md(4) UFS image (read-only, full, or link-limit filesystem); quick_exit on Linux
+open/20.t  both     skipped  needs a FreeBSD md(4) UFS image (read-only, full, or link-limit filesystem); quick_exit on Linux
+rename/06.t  both     skipped  chflags(2) file flags: FreeBSD only (quick_exit on Linux)
+rename/07.t  both     skipped  chflags(2) file flags: FreeBSD only (quick_exit on Linux)
+rename/08.t  both     skipped  chflags(2) file flags: FreeBSD only (quick_exit on Linux)
+rename/15.t  both     skipped  FreeBSD only (EXDEV across mounts, ETXTBSY, O_EXLOCK, or a mount point); quick_exit on Linux
+rename/16.t  both     skipped  FreeBSD only (EXDEV across mounts, ETXTBSY, O_EXLOCK, or a mount point); quick_exit on Linux
+rmdir/09.t  both     skipped  chflags(2) file flags: FreeBSD only (quick_exit on Linux)
+rmdir/10.t  both     skipped  chflags(2) file flags: FreeBSD only (quick_exit on Linux)
+rmdir/13.t  both     skipped  FreeBSD only (EXDEV across mounts, ETXTBSY, O_EXLOCK, or a mount point); quick_exit on Linux
+rmdir/14.t  both     skipped  needs a FreeBSD md(4) UFS image (read-only, full, or link-limit filesystem); quick_exit on Linux
+symlink/09.t  both     skipped  chflags(2) file flags: FreeBSD only (quick_exit on Linux)
+symlink/10.t  both     skipped  needs a FreeBSD md(4) UFS image (read-only, full, or link-limit filesystem); quick_exit on Linux
+symlink/11.t  both     skipped  needs a FreeBSD md(4) UFS image (read-only, full, or link-limit filesystem); quick_exit on Linux
+truncate/08.t  both     skipped  chflags(2) file flags: FreeBSD only (quick_exit on Linux)
+truncate/10.t  both     skipped  needs a FreeBSD md(4) UFS image (read-only, full, or link-limit filesystem); quick_exit on Linux
+truncate/11.t  both     skipped  FreeBSD only (EXDEV across mounts, ETXTBSY, O_EXLOCK, or a mount point); quick_exit on Linux
+unlink/09.t  both     skipped  chflags(2) file flags: FreeBSD only (quick_exit on Linux)
+unlink/10.t  both     skipped  chflags(2) file flags: FreeBSD only (quick_exit on Linux)
+unlink/12.t  both     skipped  needs a FreeBSD md(4) UFS image (read-only, full, or link-limit filesystem); quick_exit on Linux
+
+## Not run
+
+chflags/*.t          not run  chflags(2) is FreeBSD only; every file would quick_exit
+posix_fallocate/*.t  not run  posix_fallocate is tested on FreeBSD only; the API has no allocate call
+
+## TODO points (not counted as failures)
+
+chown/00.t and unlink/00.t print 28 points as 'ok/not ok # TODO' through pjdfstest's own todo() marks for Linux;
+summarize.py counts them in the todo column, not as passed or failed.

@@ -75,7 +75,7 @@ def arguments(call: dict[str, Any]) -> tuple[list[Any], dict[str, Any]]:
     positional = [call[name] for name in ("Container", "Id") if name in call]
     keywords: dict[str, Any] = {}
     if "Type" in call:
-        fields = {snake(name): value for name, value in call["Request"].items()}
+        fields = {snake(name): value for name, value in (call.get("Request") or call["Query"]).items()}
         if "ordering" in fields:
             fields["ordering"] = EnumerationOrder(fields["ordering"])
         positional.append(getattr(pepperx, call["Type"])(**fields))
@@ -91,6 +91,8 @@ def answer(call: dict[str, Any]) -> Any:
     if "Returns" not in call:
         return None
     record = RECORDS[call["Returns"]]
+    if call.get("Array"):
+        return [record]
     if not call["Page"]:
         return record
     return {"Success": True, "MaxResults": 25, "EndOfResults": True, "TotalRecords": 1, "Objects": [record]}
@@ -104,6 +106,10 @@ def check_record(value: Any, record: dict[str, Any]) -> None:
             assert actual.value == expected, name
         elif isinstance(actual, datetime):
             assert actual == datetime.fromisoformat(expected.replace("Z", "+00:00")), name
+        elif isinstance(expected, list) and expected and isinstance(expected[0], dict):
+            assert len(actual) == len(expected), name
+            for item, wire in zip(actual, expected):
+                check_record(item, wire)
         elif isinstance(expected, dict) and not isinstance(actual, dict):
             check_record(actual, expected)
         else:
@@ -114,8 +120,13 @@ def check_result(call: dict[str, Any], result: Any) -> None:
     if "Returns" not in call:
         assert result is True
         return
-    assert type(result.objects[0] if call["Page"] else result).__name__ == call["Returns"]
-    check_record(result.objects[0] if call["Page"] else result, RECORDS[call["Returns"]])
+    if call.get("Array"):
+        assert len(result) == 1
+        result = result[0]
+    elif call["Page"]:
+        result = result.objects[0]
+    assert type(result).__name__ == call["Returns"]
+    check_record(result, RECORDS[call["Returns"]])
 
 
 def check_rest(call: dict[str, Any], request: httpx.Request) -> None:
@@ -515,3 +526,25 @@ def test_distributed_settings_round_trip() -> None:
     assert settings.distributed.run_background_jobs
     update = SettingsUpdateRequest(distributed_repair_concurrency=8, distributed_scrub_interval_hours=24)
     assert update.to_wire() == {"DistributedRepairConcurrency": 8, "DistributedScrubIntervalHours": 24}
+
+
+# ------------------------------------------------------------------------------------------- renamed events
+
+RENAMED_EVENTS = json.loads(
+    (Path(__file__).resolve().parents[2] / "fixtures" / "objects" / "events-renamed.json").read_text(encoding="utf-8")
+)["Events"]
+
+
+@pytest.mark.parametrize("item", RENAMED_EVENTS, ids=lambda item: item["Name"])
+def test_renamed_events(item: dict[str, Any]) -> None:
+    """A Renamed event carries the old key in previous_key and previous_key_bytes; other events carry none."""
+    event = pepperx.ObjectEvent.from_wire(item["Event"])
+    expected_type = item["Event"]["EventType"]
+    assert (event.event_type.value if isinstance(event.event_type, Enum) else event.event_type) == expected_type
+    if expected_type == "Renamed":
+        assert event.event_type is pepperx.ObjectEventType.RENAMED
+    assert event.key_bytes is not None and event.key_bytes.hex() == item["ExpectedKeyHex"]
+    assert event.object_id == item["Event"].get("ObjectId")
+    assert event.previous_key == item["ExpectedPreviousKey"]
+    hex_bytes = None if event.previous_key_bytes is None else event.previous_key_bytes.hex()
+    assert hex_bytes == item["ExpectedPreviousKeyHex"]

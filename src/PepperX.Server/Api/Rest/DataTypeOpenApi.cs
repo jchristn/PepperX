@@ -184,7 +184,44 @@ namespace PepperX.Server.Api.Rest
                 P("Version", Int("Version after the write")),
                 P("ExpiresUtc", Str("Expiry, or null")),
                 P("MemberCount", Int("Members of a structured value")),
-                P("Deleted", Bool("True when an empty envelope deleted the key")));
+                P("Deleted", Bool("True when an empty envelope deleted the key")),
+                P("VersionId", Str("The version the write created, or \"null\" in an unversioned or suspended container")),
+                P("FileAttributes", OpenApiSchemaMetadata.CreateRef("FileAttributes")));
+
+            // FP4.7: the file attributes every object carries, and the metadata block that holds them.
+            s["FileAttributes"] = Obj("An object's file attributes, the same on every protocol. In a response every property is set; in a metadata update only Mode, Uid, Gid, AccessedUtc, ModifiedUtc, and DosAttributes may be, and a property left out keeps its value. Attributes belong to the object, not to one version; changing them changes neither the ETag nor the version ID. Null for a structured value.", null,
+                P("ObjectId", Int("Object ID: stable across overwrites and renames, the same for every hard link of the object. Read-only")),
+                P("Kind", Str("File for every object (read-only)")),
+                P("Mode", Str("Permission bits as four octal digits, for example 0644")),
+                P("Uid", Int("Owner, 0 to 4294967294")),
+                P("Gid", Int("Group, 0 to 4294967294")),
+                P("LinkCount", Int("Hard link count. Read-only")),
+                P("AccessedUtc", Str("Last access time, ISO 8601 UTC")),
+                P("ModifiedUtc", Str("Last content change time, ISO 8601 UTC")),
+                P("ChangedUtc", Str("Last attribute or content change time, ISO 8601 UTC. Read-only")),
+                P("BirthUtc", Str("Creation time of the object, kept across overwrites, ISO 8601 UTC. Read-only")),
+                P("ChangeCounter", Int("The object's change counter, which every change raises. Read-only")),
+                P("DosAttributes", Arr(Enum("ReadOnly", "Hidden", "System", "Archive", "Temporary", "Offline", "NotContentIndexed"), "Windows attributes by name")));
+            s["FileAttributes"].Example = new { ObjectId = 4711, Kind = "File", Mode = "0644", Uid = 1000, Gid = 1000, LinkCount = 1, AccessedUtc = "2026-12-20T09:00:00.0000000Z", ModifiedUtc = "2026-12-20T09:00:00.0000000Z", ChangedUtc = "2026-12-20T09:00:00.0000000Z", BirthUtc = "2026-12-19T17:30:00.0000000Z", ChangeCounter = 3, DosAttributes = new string[0] };
+
+            s["ObjectMetadata"] = Obj("An object's metadata, as GET .../object/metadata, a listing, and the WebSocket and MCP metadata reads return it. Etag is what S3 reports: the MD5 of content written whole, the multipart ETag of a multipart upload, or for content written in place through the file data path (inline or a piece list) a tag of the object ID and change counter (32 hex digits and -0) that every content change moves and an attribute, tag, or metadata change or a compaction leaves.", new string[] { "Key", "ExtentId", "ContainerId", "SizeBytes", "ValueType", "Version" },
+                P("Key", NullableStr("Key; null when the key is not valid UTF-8, and then KeyBase64 holds its bytes")),
+                P("KeyBase64", Str("The key bytes in standard base64; present only when the key is not valid UTF-8")),
+                P("ExtentId", Str("Extent id of the version")),
+                P("ContainerId", Str("Container id")),
+                P("SizeBytes", Int("Content bytes; for a structured value, the member byte total")),
+                P("Sha256", Str("SHA-256 of content written whole; empty for content written in place")),
+                P("Md5", Str("MD5 of content written whole")),
+                P("Etag", Str("The S3 ETag when it is not the MD5 (multipart, or content written in place); see the schema description")),
+                P("ContentType", Str("Content type")),
+                P("Labels", Arr(Str("Label"), "Labels")),
+                P("Tags", Map(Str("Value"), "Tags")),
+                P("Object", Any("The freeform metadata object, or null")),
+                P("ValueType", Str("String, Hash, List, Set, SortedSet, Stream, ...")),
+                P("Version", Int("Version")),
+                P("VersionId", Str("Version ID, or null for the null version")),
+                P("ExpiresUtc", Str("Expiry, or null")),
+                P("FileAttributes", OpenApiSchemaMetadata.CreateRef("FileAttributes")));
 
             s["WriteObjectRequest"] = Obj("Write request. For a string, DataBase64 holds the payload. For a structured value, Value holds the whole envelope (or, with ValueType, only its inner Value).", null,
                 P("ContentType", Str("Payload content type; application/vnd.pepperx.value+json makes DataBase64 an envelope")),

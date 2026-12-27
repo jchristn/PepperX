@@ -6,6 +6,7 @@ namespace PepperX.Core.Memory
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Enums;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Memory.Engine;
     using PepperX.Core.Telemetry;
 
@@ -22,6 +23,18 @@ namespace PepperX.Core.Memory
     public sealed class MemoryEvictor
     {
         #region Public-Members
+
+        /// <summary>
+        /// Registry that shows this service's loops, or null. Set it before the service starts.
+        /// </summary>
+        public LivenessRegistry? Liveness
+        {
+            set
+            {
+                _Live?.Dispose();
+                _Live = value?.RegisterWaiting("memory.evictor", "Evicts keys when memory passes Storage.Memory.MaxMemoryBytes.");
+            }
+        }
 
         /// <summary>
         /// Victim attempts that may fail (busy stripe, vanished entry) in one pass before it gives up. Default 64.
@@ -102,6 +115,7 @@ namespace PepperX.Core.Memory
 
         #region Private-Members
 
+        private LivenessHandle? _Live = null;
         private static readonly int _DefaultMaxFailedAttempts = 64;
         private static readonly int _DefaultMaxPoolRefills = 8;
         private static readonly int _DefaultMaxBackgroundRetries = 200;
@@ -356,6 +370,7 @@ namespace PepperX.Core.Memory
                 if (_Store.EvictionPolicy == EvictionPolicyEnum.NoEviction) return;
                 if (_Store.Accountant.UsedBytes <= _Store.MaxMemoryBytes) return;
                 EvictToLimit();
+                _Live?.Tick();
                 if (_Store.Accountant.UsedBytes <= _Store.MaxMemoryBytes) return;
                 if (CandidateSet(_Store.EvictionPolicy).Count == 0) return;
                 try
@@ -457,6 +472,12 @@ namespace PepperX.Core.Memory
                     return false;
                 }
                 if (IsVolatile(policy) && victim.ExpiresAtMs == 0) return false;
+                if (_Store.IsKeptFromEviction(victim))
+                {
+                    // Not busy for a moment but in use: no candidate for this pass, and nothing to wait for.
+                    gone = true;
+                    return false;
+                }
                 return _Store.RemoveEntry(container, victim, MemoryRemovalReasonEnum.Evicted, true, true);
             }
         }

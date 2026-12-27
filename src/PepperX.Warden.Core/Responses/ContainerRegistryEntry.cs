@@ -46,6 +46,11 @@ namespace PepperX.Warden.Core.Responses
         public int? RespIndex { get; set; } = null;
 
         /// <summary>
+        /// How NFS and SMB clients may use the container.
+        /// </summary>
+        public ContainerFileAccess FileAccess { get; set; } = new ContainerFileAccess();
+
+        /// <summary>
         /// Active flag.
         /// </summary>
         public bool Active { get; set; } = true;
@@ -78,6 +83,7 @@ namespace PepperX.Warden.Core.Responses
             entry.CreatedBy = container.CreatedBy;
             entry.State = container.State;
             entry.RespIndex = respIndex;
+            entry.FileAccess = container.FileAccess;
             entry.Active = container.Active;
             entry.CreatedUtc = container.CreatedUtc;
             entry.LastUpdateUtc = container.LastUpdateUtc;

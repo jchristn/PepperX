@@ -37,7 +37,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// <c>@key</c>. Parameters <c>@cid</c>, <c>@key</c>, <c>@now</c>, <c>@vt</c>.
         /// </summary>
         internal const string ReadSourceKey =
-            "SELECT e.object_key FROM ts_rules r JOIN extents e ON e.id = r.source_extent_id WHERE r.destination_key = @key AND " + LiveSeries + " ORDER BY e.object_key LIMIT 1;";
+            "SELECT pepperx_key_now(e.container_id, e.object_id, e.object_key) AS k FROM ts_rules r JOIN extents e ON e.id = r.source_extent_id WHERE r.destination_key = @key AND " + LiveSeries + " ORDER BY k LIMIT 1;";
 
         /// <summary>
         /// Insert or update the metadata row.
@@ -93,22 +93,22 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// </summary>
         internal const string LinkedKeys =
             "SELECT r.destination_key FROM extents e JOIN ts_rules r ON r.source_extent_id = e.id WHERE e.container_id = @cid AND e.state = 'Active' AND e.object_key = ANY(@keys) " +
-            "UNION SELECT e.object_key FROM ts_rules r JOIN extents e ON e.id = r.source_extent_id WHERE e.container_id = @cid AND e.state = 'Active' AND r.destination_key = ANY(@keys);";
+            "UNION SELECT pepperx_key_now(e.container_id, e.object_id, e.object_key) FROM ts_rules r JOIN extents e ON e.id = r.source_extent_id WHERE e.container_id = @cid AND e.state = 'Active' AND r.destination_key = ANY(@keys);";
 
         /// <summary>
         /// Labels of the live series of the container having label <c>@name</c> with a value in <c>@values</c>
         /// (text[]). Columns: key, label name, label value, in key then label order.
         /// </summary>
         internal const string LabelsMatching =
-            "SELECT e.object_key, l2.name, l2.value FROM ts_labels l JOIN extents e ON e.id = l.extent_id JOIN ts_labels l2 ON l2.extent_id = e.id " +
-            "WHERE l.container_id = @cid AND l.name = @name AND l.value = ANY(@values) AND " + LiveSeries + " ORDER BY e.object_key, l2.position, l2.name;";
+            "SELECT pepperx_key_now(e.container_id, e.object_id, e.object_key) AS k, l2.name, l2.value FROM ts_labels l JOIN extents e ON e.id = l.extent_id JOIN ts_labels l2 ON l2.extent_id = e.id " +
+            "WHERE l.container_id = @cid AND l.name = @name AND l.value = ANY(@values) AND " + LiveSeries + " ORDER BY k, l2.position, l2.name;";
 
         /// <summary>
         /// Labels of every labeled live series of the container. Columns as <see cref="LabelsMatching"/>.
         /// </summary>
         internal const string AllLabels =
-            "SELECT e.object_key, l.name, l.value FROM ts_labels l JOIN extents e ON e.id = l.extent_id WHERE l.container_id = @cid AND " + LiveSeries +
-            " ORDER BY e.object_key, l.position, l.name;";
+            "SELECT pepperx_key_now(e.container_id, e.object_id, e.object_key) AS k, l.name, l.value FROM ts_labels l JOIN extents e ON e.id = l.extent_id WHERE l.container_id = @cid AND " + LiveSeries +
+            " ORDER BY k, l.position, l.name;";
 
         /// <summary>
         /// Append a sample.
@@ -185,7 +185,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// container id, key, retention, last timestamp. Parameter <c>@limit</c>.
         /// </summary>
         internal const string RetentionCandidates =
-            "SELECT e.id, e.container_id, e.object_key, m.retention_ms, m.last_ts FROM ts_meta m JOIN extents e ON e.id = m.extent_id " +
+            "SELECT e.id, e.container_id, pepperx_key_now(e.container_id, e.object_id, e.object_key), m.retention_ms, m.last_ts FROM ts_meta m JOIN extents e ON e.id = m.extent_id " +
             "WHERE e.state = 'Active' AND m.retention_ms > 0 AND m.last_ts > m.retention_ms " +
             "AND EXISTS (SELECT 1 FROM ts_samples s WHERE s.extent_id = m.extent_id AND s.ts < m.last_ts - m.retention_ms) LIMIT @limit;";
 

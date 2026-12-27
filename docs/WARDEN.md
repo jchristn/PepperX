@@ -5,7 +5,7 @@ sit behind something that decides who may call it. Without that something, anyon
 `FLUSHALL`, delete a container, or read the controller's raw settings.
 
 PepperX.Warden is that something. It is a separate .NET server that takes over every port a PepperX deployment
-exposes (REST, S3, WebSockets, MCP over HTTP, MCP over TCP, and RESP), embeds Switchboard to relay traffic to the
+exposes (REST, S3, WebSockets, MCP over HTTP, MCP over TCP, and RESP, and since 0.7.0 NFS and SMB when turned on), embeds Switchboard to relay traffic to the
 controllers, and puts authentication, tenant resolution, role-based access control, name rewriting, and accounting in
 the middle of every call. The design gives each tenant its own container namespace, so two tenants can each own a
 container called `images` and never see each other's data.
@@ -60,6 +60,9 @@ Warden is optional. PepperX alone, and PepperX behind a vanilla Switchboard (`do
 | RESP data plane (W12) | Built: see [Through Warden](RESP_API.md#through-warden) in `RESP_API.md` |
 | MCP over HTTP data plane (W10) | Built: see [Through Warden](MCP_API.md#through-warden) in `MCP_API.md`. A session's controller is shared between replicas through the shared state store (W10.5), and replies the controller streams are rewritten event by event |
 | MCP over TCP data plane (W13) | Built: see [MCP over TCP through Warden](MCP_API.md#mcp-over-tcp-through-warden) in `MCP_API.md` |
+| Files over NFS and SMB | Off by default: see [`FILES.md`](FILES.md#through-warden) for both |
+| NFS data plane (FP9) | Built with client certificates and Kerberos, off by default: see [`WARDEN_NFS.md`](WARDEN_NFS.md) |
+| SMB data plane (FP10) | Built with access keys, SMB passwords, and Kerberos, off by default: see [`WARDEN_SMB.md`](WARDEN_SMB.md) |
 | Management API: accounts, administrators, tenants (with delete and nuke), users (with the admin flags and user nuke), credentials, sessions, roles, permissions, assignments, audit, request history, the container registry, settings, and restart (W15) | Built: see [`WARDEN_REST_API.md`](WARDEN_REST_API.md) |
 | Controller status and drain through the API (W14.5), `docker/warden/rolling-restart.sh` (W14.6) | Built: see [Proxy](WARDEN_REST_API.md#proxy) |
 | Failover drills under load (W14.7) | Run on 2026-12-16: see [Failover drills](#failover-drills) |
@@ -86,11 +89,12 @@ replicas behind it, and two or more PepperX controllers behind those:
                       clients, browsers, operators
                                   │
    8000 REST  8001 S3  8002 WS  8003 MCP  8004 MCP/TCP  6379 RESP
+   2049 NFS (20048, 32803, 111 for v3)  445 SMB   (off by default)
    9000 Warden management   3000 Warden dashboard   3001 Grafana   3002 edge UI
                                   │
                       ┌───────────┴───────────┐
                       │    edge (Switchboard) │  vanilla image: L7 pass-through for HTTP,
-                      │                       │  L4 with PROXY v2 for RESP and MCP/TCP
+                      │                       │  L4 with PROXY v2 for RESP, MCP/TCP, NFS, SMB
                       └───────────┬───────────┘
                    ┌──────────────┴──────────────┐
              warden-1                       warden-2         PepperX.Warden (embeds Switchboard):
@@ -108,8 +112,8 @@ services, ports, and default credentials.
 
 | Component | Role |
 |---|---|
-| **Edge Switchboard** | The standalone Switchboard image and the only container that publishes ports. HTTP is passed through to the `warden` service, health-checked at `/v1.0/api/ready`. RESP and MCP over TCP are passed through at layer 4 with a PROXY protocol v2 header, so Warden learns the client's address. Configured in `docker/warden/edge/sb.json`. |
-| **Warden replica** | One `PepperX.Warden` process. It runs a Watson server for the management API (port 9000) and one embedded `SwitchboardDaemon` for the six data-plane listeners. Replicas are interchangeable: anything they must agree on lives in the Warden database or the shared state container. |
+| **Edge Switchboard** | The standalone Switchboard image and the only container that publishes ports. HTTP is passed through to the `warden` service, health-checked at `/v1.0/api/ready`. RESP and MCP over TCP are passed through at layer 4 with a PROXY protocol v2 header, so Warden learns the client's address; so are NFS and SMB. Configured in `docker/warden/edge/sb.json`. |
+| **Warden replica** | One `PepperX.Warden` process. It runs a Watson server for the management API (port 9000) and one embedded `SwitchboardDaemon` for the six data-plane listeners, and serves NFS and SMB itself when they are turned on. Replicas are interchangeable: anything they must agree on lives in the Warden database or the shared state container. |
 | **PepperX controllers** | Ordinary PepperX controllers in Durable mode. In the Warden stack they publish no port (decision D12), so the only way in is through Warden. A controller that is reachable directly is exactly as open as it is without Warden. |
 | **Warden database** | Warden's own database, separate from PepperX's: identity, sessions, signed-request nonces, roles and grants, audit records, request history, leases, and the authorization version counters. SQLite by default; MySQL, PostgreSQL, and SQL Server are supported. Every replica must point at the same server database. |
 | **`wx-system-state`** | A reserved PepperX container that holds hot shared state: rate-limit counters and the authorization change channel. Warden reaches it directly over RESP, not through its own data plane. |
@@ -120,7 +124,10 @@ for each listed controller; see [A static controller list](#a-static-controller-
 (`GET /v1.0/api/health` every `Backend.HealthCheckIntervalMs`); the other five take their health from it, so a controller
 leaves and rejoins every surface together. Only that health check takes a controller out of rotation: a controller that passes it but fails
 requests keeps receiving traffic until you [drain](#draining-a-controller) it. Switchboard's own management API, request history, and analytics are
-turned off, and its configuration lives in an in-memory store, so Warden needs no second database for it. Warden
+turned off, and its configuration lives in an in-memory store, so Warden needs no second database for it. HTTP requests are balanced
+round robin. RESP and MCP over TCP connections go to the controller with the fewest open ones (since 0.7.0; before, round robin). NFS and SMB do not
+pass through the embedded Switchboard: a replica sends its NFS calls to one controller, and its SMB calls to one, until that one cannot be reached
+([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#behind-warden)). Warden
 sends a PROXY v2 header to the controllers' RESP and MCP over TCP ports when `Backend.ProxyProtocol` is true (the default),
 so a controller that accepts the header records the real client address rather than Warden's
 ([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#proxy-protocol)).
@@ -418,7 +425,8 @@ Warden uses the identity resource types from `AUTHENTICATION.md` (`Account`, `Te
 | `Channel` | Pub/sub publish and subscribe, WebSocket subscriptions | No, tenant-wide |
 | `Script` | Lua scripts and functions over RESP, REST, and WebSockets, when scripting is enabled ([Scripts and functions](#scripts-and-functions)) | No, tenant-wide |
 | `Backup` | Container backups and restores | Yes |
-| `Snapshot` | Container snapshots, their objects, rollback, restore, clones, and snapshot schedules ([Snapshots and clones](#snapshots-and-clones)) | Yes |
+| `Snapshot` | Which snapshots a container has (`Read`), taking, deleting, rollback, restore, and schedules ([Snapshots and clones](#snapshots-and-clones)) | Yes |
+| `SnapshotContent` | `Read`: what is inside a snapshot, on every protocol, and clones made from it | Yes |
 | `Analytics` | Per-container analytics and top keys | Yes |
 | `RequestHistory` | Warden's request history | No |
 | `Node` | PepperX controller administration (system administrators only) | No |
@@ -439,8 +447,8 @@ plus the lowercase name, such as `rol_builtin_editor`), so every tenant can assi
 | `SecurityAdmin` | Tenant scope | `Admin` on users, credentials, sessions, roles, permissions, assignments, audit, and the tenant; `Read` on those plus request history |
 | `Auditor` | Tenant scope | `Read` on users, credentials, sessions, roles, permissions, assignments, audit, the tenant, and request history |
 | `ContainerAdmin` | One container | Every operation on the container, its objects and object versions, search indexes, backups, snapshots, and analytics |
-| `Editor` | One container | `Read`, `Write`, and `Delete` on objects, search indexes, channels, and scripts; `Read` on the container |
-| `Viewer` | One container | `Read` on the container, its objects, search indexes, channels, and scripts |
+| `Editor` | One container | `Read`, `Write`, and `Delete` on objects, search indexes, channels, and scripts; `Read` on the container and on `Snapshot` |
+| `Viewer` | One container | `Read` on the container, its objects, search indexes, channels, and scripts, and on `Snapshot` |
 | `TenantMember` | Tenant scope | `Read` on the tenant record |
 | `Custom` | Template | None |
 
@@ -498,8 +506,11 @@ Warden serves the controller's snapshot routes on the REST data port with the sa
 names in paths, bodies, and responses are the tenant's frontend names, rewritten in both directions as on every other
 route. The resource type is `Snapshot`, scopable to one container like `Backup`; a clone also needs `Container:Create`.
 Of the built-in roles, `TenantAdmin` holds every snapshot operation through `All`, and `ContainerAdmin` holds every
-snapshot operation on its container. `Editor` and `Viewer` hold none, so they are answered `403` and the dashboard shows them
-no snapshots: to let someone read snapshots, or take them, assign a custom role with `Snapshot:Read` or `Snapshot:Create`.
+snapshot operation on its container. `Editor` and `Viewer` hold `Snapshot:Read` only: they
+see which snapshots and clones there are, with details, space, and schedules, and can do nothing with them. Listing or reading what is
+inside a snapshot needs `SnapshotContent:Read`, on every protocol, and so does a clone from one. To let someone open snapshots, or
+take them, assign a custom role with `SnapshotContent:Read` or `Snapshot:Create`. A clone is a container like any other once it is
+made: a role assigned to it, or to the whole tenant, applies to it.
 
 | Route | Request type | Needs |
 |---|---|---|
@@ -508,15 +519,19 @@ no snapshots: to let someone read snapshots, or take them, assign a custom role 
 | `POST /v1.0/containers/{c}/snapshots/enumerate` | `SnapshotEnumerate` | `Snapshot:Read`; `MaxResults` is capped as on the GET form |
 | `GET /v1.0/containers/{c}/snapshots/{s}` | `SnapshotRead` | `Snapshot:Read` |
 | `DELETE /v1.0/containers/{c}/snapshots/{s}` | `SnapshotDelete` | `Snapshot:Delete` |
-| `GET /v1.0/containers/{c}/snapshots/{s}/objects` | `SnapshotObjectList` | `Snapshot:Read` |
-| `POST /v1.0/containers/{c}/snapshots/{s}/objects/enumerate` | `SnapshotObjectEnumerate` | `Snapshot:Read` |
-| `GET /v1.0/containers/{c}/snapshots/{s}/object?key=` | `SnapshotObjectRead` | `Snapshot:Read` |
-| `HEAD /v1.0/containers/{c}/snapshots/{s}/object?key=` | `SnapshotObjectHead` | `Snapshot:Read` |
-| `GET /v1.0/containers/{c}/snapshots/{s}/object/metadata?key=` | `SnapshotObjectReadMetadata` | `Snapshot:Read` |
+| `GET /v1.0/containers/{c}/snapshots/{s}/objects` | `SnapshotObjectList` | `SnapshotContent:Read` |
+| `POST /v1.0/containers/{c}/snapshots/{s}/objects/enumerate` | `SnapshotObjectEnumerate` | `SnapshotContent:Read` |
+| `GET /v1.0/containers/{c}/snapshots/{s}/object?key=` | `SnapshotObjectRead` | `SnapshotContent:Read` |
+| `HEAD /v1.0/containers/{c}/snapshots/{s}/object?key=` | `SnapshotObjectHead` | `SnapshotContent:Read` |
+| `GET /v1.0/containers/{c}/snapshots/{s}/object/metadata?key=` | `SnapshotObjectReadMetadata` | `SnapshotContent:Read` |
+| `GET /v1.0/containers/{c}/snapshots/{s}/fs/entry` | `SnapshotFileRead` | `SnapshotContent:Read` |
+| `GET /v1.0/containers/{c}/snapshots/{s}/fs/entries` | `SnapshotFileList` | `SnapshotContent:Read` |
+| `GET /v1.0/containers/{c}/snapshots/{s}/fs/data` | `SnapshotFileDataRead` | `SnapshotContent:Read` |
+| `GET /v1.0/containers/{c}/fs/objects/{id}/snapshots` | `SnapshotFolderList` | `Snapshot:Read` |
 | `POST /v1.0/containers/{c}/snapshots/{s}/rollback` | `SnapshotRollback` | `Snapshot:Admin` |
 | `POST /v1.0/containers/{c}/snapshots/{s}/rollback/preview` | `SnapshotRollbackPreview` | `Snapshot:Admin` (it names live keys) |
 | `POST /v1.0/containers/{c}/snapshots/{s}/restore` | `SnapshotRestore` | `Snapshot:Admin` on the container, and on `TargetContainer` when the body names one |
-| `POST /v1.0/containers/{c}/snapshots/{s}/clone` | `CloneFromSnapshot` | `Snapshot:Read` on the container and `Container:Create` |
+| `POST /v1.0/containers/{c}/snapshots/{s}/clone` | `CloneFromSnapshot` | `SnapshotContent:Read` on the container and `Container:Create` |
 | `POST /v1.0/containers/{c}/clone` | `CloneFromContainer` | `Snapshot:Create` on the container and `Container:Create` |
 | `GET /v1.0/containers/{c}/clone` | `CloneRead` | `Container:Read` |
 | `GET /v1.0/containers/{c}/snapshot-space` | `SnapshotSpaceRead` | `Snapshot:Read` |
@@ -574,23 +589,25 @@ other data-plane denial. Reads are in request history only.
 |---|---|---|
 | WebSockets | `SnapshotCreate` (envelope `Container`, body as the REST create) | `Snapshot:Create` |
 | WebSockets | `SnapshotList`: with `Container`, that container's snapshots; without, the tenant's snapshots, narrowed as `GET /v1.0/snapshots` is | `Snapshot:Read` |
-| WebSockets | `SnapshotRead`, `SnapshotObjectList`, `SnapshotObjectRead` (envelope field `Snapshot` names the snapshot), `SnapshotSpace`, `SnapshotScheduleList`, `SnapshotScheduleRead` | `Snapshot:Read` |
+| WebSockets | `SnapshotRead`, `SnapshotSpace`, `SnapshotScheduleList`, `SnapshotScheduleRead` (envelope field `Snapshot` names the snapshot) | `Snapshot:Read` |
+| WebSockets | `SnapshotObjectList`, `SnapshotObjectRead` | `SnapshotContent:Read` |
 | WebSockets | `SnapshotDelete` | `Snapshot:Delete` |
 | WebSockets | `SnapshotRestore` (a `TargetContainer` that does not exist is created in the tenant) | `Snapshot:Admin`, and `Container:Create` to create the target |
-| WebSockets | `CloneCreate` with the envelope's `Snapshot`; without it | `Snapshot:Read`; `Snapshot:Create`. Both need `Container:Create` for the new container |
+| WebSockets | `CloneCreate` with the envelope's `Snapshot`; without it | `SnapshotContent:Read`; `Snapshot:Create`. Both need `Container:Create` for the new container |
 | WebSockets | `CloneRead`, `ContainerLineage` | `Container:Read` |
 | MCP | `pepperx_snapshot_create` | `Snapshot:Create` |
-| MCP | `pepperx_snapshot_list`, `pepperx_snapshot_read`, `pepperx_snapshot_object_list`, `pepperx_snapshot_object_read`, `pepperx_snapshot_space`, `pepperx_snapshot_schedule_list`, `pepperx_snapshot_schedule_read` | `Snapshot:Read` |
+| MCP | `pepperx_snapshot_list`, `pepperx_snapshot_read`, `pepperx_snapshot_space`, `pepperx_snapshot_schedule_list`, `pepperx_snapshot_schedule_read` | `Snapshot:Read` |
+| MCP | `pepperx_snapshot_object_list`, `pepperx_snapshot_object_read` | `SnapshotContent:Read` |
 | MCP | `pepperx_snapshot_delete`, `pepperx_snapshot_restore`, `pepperx_clone_create`, `pepperx_clone_read`, `pepperx_container_lineage` | As the WebSocket operations of the same names |
-| S3 | `GetObject`, `HeadObject`, `ListObjects`, `ListObjectsV2` with the header `x-pepperx-snapshot` or the query parameter `?snapshot=` | `Snapshot:Read` on the bucket (request types `SnapshotGetObject` and so on) |
+| S3 | `GetObject`, `HeadObject`, `ListObjects`, `ListObjectsV2` with the header `x-pepperx-snapshot` or the query parameter `?snapshot=` | `SnapshotContent:Read` on the bucket (request types `SnapshotGetObject` and so on) |
 | S3 | Any other operation that names a snapshot | Authorized as without the snapshot; the controller refuses it with `405` |
-| RESP | `PEPPERX.SNAPSHOT.SELECT <container> <snapshot>` | `Snapshot:Read` on the container |
+| RESP | `PEPPERX.SNAPSHOT.SELECT <container> <snapshot>` | `SnapshotContent:Read` on the container |
 
 WebSocket and MCP creates, deletes, restores, and clones are audited like their REST routes. WebSocket creates and
 deletes also update `snapshotownership`; snapshots taken over MCP are recorded when their container is deleted. Warden provisions a clone's container itself, on every protocol. Over RESP,
 `PEPPERX.SNAPSHOT.SELECT` names the tenant's container (or one it deleted whose snapshots it still owns; the select never
 creates a container); after it, reads on the connection come from the snapshot, and
-each needs `Snapshot:Read` on that container. Writes answer `READONLY`; `MULTI`, `WATCH`, and scripts are refused.
+each needs `SnapshotContent:Read` on that container. Writes answer `READONLY`; `MULTI`, `WATCH`, and scripts are refused.
 `PEPPERX.SNAPSHOT.SELECT NONE`, `SELECT`, `PEPPERX.SELECT`, or `RESET` returns the connection to live data.
 
 ### Scripts and functions
@@ -983,7 +1000,7 @@ kept `Audit.RetentionDays` (365). They are read and deleted through `/v1.0/tenan
 system administrators, `/v1.0/audit` ([WARDEN_REST_API.md](WARDEN_REST_API.md#audit)).
 
 **Request history** answers "what traffic came in". Every management request and every proxied HTTP request is
-recorded, with tenant and principal where known. A RESP or MCP over TCP connection is one entry, not one per command,
+recorded, with tenant and principal where known. A RESP, MCP over TCP, NFS, or SMB connection is one entry, not one per command,
 because a row per RESP command would make the history table the bottleneck, and so is an accepted WebSocket upgrade.
 Such a connection entry's duration is how long the connection was open, so the summary counts it but leaves it out of
 the average latency (`totalConnections`, [WARDEN_REST_API.md](WARDEN_REST_API.md#request-history)). Health and readiness probes
@@ -1015,7 +1032,7 @@ only its own tenant, and only system administrators may name another tenant with
 **Metrics and traces** answer "how is it running". Warden emits the five counters `AUTHENTICATION.md` names
 (`auth_requests_total`, `session_events_total`, `rbac_mutations_total`, `authz_requests_total`, `authz_denials_total`)
 and its own `warden_*` instruments (requests, stage durations, rewrite errors, backend and shared-state calls, cache
-events, connections, containers, and reconcile findings), from a meter and an activity source both named
+events, connections, containers, reconcile findings, and NFS and SMB operations), from a meter and an activity source both named
 `PepperX.Warden`. The S3 data plane adds the S3 outcome counters a controller keeps (see S3 outcomes in
 [TELEMETRY.md](TELEMETRY.md)), seen from the proxy: `warden_s3_requests_total` (`operation`, `status_class` with
 `not_modified` for a `304`, `auth`), `warden_s3_conditional_requests_total` (`operation`, `outcome`),
@@ -1025,7 +1042,10 @@ before forwarding, or `node` for an ACL header or `AES256` the controller refuse
 `warden_s3_chunk_signatures_total` (`operation`, `outcome`: `verified` when every chunk and trailer signature of a
 signed streaming upload verified as Warden forwarded it, `failed` when it refused one with `403 SignatureDoesNotMatch`;
 S19.3). The span of a forwarded conditional or checksummed request carries
-`warden.s3.condition`, `warden.s3.checksum.algorithm`, and `warden.s3.checksum.outcome`. Labels never include tenant
+`warden.s3.condition`, `warden.s3.checksum.algorithm`, and `warden.s3.checksum.outcome`. `warden_file_operation_duration_seconds`
+(`protocol`, `operation`, `outcome`) times NFS and SMB operations, and the meters and spans of OpenNFS and OpenCIFS are exported
+with Warden's own ([WARDEN_NFS.md](WARDEN_NFS.md#audit-history-and-telemetry),
+[WARDEN_SMB.md](WARDEN_SMB.md#audit-history-and-telemetry)). Labels never include tenant
 IDs, principal IDs, container names, keys, or addresses. Export is over
 OTLP to `Telemetry.OtlpEndpoint`, with `service=warden` on every signal, and is off until an endpoint is set and
 `EnableMetrics`, `EnableTracing`, or `EnableLogs` is true. With `EnableLogs`, every line Warden logs at or above
@@ -1353,7 +1373,7 @@ are refused when the file loads, with the field and its limits in the message.
 The Docker stack's `docker/warden/warden.json` differs from these defaults in a few places, among them: the
 database is PostgreSQL with `database.maxPoolSize` 50, `requestHistory.retentionDays` is 60, the listeners bind
 `0.0.0.0` and trust the private address ranges, the edge's RESP and MCP over TCP connections carry PROXY v2
-(`acceptProxyProtocol`),
+(`acceptProxyProtocol`), as do NFS and SMB (`nfs.proxyProtocol`, `smb.proxyProtocol`),
 `security.allowSecretsWithoutTls` is true, metrics and traces are exported, and the keys come from environment
 variables.
 
@@ -1473,6 +1493,9 @@ and use any data port: REST, S3, WebSockets, MCP over HTTP, RESP, or MCP over TC
 ## See also
 
 - [`WARDEN_REST_API.md`](WARDEN_REST_API.md): every management route, with examples
+- [`FILES.md`](FILES.md): files over NFS and SMB, with and without Warden
+- [`WARDEN_NFS.md`](WARDEN_NFS.md): NFS through Warden
+- [`WARDEN_SMB.md`](WARDEN_SMB.md): SMB through Warden
 - [`archive/WARDEN_PLAN.md`](../archive/WARDEN_PLAN.md): decisions D1 to D18, every work item, and the progress logs
 - [`HIGH_AVAILABILITY.md`](HIGH_AVAILABILITY.md#behind-warden): the PepperX cluster Warden sits in front of, and how the Warden tier fails over
 - [`RESP_API.md`](RESP_API.md#through-warden): RESP through Warden, and `PEPPERX.SELECT`, which Warden uses to reach containers by name

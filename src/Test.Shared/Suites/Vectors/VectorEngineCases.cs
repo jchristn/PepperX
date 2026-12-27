@@ -271,7 +271,7 @@ namespace Test.Shared.Suites.Vectors
                 Check.Equal(1000, new PepperXSettings().Storage.VectorExactScanThreshold, "default");
             }));
 
-            cases.Add(VectorKit.Async("T-VEC-50-Memory", "Key commands on a vector set: COPY refused as Redis does, RENAME, DEL, MEMORY USAGE, OBJECT ENCODING, expiry", async () =>
+            cases.Add(VectorKit.Async("T-VEC-50-Memory", "Key commands on a vector set: COPY, RENAME, DEL, MEMORY USAGE, OBJECT ENCODING, expiry", async () =>
             {
                 using (IDataTypeEngine engine = NewMemoryEngine(null))
                 {
@@ -279,7 +279,7 @@ namespace Test.Shared.Suites.Vectors
                 }
             }));
 
-            cases.Add(Durable("T-VEC-50-Durable", "Key commands on a vector set: COPY refused as Redis does, RENAME, DEL, MEMORY USAGE, OBJECT ENCODING, expiry", async (n, ct) =>
+            cases.Add(Durable("T-VEC-50-Durable", "Key commands on a vector set: COPY, RENAME, DEL, MEMORY USAGE, OBJECT ENCODING, expiry", async (n, ct) =>
             {
                 using (PostgresqlDataTypeEngine engine = n.Node1.CreateEngine())
                 {
@@ -808,7 +808,9 @@ namespace Test.Shared.Suites.Vectors
             Check.Equal("*1\r\n$1\r\nb\r\n", await RunAsync(engine, context, token, "VSIM", "k2", "VALUES", "3", "0", "1", "0", "COUNT", "1").ConfigureAwait(false), "search on the copy builds its graph");
             Check.Equal("#t\r\n", await RunAsync(engine, context, token, "VADD", "k2", "VALUES", "3", "0", "0", "1", "z").ConfigureAwait(false), "write the copy");
             Check.Equal(":2\r\n", await RunAsync(engine, context, token, "VCARD", "k1").ConfigureAwait(false), "the source is unchanged by a write to the copy");
-            Check.Equal("*1\r\n$1\r\na\r\n", await RunAsync(engine, context, token, "VSIM", "k1", "VALUES", "3", "0", "0", "1", "COUNT", "1").ConfigureAwait(false), "the source's graph has no z");
+            // a and b are equally far from the query, so either may come first.
+            string source = await RunAsync(engine, context, token, "VSIM", "k1", "VALUES", "3", "0", "0", "1", "COUNT", "5").ConfigureAwait(false);
+            Check.True(source.StartsWith("*2\r\n", StringComparison.Ordinal) && !source.Contains("\r\nz\r\n", StringComparison.Ordinal), "the source's graph has no z: " + source);
             Check.Equal(":1\r\n", await RunAsync(engine, context, token, "DEL", "k2").ConfigureAwait(false), "drop the copy");
             Check.Equal(":0\r\n", await RunAsync(engine, context, token, "COPY", "k1", "other").ConfigureAwait(false), "an existing destination without REPLACE answers 0");
             Check.Equal("$1\r\nv\r\n", await RunAsync(engine, context, token, "GET", "other").ConfigureAwait(false), "the destination is untouched");

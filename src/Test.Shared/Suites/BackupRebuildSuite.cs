@@ -126,8 +126,19 @@ namespace Test.Shared.Suites
             foreach (string command in new string[] { "RENAME renamed new", "COPY copied copy", "EXPIRE expiring 1000", "PERSIST persisted", "SET overwritten other" })
             {
                 await EngineScript.ExecuteAsync(engine, context, command.Split(' '), ct).ConfigureAwait(false);
+                // RENAME moves the object and leaves its extent header as it is (FP19): a rebuild knows the new key from the manifest record,
+                // also of a value whose file is that of the row the backup was made of.
+                await stack.ManifestWriter!.RunOnceAsync(ct).ConfigureAwait(false);
                 await CompareAsync(stack, command[0] == 'R' ? 5 : 6, command, ct).ConfigureAwait(false);
             }
+            await stack.ManifestWriter!.CheckpointAsync(c.Id, ct).ConfigureAwait(false);
+            await CompareAsync(stack, 6, "after a checkpoint", ct).ConfigureAwait(false);
+
+            // Restored once more after the renamed value is gone, the value has its first key again.
+            await EngineScript.ExecuteAsync(engine, context, new string[] { "DEL", "new" }, ct).ConfigureAwait(false);
+            await RestoreAsync(backups, backup.Id, new BackupRestoreRequest { ClearTarget = true }, ct).ConfigureAwait(false);
+            await stack.ManifestWriter!.RunOnceAsync(ct).ConfigureAwait(false);
+            await CompareAsync(stack, 5, "restored again", ct).ConfigureAwait(false);
         }
 
         private static async Task PromotedAsync(ServiceStack stack, BackupService backups, CancellationToken ct)

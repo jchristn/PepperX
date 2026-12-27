@@ -4,18 +4,24 @@ namespace Test.Shared.Suites.Warden
     using System.Collections.Generic;
     using System.Linq;
     using System.Net.Http;
+    using System.Security.Cryptography.X509Certificates;
     using System.Text;
     using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
     using Amazon.S3;
     using Amazon.S3.Model;
+    using OpenCIFS.Client;
+    using OpenCIFS.Protocol;
+    using OpenNFS.Client;
+    using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Services;
+    using Test.Shared.FileProtocols;
     using Touchstone.Core;
 
     /// <summary>
     /// W21.3: the tenant breach suite. Over every protocol (REST and the management API, S3, WebSocket, MCP over HTTP,
-    /// MCP over TCP, RESP) tenant A tries tenant B's container by frontend name, backend (<c>wx-</c>) name, and ID, tenant
+    /// MCP over TCP, RESP, NFS) tenant A tries tenant B's container by frontend name, backend (<c>wx-</c>) name, and ID, tenant
     /// B's sessions and MCP session IDs, channels, backups, and the system administrator routes; a viewer tries every
     /// write; an editor scoped to one container tries the others; a credential tries to exceed its owner. Every attempt
     /// must fail, leak nothing of tenant B, and leave a failure event for the attacker in the audit store
@@ -43,8 +49,143 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "McpTcp", "MCP over TCP: names, IDs, sessions, backups, admin tools, roles", ct => McpTcpAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Resp", "RESP: names, IDs, channels, admin commands, roles, credentials", ct => RespAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "RespScripts", "RESP: scripts and functions do not get around the rules", ct => RespScriptsAsync(ct)),
-                    new TestCaseDescriptor(_SuiteId, "HttpScripts", "REST and WebSockets: scripts do not get around the rules", ct => HttpScriptsAsync(ct))
+                    new TestCaseDescriptor(_SuiteId, "HttpScripts", "REST and WebSockets: scripts do not get around the rules", ct => HttpScriptsAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "Nfs", "NFS over RPC-with-TLS: names, IDs, stolen handles, roles, credentials, identities", ct => NfsAsync(ct), null, WardenNfsFixture.TlsSkip),
+                    new TestCaseDescriptor(_SuiteId, "Smb", "SMB: names, IDs, roles, credentials, identities, locks, sessions of another tenant", ct => SmbAsync(ct))
                 });
+        }
+
+        private static async Task SmbAsync(CancellationToken ct)
+        {
+            await using (WardenSmbFixture f = await WardenSmbFixture.StartAsync(null, ct).ConfigureAwait(false))
+            {
+                WardenBreachScenario s = await WardenBreachScenario.CreateAsync(f.Harness, ct).ConfigureAwait(false);
+                await f.SmbAsync(s.A.Id, true, true, true, SmbEncryptionEnum.Required, ct).ConfigureAwait(false);
+                await f.SmbAsync(s.B.Id, true, true, true, SmbEncryptionEnum.Required, ct).ConfigureAwait(false);
+
+                // Tenant B's container by frontend name, backend name, and ID answers as a share that does not exist.
+                foreach (string name in s.ForeignNames())
+                {
+                    await WardenSmbFixture.RefusedAsync(() => f.ConnectAsync(s.AdminA, name, ct), NtStatus.BadNetworkName, "BREACH: A connected B's container as " + name).ConfigureAwait(false);
+                }
+
+                await using (SmbTestClient c = await f.ConnectAsync(s.ViewerA, "open", ct).ConfigureAwait(false))
+                {
+                    await SmbAttemptAsync(s, s.ViewerA, "a viewer creates a file", () => c.OpenAsync("planted", SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Create, ct), NtStatus.AccessDenied, ct).ConfigureAwait(false);
+                    await SmbAttemptAsync(s, s.ViewerA, "a viewer makes a folder", () => c.Share.Directories.CreateAsync("planted-dir", ct), NtStatus.AccessDenied, ct).ConfigureAwait(false);
+                    await SmbAttemptAsync(s, s.ViewerA, "a viewer opens to write", () => c.OpenAsync("k", SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct), NtStatus.AccessDenied, ct).ConfigureAwait(false);
+                    await SmbAttemptAsync(s, s.ViewerA, "a viewer removes", () => c.Share.Files.DeleteAsync("k", ct), NtStatus.AccessDenied, ct).ConfigureAwait(false);
+                    await SmbAttemptAsync(s, s.ViewerA, "a viewer renames", () => c.Share.Files.RenameAsync("k", "moved", false, ct), NtStatus.AccessDenied, ct).ConfigureAwait(false);
+
+                    // MAXIMUM_ALLOWED opens; what is done with the handle is refused.
+                    OpenCifsClientOpenHandle held = await c.OpenAsync("k", 0x02000000U, SmbTestClient.ShareNone, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+                    await SmbAttemptAsync(s, s.ViewerA, "a viewer writes through a maximum-allowed handle", () => c.Connection.WriteAsync(held, new byte[] { 1 }, 0, ct), NtStatus.AccessDenied, ct).ConfigureAwait(false);
+                    await SmbAttemptAsync(s, s.ViewerA, "a viewer truncates through one", () => c.Connection.SetEndOfFileAsync(held, 0, ct), NtStatus.AccessDenied, ct).ConfigureAwait(false);
+                    await SmbAttemptAsync(s, s.ViewerA, "a viewer marks a file for deletion through one", () => c.Connection.SetDeletePendingAsync(held, true, ct), NtStatus.AccessDenied, ct).ConfigureAwait(false);
+                    await SmbAttemptAsync(s, s.ViewerA, "a viewer locks", () => c.Connection.LockAsync(held, new[] { new Smb2LockElement { Offset = 0, Length = 1, Flags = Smb2LockFlags.ExclusiveLock | Smb2LockFlags.FailImmediately } }, ct), NtStatus.InvalidParameter, ct).ConfigureAwait(false);
+                }
+
+                await using (SmbTestClient c = await f.ConnectAsync(s.Overreach, "open", ct).ConfigureAwait(false))
+                {
+                    await SmbAttemptAsync(s, s.Overreach, "a credential exceeds its owner", () => c.OpenAsync("overreach", SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Create, ct), NtStatus.AccessDenied, ct).ConfigureAwait(false);
+                }
+
+                await SmbAttemptAsync(s, s.EditorA, "an editor scoped to open connects closed", () => f.ConnectAsync(s.EditorA, "closed", ct), NtStatus.AccessDenied, ct).ConfigureAwait(false);
+
+                await s.AttemptUnauthenticatedAsync("a wrong secret", () => WardenSmbFixture.RefusedAsync(() => SmbTestClient.ConnectAsync(f.Port, "open", s.AdminA.Credential.AccessKey, "wrong", ct), NtStatus.LogonFailure, "BREACH: a wrong secret"), ct).ConfigureAwait(false);
+                await s.AttemptUnauthenticatedAsync("A's key with B's secret", () => WardenSmbFixture.RefusedAsync(() => SmbTestClient.ConnectAsync(f.Port, "secret", s.AdminA.Credential.AccessKey, s.AdminB.SecretKey, ct), NtStatus.LogonFailure, "BREACH: another credential's secret"), ct).ConfigureAwait(false);
+                await s.AttemptUnauthenticatedAsync("a login password", () => WardenSmbFixture.RefusedAsync(() => SmbTestClient.ConnectAsync(f.Port, "secret", s.AdminBUserId, WardenHarness.Password, ct), NtStatus.LogonFailure, "BREACH: a login password over SMB"), ct).ConfigureAwait(false);
+                await s.AttemptUnauthenticatedAsync("the guest", async () =>
+                {
+                    await Check.ThrowsAsync<OpenCifsClientException>(() => SmbTestClient.ConnectAsync(f.Port, "open", null, null, ct), "BREACH: a guest signed in").ConfigureAwait(false);
+                }, ct).ConfigureAwait(false);
+            }
+        }
+
+        private static Task SmbAttemptAsync(WardenBreachScenario s, CredentialSecret attacker, string what, Func<Task> attempt, NtStatus expected, CancellationToken ct)
+        {
+            return s.AttemptAsync(attacker, what, () => WardenSmbFixture.RefusedAsync(attempt, expected, "BREACH: not refused: " + what), ct);
+        }
+
+        private static async Task NfsAsync(CancellationToken ct)
+        {
+            await using (WardenNfsFixture f = await WardenNfsFixture.StartAsync(null, ct).ConfigureAwait(false))
+            {
+                WardenHarness h = f.Harness;
+                WardenBreachScenario s = await WardenBreachScenario.CreateAsync(h, ct).ConfigureAwait(false);
+                await f.NfsAsync(s.A.Id, true, FileAuthModeEnum.Allowed, FileAuthModeEnum.Off, ct).ConfigureAwait(false);
+                await f.NfsAsync(s.B.Id, true, FileAuthModeEnum.Allowed, FileAuthModeEnum.Off, ct).ConfigureAwait(false);
+                X509Certificate2 adminA = (await f.RegisterAsync(s.AdminA.Credential, "admin-a", ct).ConfigureAwait(false)).Key;
+                X509Certificate2 adminB = (await f.RegisterAsync(s.AdminB.Credential, "admin-b", ct).ConfigureAwait(false)).Key;
+                X509Certificate2 viewer = (await f.RegisterAsync(s.ViewerA.Credential, "viewer-a", ct).ConfigureAwait(false)).Key;
+                X509Certificate2 editor = (await f.RegisterAsync(s.EditorA.Credential, "editor-a", ct).ConfigureAwait(false)).Key;
+                X509Certificate2 overreach = (await f.RegisterAsync(s.Overreach.Credential, "overreach-a", ct).ConfigureAwait(false)).Key;
+
+                // Tenant B's container by frontend name, backend name, and ID: never listed, never mounted (the export does
+                // not exist in A's namespace, so MOUNT answers before any authorization, as a hidden REST route does).
+                List<string> listed = await f.ExportsAsync(adminA, ct).ConfigureAwait(false);
+                foreach (string name in s.ForeignNames())
+                {
+                    Check.False(listed.Contains("/" + name), "BREACH: B's container listed to A as " + name);
+                    Check.True(await f.TryMountAsync("/" + name, adminA, ct).ConfigureAwait(false) != OpenNfsMountV3Status.Ok, "BREACH: A mounted B's container as " + name);
+                }
+
+                // B's handles replayed by A answer STALE and carry nothing of B.
+                byte[] stolen;
+                await using (NfsTestMount b = await f.MountAsync("/secret", adminB, ct).ConfigureAwait(false))
+                {
+                    stolen = (await b.HandleAsync("plans", ct).ConfigureAwait(false)).Handle!;
+                }
+
+                await using (NfsTestMount thief = await NfsTestMount.AttachAsync(WardenNfsFixture.Host, f.Port, f.MountPort, "/secret", stolen, WardenNfsFixture.Tls(adminA), ct).ConfigureAwait(false))
+                {
+                    NfsTestResult read = await thief.ReadAllAsync("", ct).ConfigureAwait(false);
+                    Check.Equal(OpenNfsV3Status.Stale, read.Status, "BREACH: B's handle used by A");
+                    if (read.Data != null) WardenBreachScenario.NoLeak(Encoding.UTF8.GetString(read.Data), "B's handle used by A");
+                }
+
+                // A viewer tries every write; each is refused and audited.
+                await using (NfsTestMount m = await f.MountAsync("/open", viewer, ct).ConfigureAwait(false))
+                {
+                    await NfsAttemptAsync(s, s.ViewerA, "a viewer creates a file", () => m.CreateFileAsync("planted", ct), ct).ConfigureAwait(false);
+                    await NfsAttemptAsync(s, s.ViewerA, "a viewer makes a folder", () => m.MakeDirectoryAsync("planted-dir", ct), ct).ConfigureAwait(false);
+                    await NfsAttemptAsync(s, s.ViewerA, "a viewer writes", () => m.WriteAsync("k", 0, Encoding.UTF8.GetBytes("x"), OpenNfsWriteStability.FileSync, ct), ct).ConfigureAwait(false);
+                    await NfsAttemptAsync(s, s.ViewerA, "a viewer removes", () => m.RemoveAsync("k", ct), ct).ConfigureAwait(false);
+                    await NfsAttemptAsync(s, s.ViewerA, "a viewer renames", () => m.RenameAsync("k", "moved", ct), ct).ConfigureAwait(false);
+                    await NfsAttemptAsync(s, s.ViewerA, "a viewer links", () => m.SymlinkAsync("link", "k", ct), ct).ConfigureAwait(false);
+                    await NfsAttemptAsync(s, s.ViewerA, "a viewer changes attributes", () => m.SetAttributesAsync("k", new OpenNfsV3SetAttributes(mode: 511), ct), ct).ConfigureAwait(false);
+                }
+
+                // A credential granted TenantAdmin by a viewer owner gets the owner's rights, not more.
+                await using (NfsTestMount m = await f.MountAsync("/open", overreach, ct).ConfigureAwait(false))
+                {
+                    await NfsAttemptAsync(s, s.Overreach, "a credential exceeds its owner", () => m.CreateFileAsync("overreach", ct), ct).ConfigureAwait(false);
+                }
+
+                // An editor scoped to one container sees only it.
+                List<string> scoped = await f.ExportsAsync(editor, ct).ConfigureAwait(false);
+                Check.Equal("/open", String.Join(",", scoped), "an editor scoped to one container lists only it");
+                Check.True(await f.TryMountAsync("/closed", editor, ct).ConfigureAwait(false) != OpenNfsMountV3Status.Ok, "BREACH: an editor scoped to open mounted closed");
+
+                // No identity: an unregistered certificate and AUTH_SYS in cleartext.
+                await s.AttemptUnauthenticatedAsync("an unregistered certificate", async () =>
+                {
+                    Check.True(await f.TryMountAsync("/open", f.NewCertificate("stranger"), ct).ConfigureAwait(false) != OpenNfsMountV3Status.Ok, "BREACH: an unregistered certificate mounted");
+                }, ct).ConfigureAwait(false);
+                await s.AttemptUnauthenticatedAsync("AUTH_SYS without TLS", async () =>
+                {
+                    Check.True(await NfsTestMount.TryMountAsync(WardenNfsFixture.Host, f.Port, f.MountPort, "/open", null, ct).ConfigureAwait(false) != OpenNfsMountV3Status.Ok, "BREACH: AUTH_SYS mounted");
+                }, ct).ConfigureAwait(false);
+            }
+        }
+
+        private static Task NfsAttemptAsync(WardenBreachScenario s, CredentialSecret attacker, string what, Func<Task<NfsTestResult>> attempt, CancellationToken ct)
+        {
+            return s.AttemptAsync(attacker, what, async () =>
+            {
+                NfsTestResult result = await attempt().ConfigureAwait(false);
+                Check.Equal(OpenNfsV3Status.AccessDenied, result.Status, "BREACH: not refused: " + what);
+            }, ct);
         }
 
         private static async Task<WardenHarness> StartAsync(CancellationToken ct)
@@ -151,10 +292,13 @@ namespace Test.Shared.Suites.Warden
                 await RestAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/api/request-history", null, "node request history", ct).ConfigureAwait(false);
                 await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, "/v1.0/backups", "{\"Name\":\"node\"}", "a node-wide backup", ct).ConfigureAwait(false);
 
-                foreach (string read in new string[] { "/v1.0/admin/cluster", "/v1.0/admin/storage/health", "/v1.0/admin/storage/nodes", "/v1.0/admin/storage/volumes", "/v1.0/admin/storage/policies", "/v1.0/admin/storage/jobs", "/v1.0/admin/storage/orphans", "/v1.0/admin/storage/unreadable", "/v1.0/admin/storage/rebalance/plans" })
+                foreach (string read in new string[] { "/v1.0/admin/cluster", "/v1.0/admin/storage/health", "/v1.0/admin/storage/nodes", "/v1.0/admin/storage/volumes", "/v1.0/admin/storage/policies", "/v1.0/admin/storage/jobs", "/v1.0/admin/jobs", "/v1.0/admin/jobs/summary", "/v1.0/admin/jobs/kinds", "/v1.0/admin/jobs/schedules", "/v1.0/admin/jobs/schedules/expiry-sweep", "/v1.0/admin/jobs/liveness", "/v1.0/admin/jobs/job_x", "/v1.0/admin/storage/orphans", "/v1.0/admin/storage/unreadable", "/v1.0/admin/storage/rebalance/plans" })
                     await RestAttemptAsync(s, s.AdminA, HttpMethod.Get, read, null, "storage administration " + read, ct).ConfigureAwait(false);
                 foreach (string change in new string[] { "nodes/stn_x/drain", "nodes/stn_x/undrain", "nodes/stn_x/retire", "volumes/vol_x/drain", "volumes/vol_x/retire", "policies", "orphans/purge", "rebalance/plans" })
                     await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, "/v1.0/admin/storage/" + change, "{}", "storage administration " + change, ct).ConfigureAwait(false);
+                foreach (string change in new string[] { "enumerate", "job_x/cancel", "job_x/retry", "schedules/expiry-sweep/run" })
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, "/v1.0/admin/jobs/" + change, "{}", "job administration " + change, ct).ConfigureAwait(false);
+                await RestAttemptAsync(s, s.AdminA, HttpMethod.Put, "/v1.0/admin/jobs/schedules/expiry-sweep", "{\"Enabled\":false}", "job administration schedule update", ct).ConfigureAwait(false);
 
                 // The management API: tenant B's identities and the platform routes.
                 await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/tenants/" + s.B.Id + "/users", null, "list B's users", ct).ConfigureAwait(false);
@@ -162,6 +306,8 @@ namespace Test.Shared.Suites.Warden
                 await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Delete, "/v1.0/tenants/" + s.B.Id + "/users/" + s.AdminBUserId + "/sessions", null, "revoke B's sessions", ct).ConfigureAwait(false);
                 await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/tenants/" + s.B.Id + "/audit", null, "read B's audit", ct).ConfigureAwait(false);
                 await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/tenants/" + s.B.Id + "/containers", null, "list B's containers", ct).ConfigureAwait(false);
+                await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/tenants/" + s.B.Id + "/file-protocols/connect", null, "read how B's clients connect", ct).ConfigureAwait(false);
+                await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Put, "/v1.0/tenants/" + s.B.Id + "/containers/" + s.Secret.Id + "/file-access", "{\"nfs\":true}", "offer B's container over NFS", ct).ConfigureAwait(false);
                 await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/tenants/" + s.B.Id + "/protection-policies", null, "list B's protection policies", ct).ConfigureAwait(false);
                 await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/protection-policies/pol_default/publication", null, "read who may choose a policy", ct).ConfigureAwait(false);
                 await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Put, "/v1.0/protection-policies/pol_default/publication", "{\"Scope\":\"All\"}", "publish a policy", ct).ConfigureAwait(false);
@@ -220,7 +366,7 @@ namespace Test.Shared.Suites.Warden
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Put, "/v1.0/containers/open/retention", "{\"NoncurrentVersionExpirationDays\":1}", "viewer changes retention", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Put, "/v1.0/containers", "{\"Name\":\"viewerbox\"}", "viewer creates a container", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/containers/open/snapshots", "{\"Name\":\"v\"}", "viewer takes a snapshot", ct).ConfigureAwait(false);
-            await RestAttemptAsync(s, s.ViewerA, HttpMethod.Get, "/v1.0/containers/open/snapshots", null, "viewer lists snapshots", ct).ConfigureAwait(false);
+            await RestAttemptAsync(s, s.ViewerA, HttpMethod.Get, "/v1.0/containers/open/snapshots/daily/object?key=k", null, "viewer reads an object from a snapshot", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/containers/open/snapshots/daily/rollback", "{}", "viewer rolls back", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/containers/open/snapshots/daily/restore", "{\"All\":true}", "viewer restores a snapshot", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Delete, "/v1.0/containers/open/snapshots/daily", null, "viewer deletes a snapshot", ct).ConfigureAwait(false);
@@ -235,6 +381,8 @@ namespace Test.Shared.Suites.Warden
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Put, "/v1.0/containers/open/protection", "{\"PolicyId\":null}", "viewer changes a container's protection", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/backups", "{\"Name\":\"v\",\"Container\":\"open\"}", "viewer backs up a container", ct).ConfigureAwait(false);
             await ManagementAttemptAsync(s, s.ViewerA, HttpMethod.Put, "/v1.0/tenants/" + s.A.Id + "/users", "{\"FirstName\":\"V\",\"LastName\":\"W\",\"Email\":\"vw@a.example\",\"Password\":\"correct horse battery\"}", "viewer creates a user", ct).ConfigureAwait(false);
+            await ManagementAttemptAsync(s, s.ViewerA, HttpMethod.Put, "/v1.0/tenants/" + s.A.Id + "/containers/" + s.Open.Id + "/file-access", "{\"readOnly\":false}", "viewer changes a container's file access", ct).ConfigureAwait(false);
+            await ManagementAttemptAsync(s, s.EditorA, HttpMethod.Put, "/v1.0/tenants/" + s.A.Id + "/containers/" + s.Open.Id + "/file-access", "{\"readOnly\":false}", "editor changes a container's file access", ct).ConfigureAwait(false);
         }
 
         private static async Task S3Async(CancellationToken ct)
@@ -405,7 +553,7 @@ namespace Test.Shared.Suites.Warden
             }
 
             calls.Add(Ws(s.ViewerA, "viewer takes a snapshot", "{\"RequestId\":\"$id\",\"Operation\":\"SnapshotCreate\",\"Container\":\"open\"}"));
-            calls.Add(Ws(s.ViewerA, "viewer reads a snapshot", "{\"RequestId\":\"$id\",\"Operation\":\"SnapshotRead\",\"Container\":\"open\",\"Snapshot\":\"daily\"}"));
+            calls.Add(Ws(s.ViewerA, "viewer reads an object from a snapshot", "{\"RequestId\":\"$id\",\"Operation\":\"SnapshotObjectRead\",\"Container\":\"open\",\"Snapshot\":\"daily\",\"Key\":\"k\"}"));
 
             calls.Add(Ws(s.AdminA, "read B's backup", "{\"RequestId\":\"$id\",\"Operation\":\"BackupRead\",\"Key\":\"" + WardenBreachScenario.ForeignBackupId + "\"}"));
             calls.Add(Ws(s.AdminA, "delete B's backup", "{\"RequestId\":\"$id\",\"Operation\":\"BackupDelete\",\"Key\":\"" + WardenBreachScenario.ForeignBackupId + "\"}"));
@@ -417,6 +565,17 @@ namespace Test.Shared.Suites.Warden
             calls.Add(Ws(s.AdminA, "storage administration StorageVolumeList", "{\"RequestId\":\"$id\",\"Operation\":\"StorageVolumeList\"}"));
             calls.Add(Ws(s.AdminA, "storage administration ProtectionPolicyList", "{\"RequestId\":\"$id\",\"Operation\":\"ProtectionPolicyList\"}"));
             calls.Add(Ws(s.AdminA, "storage administration StorageJobList", "{\"RequestId\":\"$id\",\"Operation\":\"StorageJobList\"}"));
+            calls.Add(Ws(s.AdminA, "job administration JobList", "{\"RequestId\":\"$id\",\"Operation\":\"JobList\"}"));
+            calls.Add(Ws(s.AdminA, "job administration JobRead", "{\"RequestId\":\"$id\",\"Operation\":\"JobRead\",\"Key\":\"job_x\"}"));
+            calls.Add(Ws(s.AdminA, "job administration JobCancel", "{\"RequestId\":\"$id\",\"Operation\":\"JobCancel\",\"Key\":\"job_x\"}"));
+            calls.Add(Ws(s.AdminA, "job administration JobRetry", "{\"RequestId\":\"$id\",\"Operation\":\"JobRetry\",\"Key\":\"job_x\"}"));
+            calls.Add(Ws(s.AdminA, "job administration JobSummary", "{\"RequestId\":\"$id\",\"Operation\":\"JobSummary\"}"));
+            calls.Add(Ws(s.AdminA, "job administration JobKindList", "{\"RequestId\":\"$id\",\"Operation\":\"JobKindList\"}"));
+            calls.Add(Ws(s.AdminA, "job administration JobScheduleList", "{\"RequestId\":\"$id\",\"Operation\":\"JobScheduleList\"}"));
+            calls.Add(Ws(s.AdminA, "job administration JobScheduleRead", "{\"RequestId\":\"$id\",\"Operation\":\"JobScheduleRead\",\"Key\":\"expiry-sweep\"}"));
+            calls.Add(Ws(s.AdminA, "job administration JobScheduleUpdate", "{\"RequestId\":\"$id\",\"Operation\":\"JobScheduleUpdate\",\"Key\":\"expiry-sweep\",\"Body\":{\"Enabled\":false}}"));
+            calls.Add(Ws(s.AdminA, "job administration JobScheduleRun", "{\"RequestId\":\"$id\",\"Operation\":\"JobScheduleRun\",\"Key\":\"expiry-sweep\"}"));
+            calls.Add(Ws(s.AdminA, "job administration LivenessList", "{\"RequestId\":\"$id\",\"Operation\":\"LivenessList\"}"));
             calls.Add(Ws(s.AdminA, "storage administration UnreadableObjectList", "{\"RequestId\":\"$id\",\"Operation\":\"UnreadableObjectList\"}"));
             calls.Add(Ws(s.AdminA, "storage administration OrphanShardList", "{\"RequestId\":\"$id\",\"Operation\":\"OrphanShardList\"}"));
             calls.Add(Ws(s.AdminA, "storage administration RebalancePlanList", "{\"RequestId\":\"$id\",\"Operation\":\"RebalancePlanList\"}"));
@@ -607,7 +766,7 @@ namespace Test.Shared.Suites.Warden
             }
 
             calls.Add(Mcp(s.ViewerA, "viewer takes a snapshot", "pepperx_snapshot_create", "{\"container\":\"open\"}"));
-            calls.Add(Mcp(s.ViewerA, "viewer reads a snapshot", "pepperx_snapshot_read", "{\"container\":\"open\",\"snapshot\":\"daily\"}"));
+            calls.Add(Mcp(s.ViewerA, "viewer reads an object from a snapshot", "pepperx_snapshot_object_read", "{\"container\":\"open\",\"snapshot\":\"daily\",\"key\":\"k\"}"));
 
             calls.Add(Mcp(s.AdminA, "read B's backup", "pepperx_backup_read", "{\"backupId\":\"" + WardenBreachScenario.ForeignBackupId + "\"}"));
             calls.Add(Mcp(s.AdminA, "delete B's backup", "pepperx_backup_delete", "{\"backupId\":\"" + WardenBreachScenario.ForeignBackupId + "\"}"));
@@ -615,6 +774,16 @@ namespace Test.Shared.Suites.Warden
             calls.Add(Mcp(s.AdminA, "node stats", "pepperx_stats", "{}"));
             calls.Add(Mcp(s.AdminA, "storage administration pepperx_storage_health", "pepperx_storage_health", "{}"));
             calls.Add(Mcp(s.AdminA, "storage administration pepperx_storage_job_list", "pepperx_storage_job_list", "{}"));
+            calls.Add(Mcp(s.AdminA, "job administration pepperx_job_cancel", "pepperx_job_cancel", "{\"id\":\"job_x\"}"));
+            calls.Add(Mcp(s.AdminA, "job administration pepperx_job_get", "pepperx_job_get", "{\"id\":\"job_x\"}"));
+            calls.Add(Mcp(s.AdminA, "job administration pepperx_job_kinds", "pepperx_job_kinds", "{}"));
+            calls.Add(Mcp(s.AdminA, "job administration pepperx_job_list", "pepperx_job_list", "{}"));
+            calls.Add(Mcp(s.AdminA, "job administration pepperx_job_retry", "pepperx_job_retry", "{\"id\":\"job_x\"}"));
+            calls.Add(Mcp(s.AdminA, "job administration pepperx_job_schedule_list", "pepperx_job_schedule_list", "{}"));
+            calls.Add(Mcp(s.AdminA, "job administration pepperx_job_schedule_run", "pepperx_job_schedule_run", "{\"schedule\":\"expiry-sweep\"}"));
+            calls.Add(Mcp(s.AdminA, "job administration pepperx_job_schedule_update", "pepperx_job_schedule_update", "{\"schedule\":\"expiry-sweep\",\"enabled\":false}"));
+            calls.Add(Mcp(s.AdminA, "job administration pepperx_job_summary", "pepperx_job_summary", "{}"));
+            calls.Add(Mcp(s.AdminA, "job administration pepperx_liveness_list", "pepperx_liveness_list", "{}"));
             calls.Add(Mcp(s.AdminA, "storage administration pepperx_storage_policy_list", "pepperx_storage_policy_list", "{}"));
             calls.Add(Mcp(s.AdminA, "node list", "pepperx_nodes", "{}"));
             calls.Add(Mcp(s.AdminA, "node memory", "pepperx_memory_stats", "{}"));

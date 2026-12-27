@@ -1,0 +1,49 @@
+# pynfs NFSv4.2 tests (the 4.1 suite with minor version 2) that fail against a PepperX node, one per line:  <code>  <both|Durable|Memory>  <reason>
+# The run fails when a test that is not listed fails, and when a listed test passes: remove its line then.
+# A reason names a gap of OpenNFS 0.4.0 with the RFC section, or a deliberate behavior with the document that states it.
+
+# Special files
+RNM1s    both  Not built: PepperX refuses special files over NFS, which OpenNFS offers for v4 and not for v3; RFC 8881 18.4 allows NFS4ERR_BADTYPE (docs/NFS.md, Known gaps)
+RNM1f    both  Not built: PepperX refuses special files over NFS, which OpenNFS offers for v4 and not for v3; RFC 8881 18.4 allows NFS4ERR_BADTYPE (docs/NFS.md, Known gaps)
+RNM1c    both  Not built: PepperX refuses special files over NFS, which OpenNFS offers for v4 and not for v3; RFC 8881 18.4 allows NFS4ERR_BADTYPE (docs/NFS.md, Known gaps)
+RNM1b    both  Not built: PepperX refuses special files over NFS, which OpenNFS offers for v4 and not for v3; RFC 8881 18.4 allows NFS4ERR_BADTYPE (docs/NFS.md, Known gaps)
+PUTFH1s  both  Not built: needs the special file --maketree could not create, see RNM1s
+PUTFH1f  both  Not built: needs the special file --maketree could not create, see RNM1s
+PUTFH1c  both  Not built: needs the special file --maketree could not create, see RNM1s
+PUTFH1b  both  Not built: needs the special file --maketree could not create, see RNM1s
+RNM2s    both  Not built: needs the special file --maketree could not create, see RNM1s
+RNM2f    both  Not built: needs the special file --maketree could not create, see RNM1s
+RNM2c    both  Not built: needs the special file --maketree could not create, see RNM1s
+RNM2b    both  Not built: needs the special file --maketree could not create, see RNM1s
+RNM3s    both  Not built: needs the special file --maketree could not create, see RNM1s
+RNM3f    both  Not built: needs the special file --maketree could not create, see RNM1s
+RNM3c    both  Not built: needs the special file --maketree could not create, see RNM1s
+RNM3b    both  Not built: needs the special file --maketree could not create, see RNM1s
+LKPP1s   both  Not built: needs the special file --maketree could not create, see RNM1s
+LKPP1f   both  Not built: needs the special file --maketree could not create, see RNM1s
+LKPP1c   both  Not built: needs the special file --maketree could not create, see RNM1s
+LKPP1b   both  Not built: needs the special file --maketree could not create, see RNM1s
+
+# Delegations
+DELEG2   both  Off: PepperX grants no write delegations; a server need not grant any, RFC 8881 10.4 (docs/NFS.md, Known gaps)
+DELEG24  both  OpenNFS gap: the attribute open_arguments is not supported; it is an optional extension, RFC 9754 section 3
+DELEG25  both  OpenNFS gap: the attribute open_arguments is not supported; it is an optional extension, RFC 9754 section 3
+
+# Sessions
+CSESS29  both  OpenNFS, deliberate: a channel too small for any useful request is refused with NFS4ERR_TOOSMALL, as RFC 8881 18.36.3 says
+
+# NFSv4.2 only
+ALLOC1   both  Not built: the node offers OpenNFS no INfsSparse, so ALLOCATE is NFS4ERR_NOTSUPP; the operation is OPTIONAL, RFC 7862 15.1 (docs/NFS.md, Known gaps)
+ALLOC2   both  Not built: the node offers OpenNFS no INfsSparse, so ALLOCATE is NFS4ERR_NOTSUPP; the operation is OPTIONAL, RFC 7862 15.1 (docs/NFS.md, Known gaps)
+ALLOC3   both  Not built: the node offers OpenNFS no INfsSparse, so ALLOCATE is NFS4ERR_NOTSUPP; the operation is OPTIONAL, RFC 7862 15.1 (docs/NFS.md, Known gaps)
+XATT1    both  OpenNFS gap: no extended attributes, RFC 8276 8.4; PepperX does not store any either (docs/NFS.md, Known gaps)
+XATT2    both  OpenNFS gap: no extended attributes, RFC 8276 8.4; PepperX does not store any either (docs/NFS.md, Known gaps)
+XATT3    both  OpenNFS gap: no extended attributes, RFC 8276 8.4; PepperX does not store any either (docs/NFS.md, Known gaps)
+XATT4    both  OpenNFS gap: no extended attributes, RFC 8276 8.4; PepperX does not store any either (docs/NFS.md, Known gaps)
+XATT5    both  OpenNFS gap: no extended attributes, RFC 8276 8.4; PepperX does not store any either (docs/NFS.md, Known gaps)
+XATT6    both  OpenNFS gap: no extended attributes, RFC 8276 8.4; PepperX does not store any either (docs/NFS.md, Known gaps)
+XATT7    both  OpenNFS gap: no extended attributes, RFC 8276 8.4; PepperX does not store any either (docs/NFS.md, Known gaps)
+XATT8    both  OpenNFS gap: no extended attributes, RFC 8276 8.4; PepperX does not store any either (docs/NFS.md, Known gaps)
+XATT9    both  OpenNFS gap: no extended attributes, RFC 8276 8.4; PepperX does not store any either (docs/NFS.md, Known gaps)
+XATT10   both  OpenNFS gap: no extended attributes, RFC 8276 8.4; PepperX does not store any either (docs/NFS.md, Known gaps)
+XATT11   both  OpenNFS gap: no extended attributes, RFC 8276 8.4; PepperX does not store any either (docs/NFS.md, Known gaps)

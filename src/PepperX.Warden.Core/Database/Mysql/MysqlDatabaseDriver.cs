@@ -80,6 +80,7 @@ namespace PepperX.Warden.Core.Database.Mysql
             AuthzVersions = new MysqlAuthzVersionMethods(this);
             RequestNonces = new MysqlRequestNonceMethods(this);
             Leases = new MysqlLeaseMethods(this);
+            FileInstances = new MysqlFileInstanceMethods(this);
             McpSessions = new MysqlMcpSessionMethods(this);
             AuditRecords = new MysqlAuditRecordMethods(this);
             RequestHistory = new MysqlRequestHistoryMethods(this);
@@ -87,6 +88,10 @@ namespace PepperX.Warden.Core.Database.Mysql
             ContainerRespIndexes = new MysqlContainerRespIndexMethods(this);
             ProtectionPolicyPublications = new MysqlProtectionPolicyPublicationMethods(this);
             Ownership = new MysqlOwnershipMethods(this);
+            TenantFileProtocols = new MysqlTenantFileProtocolMethods(this);
+            PosixIds = new MysqlPosixIdMethods(this);
+            ClientCertificates = new MysqlClientCertificateMethods(this);
+            KerberosRealms = new MysqlKerberosRealmMethods(this);
         }
 
         /// <inheritdoc />

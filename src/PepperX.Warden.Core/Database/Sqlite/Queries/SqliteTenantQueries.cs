@@ -111,6 +111,31 @@ namespace PepperX.Warden.Core.Database.Sqlite.Queries
         public const string Cascade12 = "DELETE FROM users WHERE tenantguid = @guid";
 
         /// <summary>
+        /// Cascade step 13 of a delete: clientcertificates (FP9).
+        /// </summary>
+        public const string Cascade13 = "DELETE FROM clientcertificates WHERE tenantguid = @guid";
+
+        /// <summary>
+        /// Cascade step 14 of a delete: kerberosprincipalmaps (FP9).
+        /// </summary>
+        public const string Cascade14 = "DELETE FROM kerberosprincipalmaps WHERE tenantguid = @guid";
+
+        /// <summary>
+        /// Cascade step 15 of a delete: kerberosrealms (FP9).
+        /// </summary>
+        public const string Cascade15 = "DELETE FROM kerberosrealms WHERE tenantguid = @guid";
+
+        /// <summary>
+        /// Cascade step 16 of a delete: tenantfileprotocols (FP9).
+        /// </summary>
+        public const string Cascade16 = "DELETE FROM tenantfileprotocols WHERE tenantguid = @guid";
+
+        /// <summary>
+        /// Cascade step 17 of a delete: posixidcounters (FP9).
+        /// </summary>
+        public const string Cascade17 = "DELETE FROM posixidcounters WHERE tenantguid = @guid";
+
+        /// <summary>
         /// Purge step 0 (tables outside the identity cascade): RESP index mappings.
         /// </summary>
         public const string Purge0 = "DELETE FROM containerrespindexes WHERE tenantguid = @guid";

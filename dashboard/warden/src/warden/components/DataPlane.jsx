@@ -33,6 +33,17 @@ import { offeredPolicies as loadOfferedPolicies } from '../protection.js';
 import { ChooseTenantState } from './UnavailableState.jsx';
 import { wardenConfig } from '../config.js';
 
+/**
+ * For a page that shows more than the data plane (Connect): the app's context with a client for the active tenant's
+ * containers, or null without a tenant. Nothing is checked first, so the page still renders when the data plane is down.
+ */
+export function useTenantClientContext() {
+  const app = useApp();
+  const { dataUrl, getToken, tenantId } = useAuth();
+  const client = useMemo(() => (dataUrl && tenantId ? new WardenDataClient(dataUrl, { getToken, getTenantId: () => tenantId }) : null), [dataUrl, getToken, tenantId]);
+  return useMemo(() => ({ ...app, client }), [app, client]);
+}
+
 export function DataPlaneProvider({ children, nodeScope = false, extra = null }) {
   const app = useApp();
   const { api, dataUrl, getToken, tenantId, whoami } = useAuth();

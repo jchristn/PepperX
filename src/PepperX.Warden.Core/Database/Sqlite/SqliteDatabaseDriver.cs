@@ -78,6 +78,7 @@ namespace PepperX.Warden.Core.Database.Sqlite
             AuthzVersions = new SqliteAuthzVersionMethods(this);
             RequestNonces = new SqliteRequestNonceMethods(this);
             Leases = new SqliteLeaseMethods(this);
+            FileInstances = new SqliteFileInstanceMethods(this);
             McpSessions = new SqliteMcpSessionMethods(this);
             AuditRecords = new SqliteAuditRecordMethods(this);
             RequestHistory = new SqliteRequestHistoryMethods(this);
@@ -85,6 +86,10 @@ namespace PepperX.Warden.Core.Database.Sqlite
             ContainerRespIndexes = new SqliteContainerRespIndexMethods(this);
             ProtectionPolicyPublications = new SqliteProtectionPolicyPublicationMethods(this);
             Ownership = new SqliteOwnershipMethods(this);
+            TenantFileProtocols = new SqliteTenantFileProtocolMethods(this);
+            PosixIds = new SqlitePosixIdMethods(this);
+            ClientCertificates = new SqliteClientCertificateMethods(this);
+            KerberosRealms = new SqliteKerberosRealmMethods(this);
         }
 
         /// <inheritdoc />

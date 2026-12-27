@@ -6,6 +6,7 @@ namespace PepperX.Core.Database.Interfaces
     using System.Threading.Tasks;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
 
     /// <summary>
@@ -48,6 +49,18 @@ namespace PepperX.Core.Database.Interfaces
         {
             return ReadActiveAsync(containerId, key, token);
         }
+
+        /// <summary>
+        /// Refuse an access to an object that another client has open over NFS or SMB without sharing it (archive/FILE_PROTOCOLS_PLAN.md FP6.8). Costs
+        /// nothing when <see cref="Extent.ShareDenied"/>, which the read of the row filled in, says that no open denies it.
+        /// </summary>
+        /// <param name="extent">Row, as it was read.</param>
+        /// <param name="access">The access.</param>
+        /// <param name="client">The client whose own opens do not count, or empty.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        /// <exception cref="ShareModeConflictException">An open does not share it.</exception>
+        Task RequireShareAsync(Extent extent, FileShareAccessEnum access, string client, CancellationToken token = default);
 
         /// <summary>
         /// Read an extent by identifier, with labels and tags hydrated, regardless of state.
@@ -211,6 +224,20 @@ namespace PepperX.Core.Database.Interfaces
         }
 
         /// <summary>
+        /// Tombstone an active extent, by row identifier, whose container no longer exists. Such a row has no name to reach
+        /// it by: a write that committed just before its container was deleted leaves it, and the container's entries went
+        /// with the container. Container counters are not changed. The default returns null, which is correct for a driver
+        /// that removes a container's rows with the container.
+        /// </summary>
+        /// <param name="id">Extent identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The tombstoned extent, or null when the row is not active or its container still exists.</returns>
+        Task<Extent?> MarkOrphanDeletingAsync(string id, CancellationToken token = default)
+        {
+            return Task.FromResult<Extent?>(null);
+        }
+
+        /// <summary>
         /// Physically remove an extent row and its labels, tags, and leases. Container counters are not
         /// changed (they were already adjusted at tombstone time).
         /// </summary>
@@ -295,7 +322,9 @@ namespace PepperX.Core.Database.Interfaces
         /// no file ever exists without a row naming it (D37). The row carries the extent id, container, key, and
         /// the file's location. A caller that gets true sets <see cref="Extent.State"/> to Pending on the extent it
         /// later creates or replaces with, and the committing transaction consumes the intent. Drivers that keep
-        /// no extent files (Memory mode) return false. Added in v0.2.0 with a default implementation.
+        /// no extent files (Memory mode) return false. Added in v0.2.0 with a default implementation. Since 0.7.0 the
+        /// intent takes the object ID the write will have (the key's prior object, or a new one) and sets it on
+        /// <paramref name="pending"/> (<see cref="Extent.ObjectId"/>), so the extent's header can carry it.
         /// </summary>
         /// <param name="pending">The intent: id, container, key, storage location, value type, version, and source extent id.</param>
         /// <param name="token">Cancellation token.</param>
@@ -303,6 +332,99 @@ namespace PepperX.Core.Database.Interfaces
         Task<bool> RecordPendingAsync(Extent pending, CancellationToken token = default)
         {
             return Task.FromResult(false);
+        }
+
+        /// <summary>
+        /// Read the piece list of an object version whose content form is <see cref="ContentFormEnum.Pieces"/>, ordered by
+        /// object offset, each piece with the driver and location of the file that holds its bytes. Empty for any other
+        /// version. Added in 0.7.0 with a default implementation (no pieces).
+        /// </summary>
+        /// <param name="versionRowId">The version row's extent identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Pieces, possibly empty.</returns>
+        Task<List<ContentPiece>> ReadPiecesAsync(string versionRowId, CancellationToken token = default)
+        {
+            return Task.FromResult(new List<ContentPiece>());
+        }
+
+        /// <summary>
+        /// List current objects stored as pieces that nothing has written for a while, by object ID, for the scheduled compaction.
+        /// </summary>
+        /// <param name="afterObjectId">List object IDs above this one.</param>
+        /// <param name="quiet">How long nothing has written them.</param>
+        /// <param name="limit">Most to list.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Object IDs, ascending. Always empty in Memory mode, where no controller takes over another's work.</returns>
+        Task<IReadOnlyList<long>> ListPiecedObjectsAsync(long afterObjectId, TimeSpan quiet, int limit, CancellationToken token = default)
+        {
+            return Task.FromResult<IReadOnlyList<long>>(Array.Empty<long>());
+        }
+
+        /// <summary>
+        /// The current versions of objects of a container by their object IDs, in one round trip: what the row holds, POSIX attributes
+        /// included, without labels, tags, user metadata, and parts. The key is the stored one, which can be older than a rename.
+        /// Objects without a live current version are left out.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="objectIds">Object IDs.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Rows by object ID.</returns>
+        Task<IReadOnlyDictionary<long, Extent>> ReadCurrentRowsAsync(string containerId, IReadOnlyCollection<long> objectIds, CancellationToken token = default);
+
+        /// <summary>
+        /// Read the current live string version of an object by its object ID (archive/FILE_PROTOCOLS_PLAN.md FP2.1), wherever its key
+        /// is, with its labels, tags, and attributes, or null when no live current version has the ID. Added in 0.7.0 with a
+        /// default implementation that returns null.
+        /// </summary>
+        /// <param name="objectId">Object ID.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The current version, or null.</returns>
+        Task<Extent?> ReadCurrentByObjectIdAsync(long objectId, CancellationToken token = default)
+        {
+            return Task.FromResult<Extent?>(null);
+        }
+
+        /// <summary>
+        /// Commit a new version of an object that has no name because its last name went while a file client held it open
+        /// (archive/FILE_PROTOCOLS_PLAN.md F26): the object's <see cref="ExtentStateEnum.Unlinked"/> row is replaced by
+        /// <paramref name="newExtent"/>, also unlinked, and the old row is tombstoned for the caller to finish. No name, event,
+        /// counter, or version history changes. Added in 0.7.0 with a default implementation that refuses.
+        /// </summary>
+        /// <param name="newExtent">The new row, in state <see cref="ExtentStateEnum.Unlinked"/>, of the same object.</param>
+        /// <param name="currentId">Row ID of the unlinked version the change was made over.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The tombstoned old row's ID in <see cref="ExtentReplaceResult.ReclaimedIds"/>.</returns>
+        /// <exception cref="PepperX.Core.Exceptions.ConcurrentModificationException">The unlinked row is no longer <paramref name="currentId"/> (another commit, or the object was freed).</exception>
+        Task<ExtentReplaceResult> ReplaceUnlinkedAsync(Extent newExtent, string currentId, CancellationToken token = default)
+        {
+            throw new NotSupportedException("This metadata driver cannot commit to an unlinked object.");
+        }
+
+        /// <summary>
+        /// Allocate an object ID from the cluster-wide sequence (archive/FILE_PROTOCOLS_PLAN.md, "Identity"). Added in 0.7.0 with a
+        /// default implementation that returns 0 (the row allocates one when it is inserted).
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A new object ID, or 0.</returns>
+        Task<long> AllocateObjectIdAsync(CancellationToken token = default)
+        {
+            return Task.FromResult(0L);
+        }
+
+        /// <summary>
+        /// Change the POSIX attributes of a key's current string in place (archive/FILE_PROTOCOLS_PLAN.md FP1.6): mode, owner, group,
+        /// and DOS attributes as given, the change time now; content, ETag, and version ID are unchanged. In Durable mode the
+        /// row becomes manifested and a manifest record is queued in the same transaction, so a rebuild keeps the change.
+        /// Added in 0.7.0 with a default implementation that refuses.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="posix">The new attributes (times other than the change time are kept from the row).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The updated row, or null when the key has no current string.</returns>
+        Task<Extent?> SetPosixAsync(string containerId, string key, PosixAttributes posix, CancellationToken token = default)
+        {
+            throw new NotSupportedException("This metadata driver cannot change object attributes.");
         }
 
         /// <summary>

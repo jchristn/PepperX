@@ -20,6 +20,7 @@ import { AppProvider } from '@context/AppContext.jsx';
 import ToastHost from '@components/Toast.jsx';
 import ContainersView from '@views/ContainersView.jsx';
 import ObjectsView from '@views/ObjectsView.jsx';
+import FilesView from '@views/FilesView.jsx';
 import QueryView from '@views/QueryView.jsx';
 import SearchView from '@views/SearchView.jsx';
 import UploadsView from '@views/UploadsView.jsx';
@@ -40,10 +41,12 @@ import SettingsView from './warden/views/SettingsView.jsx';
 import SetupView from './warden/views/SetupView.jsx';
 import AnalyticsPage from './warden/views/dataPlane/AnalyticsPage.jsx';
 import BackupsPage from './warden/views/dataPlane/BackupsPage.jsx';
+import SharesPage from './warden/views/dataPlane/SharesPage.jsx';
 import SnapshotsPage from './warden/views/dataPlane/SnapshotsPage.jsx';
 import CapacityPage from './warden/views/dataPlane/CapacityPage.jsx';
 import ClientsPage from './warden/views/dataPlane/ClientsPage.jsx';
 import { ClusterPage, StorageNodePage } from './warden/views/dataPlane/ClusterPages.jsx';
+import JobsPage from './warden/views/dataPlane/JobsPage.jsx';
 import NodeSettingsPage from './warden/views/dataPlane/NodeSettingsPage.jsx';
 import {
   StorageJobsPage,
@@ -60,6 +63,8 @@ import {
   AuditView,
   CredentialsView,
   EffectivePermissionsView,
+  FileHoldsView,
+  FileProtocolsView,
   PermissionsView,
   ProxyView,
   RegistryView,
@@ -72,6 +77,7 @@ import {
 
 const DataContainers = dataPlanePage(ContainersView);
 const DataObjects = dataPlanePage(ObjectsView);
+const DataFiles = dataPlanePage(FilesView);
 
 /** The page for each navigation item; items without one render `PendingView`. */
 export const PAGES = {
@@ -84,6 +90,7 @@ export const PAGES = {
   query: dataPlanePage(QueryView),
   backups: BackupsPage,
   snapshots: SnapshotsPage,
+  shares: SharesPage,
   connect: ConnectView,
   clients: ClientsPage,
   tenants: TenantsView,
@@ -97,7 +104,9 @@ export const PAGES = {
   rolePermissions: RolePermissionsView,
   assignments: AssignmentsView,
   effectivePermissions: EffectivePermissionsView,
+  fileProtocols: FileProtocolsView,
   sessions: SessionsView,
+  fileHolds: FileHoldsView,
   audit: AuditView,
   requests: RequestHistoryView,
   analytics: AnalyticsPage,
@@ -108,6 +117,7 @@ export const PAGES = {
   storagePolicies: StoragePoliciesPage,
   storageJobs: StorageJobsPage,
   storageRebalance: StorageRebalancePage,
+  jobs: JobsPage,
   explorer: ApiExplorerView,
   proxy: ProxyView,
   settings: SettingsView,
@@ -155,6 +165,7 @@ function entryRoute(entry) {
         <Route key={item.id} path={item.path} element={<Gate item={navItem(item.id)} />} />
       ))}
       {entry.id === 'data' ? <Route path="containers/:container" element={<Gate item={navItem('containers')} page={DataObjects} />} /> : null}
+      {entry.id === 'data' ? <Route path="containers/:container/files" element={<Gate item={navItem('objects')} page={DataFiles} />} /> : null}
       {entry.id === 'storage' ? <Route path="rebalance/:id" element={<Gate item={navItem('storageRebalance')} page={StorageRebalancePlanPage} />} /> : null}
       <Route path="*" element={<SectionIndex entry={entry} />} />
     </Route>
@@ -193,6 +204,7 @@ export default function App() {
           <Route path="/node/*" element={<ContainerRedirect />} />
           <Route path="/cluster/*" element={<ContainerRedirect />} />
           <Route path="/storage/*" element={<ContainerRedirect />} />
+          <Route path="/jobs" element={<ContainerRedirect />} />
           <Route path="/analytics" element={<ContainerRedirect />} />
           <Route path="/analytics/:tab" element={<ContainerRedirect />} />
           <Route path="*" element={<Navigate to="/" replace />} />

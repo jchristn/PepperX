@@ -43,6 +43,9 @@ namespace PepperX.Core.Memory
         /// </summary>
         public ServerModeEnum Mode => ServerModeEnum.Memory;
 
+        /// <inheritdoc/>
+        public PepperX.Core.FileState.CachingGrantService? CachingGrants => _Core.Store.CachingGrants;
+
         /// <summary>
         /// The store the engine works on.
         /// </summary>
@@ -1124,8 +1127,9 @@ namespace PepperX.Core.Memory
         /// <inheritdoc />
         public Task<ValueReadResult> ValueReadAsync(DataTypeContext context, ValueReadRequest request, CancellationToken token = default)
         {
-            if (Isolates(context)) return IsolatedAsync(context, request, token, static (e, c, r, t) => e._Values.ValueReadAsync(c, r, t));
-            return _Values.ValueReadAsync(Checked(context), request ?? throw new ArgumentNullException(nameof(request)), token);
+            if (context != null && request != null) Store.ShareModes?.Require(context.Container.Id, request.Key, FileShareAccessEnum.Read, context.ShareClient);
+            if (Isolates(context!)) return IsolatedAsync(context!, request!, token, static (e, c, r, t) => e._Values.ValueReadAsync(c, r, t));
+            return _Values.ValueReadAsync(Checked(context!), request ?? throw new ArgumentNullException(nameof(request)), token);
         }
 
         /// <inheritdoc />
@@ -1138,15 +1142,17 @@ namespace PepperX.Core.Memory
         /// <inheritdoc />
         public Task<ValueRestoreVersionResult> ValueRestoreVersionAsync(DataTypeContext context, ValueRestoreVersionRequest request, CancellationToken token = default)
         {
-            if (Isolates(context)) return IsolatedAsync(context, request, token, static (e, c, r, t) => e._Values.ValueRestoreVersionAsync(c, r, t));
-            return _Values.ValueRestoreVersionAsync(Checked(context), request ?? throw new ArgumentNullException(nameof(request)), token);
+            if (context != null && request != null) Store.ShareModes?.Require(context.Container.Id, request.Key, FileShareAccessEnum.Write, context.ShareClient);
+            if (Isolates(context!)) return IsolatedAsync(context!, request!, token, static (e, c, r, t) => e._Values.ValueRestoreVersionAsync(c, r, t));
+            return _Values.ValueRestoreVersionAsync(Checked(context!), request ?? throw new ArgumentNullException(nameof(request)), token);
         }
 
         /// <inheritdoc />
         public Task<ValueReplaceResult> ValueReplaceAsync(DataTypeContext context, ValueReplaceRequest request, CancellationToken token = default)
         {
-            if (Isolates(context)) return IsolatedAsync(context, request, token, static (e, c, r, t) => e._Values.ValueReplaceAsync(c, r, t));
-            return _Values.ValueReplaceAsync(Checked(context), request ?? throw new ArgumentNullException(nameof(request)), token);
+            if (context != null && request != null) Store.ShareModes?.Require(context.Container.Id, request.Key, FileShareAccessEnum.Write, context.ShareClient);
+            if (Isolates(context!)) return IsolatedAsync(context!, request!, token, static (e, c, r, t) => e._Values.ValueReplaceAsync(c, r, t));
+            return _Values.ValueReplaceAsync(Checked(context!), request ?? throw new ArgumentNullException(nameof(request)), token);
         }
 
         /// <inheritdoc />
@@ -1159,7 +1165,9 @@ namespace PepperX.Core.Memory
         /// <inheritdoc />
         public Task<ScriptExecutionResult> ScriptExecuteAsync(DataTypeContext context, ScriptExecutionRequest request, CancellationToken token = default)
         {
-            return _Scripts.ScriptExecuteAsync(Checked(context), request ?? throw new ArgumentNullException(nameof(request)), token);
+            DataTypeContext checkedContext = Checked(context);
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            return CommandCaching.ScriptAsync(CachingGrants, checkedContext, request, () => _Scripts.ScriptExecuteAsync(checkedContext, request, token), token);
         }
 
         /// <inheritdoc />
@@ -1170,7 +1178,7 @@ namespace PepperX.Core.Memory
             bool recorded = false;
             try
             {
-                DataTypeTransactionResult result = await _Transactions.TransactionExecuteAsync(checkedContext, request, token).ConfigureAwait(false);
+                DataTypeTransactionResult result = await CommandCaching.TransactionAsync(CachingGrants, request, () => _Transactions.TransactionExecuteAsync(checkedContext, request, token), token).ConfigureAwait(false);
                 DataTypeTelemetry.RecordTransaction(result.Executed ? DataTypeTelemetry.OutcomeExecuted : DataTypeTelemetry.OutcomeWatchAborted);
                 recorded = true;
                 return result;

@@ -119,7 +119,11 @@
     "storageVolumes": "Volumes",
     "storagePolicies": "Policies",
     "storageJobs": "Jobs",
-    "storageRebalance": "Rebalance"
+    "storageRebalance": "Rebalance",
+    "fileProtocols": "File protocols",
+    "jobs": "Jobs",
+    "shares": "Shares",
+    "fileHolds": "Open files and locks"
   },
   "auth": {
     "restoring": "Restoring your session",
@@ -178,7 +182,11 @@
     "searchPlaceholder": "Search by name",
     "apply": "Apply",
     "noMatches": "Nothing matches this search.",
-    "anyValue": "Any {{field}}"
+    "anyValue": "Any {{field}}",
+    "groupShow": "{{count}} identical, show each",
+    "groupHide": "{{count}} identical, show one row",
+    "groupTimes": "{{count}} times",
+    "groupClosed": "This row stands for several records. Show each to choose them."
   },
   "form": {
     "required": "Required",
@@ -221,7 +229,10 @@
     "nukeUser": "Nuke user",
     "setRespIndex": "Set RESP index",
     "reconcile": "Reconcile now",
-    "s3Connect": "S3 connection"
+    "s3Connect": "S3 connection",
+    "clientCertificates": "Client certificates",
+    "smbPassword": "SMB password",
+    "connectSmb": "SMB instructions"
   },
   "confirm": {
     "deleteTitle": "Delete {{noun}}?",
@@ -335,7 +346,10 @@
     "container": "Container",
     "s3Endpoint": "S3 endpoint",
     "statusDescription": "Status description",
-    "details": "Details"
+    "details": "Details",
+    "posixUid": "POSIX user ID",
+    "posixGid": "POSIX group ID",
+    "smbPassword": "SMB password set"
   },
   "help": {
     "accountId": "The account this tenant belongs to. Leave empty to use the default account.",
@@ -352,7 +366,10 @@
     "permissionId": "The ID of the permission to grant.",
     "roleIdOrName": "Give a role ID, or leave it empty and give the role name.",
     "resourceId": "Only for Resource scope: the ID of the container or other resource.",
-    "s3BaseDomain": "Virtual-hosted S3 requests to <bucket>.<domain> made with this tenant's credentials address this tenant's bucket. Needs a wildcard DNS name pointing at Warden."
+    "s3BaseDomain": "Virtual-hosted S3 requests to <bucket>.<domain> made with this tenant's credentials address this tenant's bucket. Needs a wildcard DNS name pointing at Warden.",
+    "posixUidUser": "The user ID NFS clients see for this user. Leave empty to keep the current one (a new user gets one from the system's range). 1000 to 2147483646, not 65534, and unique in the tenant.",
+    "posixUidCredential": "The user ID NFS clients see for this credential. Leave empty to keep the current one (a new credential gets one from the system's range). 1000 to 2147483646, not 65534, and unique in the tenant.",
+    "posixGid": "The group ID NFS clients see. Leave empty to keep the current one. 1000 to 2147483646, not 65534."
   },
   "enum": {
     "principalType": {
@@ -372,7 +389,11 @@
       "passwordHeaders": "Password headers",
       "accessKeySecret": "Access key and secret",
       "accessKeySignature": "Access key signature",
-      "adminApiKey": "Admin API key"
+      "adminApiKey": "Admin API key",
+      "clientCertificate": "Client certificate",
+      "kerberos": "Kerberos",
+      "ntlmAccessKey": "Access key over SMB (NTLMv2)",
+      "ntlmSmbPassword": "SMB password (NTLMv2)"
     },
     "permissionType": {
       "permit": "Permit",
@@ -402,6 +423,7 @@
       "script": "Script",
       "backup": "Backup",
       "snapshot": "Snapshot",
+      "snapshotContent": "Snapshot contents",
       "analytics": "Analytics",
       "requestHistory": "Request history",
       "node": "Controller",
@@ -425,7 +447,9 @@
       "webSocket": "WebSocket",
       "mcpHttp": "MCP over HTTP",
       "mcpTcp": "MCP over TCP",
-      "resp": "RESP"
+      "resp": "RESP",
+      "nfs": "NFS",
+      "smb": "SMB"
     },
     "authenticationResult": {
       "none": "None",
@@ -525,7 +549,52 @@
       "snapshotDeleted": "Snapshot deleted",
       "snapshotRolledBack": "Container rolled back",
       "snapshotRestored": "Snapshot restored",
-      "containerCloned": "Container cloned"
+      "containerCloned": "Container cloned",
+      "fileProtocolsUpdated": "File protocols updated",
+      "clientCertificateRegistered": "Client certificate registered",
+      "clientCertificateUpdated": "Client certificate updated",
+      "clientCertificateRemoved": "Client certificate removed",
+      "kerberosRealmCreated": "Kerberos realm created",
+      "kerberosRealmUpdated": "Kerberos realm updated",
+      "kerberosRealmDeleted": "Kerberos realm deleted",
+      "kerberosKeytabUploaded": "Keytab uploaded",
+      "kerberosKeytabRemoved": "Keytab removed",
+      "kerberosPrincipalMapped": "Kerberos principal mapped",
+      "kerberosPrincipalUnmapped": "Kerberos principal unmapped",
+      "posixIdsChanged": "POSIX IDs changed",
+      "smbPasswordSet": "SMB password set",
+      "smbPasswordRemoved": "SMB password removed",
+      "fileHoldsReleased": "Open files or locks released",
+      "containerFileAccessUpdated": "Container file access changed"
+    },
+    "fileAuthMode": {
+      "off": "Off",
+      "allowed": "Allowed",
+      "required": "Required"
+    },
+    "kerberosFlavor": {
+      "krb5": "krb5 (authentication)",
+      "krb5i": "krb5i (plus integrity)",
+      "krb5p": "krb5p (plus privacy)"
+    },
+    "kerberosMappingRule": {
+      "explicit": "Explicit mappings only",
+      "principalAsEmail": "Principal is the user's email",
+      "nameAtDomain": "Name at a domain"
+    },
+    "nfsMethod": {
+      "tls": "Mutual TLS",
+      "kerberos": "Kerberos"
+    },
+    "smbMethod": {
+      "accessKey": "Access key",
+      "password": "SMB password",
+      "kerberos": "Kerberos (SMB)"
+    },
+    "smbEncryption": {
+      "off": "Off (signed only)",
+      "preferred": "When the client can",
+      "required": "Required"
     }
   },
   "pages": {
@@ -634,7 +703,7 @@
     },
     "audit": {
       "title": "Audit",
-      "summary": "Security events: sign-ins, access decisions, and every change to users, credentials, and roles.",
+      "summary": "Security events: sign-ins, access decisions, and every change to users, credentials, and roles. Identical denials within 10 seconds share a row with their count; every record is kept, and pages count records.",
       "noun": "audit record",
       "empty": "No audit records in this range.",
       "anyEvent": "Any event"
@@ -726,11 +795,20 @@
       "summary": "Create a tenant, its first user, a credential for applications, and a first container, one step at a time. Run it again whenever you need to."
     },
     "connect": {
-      "summary": "Reach the tenant's buckets over S3 through Warden: endpoints and snippets for the AWS CLI, boto3, JavaScript v3, and AWSSDK.S3.",
+      "summary": "Reach the tenant's containers through Warden: mount them over NFS or SMB, or use S3 from the AWS CLI, boto3, JavaScript v3, or AWSSDK.S3.",
       "noTenant": "No tenant is chosen, so the tenant's own S3 base domain is not shown. Choose a tenant in the top bar to see it.",
       "sharedDomainsHidden": "Shared S3 base domains are set by a system administrator in Settings and are not shown here. Path-style always works; ask the administrator for a virtual-hosted domain.",
       "postUploadsOff": "Browser POST uploads are turned off (dataPlane.s3Protocol.postObjectEnabled), so a presigned POST is refused with 403 AccessDenied.",
       "cardTitle": "S3 for tenant {{tenant}}"
+    },
+    "fileProtocols": {
+      "summary": "How the tenant's NFS and SMB clients get in through Warden. NFS takes a client certificate over mutual TLS, Kerberos, or both, and never AUTH_SYS alone; SMB takes access keys, SMB passwords, or Kerberos, and never a guest."
+    },
+    "kerberosRealms": {
+      "title": "Kerberos realms",
+      "summary": "Realms whose tickets the tenant's NFS and SMB clients present. Each needs a keytab with the nfs/ or cifs/ service principal of every host name clients connect to.",
+      "noun": "Kerberos realm",
+      "empty": "No Kerberos realms in this tenant yet."
     }
   },
   "home": {
@@ -845,10 +923,14 @@
     "appliedLive": "Applied now: {{fields}}",
     "sections": {
       "general": "General",
-      "scripting": "Scripts"
+      "scripting": "Scripts",
+      "files": "Files",
+      "dataPlane": "Data plane"
     },
     "sectionHelp": {
-      "scripting": "Lua scripts and functions over RESP, and scripts and function calls over REST and WebSockets, which also need the controller's setting Resp.Scripting.AllowOnCommandInterface. MCP runs no scripts. While enabled is off, Warden denies every script command. Every field here applies live. 0 in maxConcurrentPerTenant or maxDurationMs means the controller's own limit."
+      "scripting": "Lua scripts and functions over RESP, and scripts and function calls over REST and WebSockets, which also need the controller's setting Resp.Scripting.AllowOnCommandInterface. MCP runs no scripts. While enabled is off, Warden denies every script command. Every field here applies live. 0 in maxConcurrentPerTenant or maxDurationMs means the controller's own limit.",
+      "files": "NFS and SMB for every tenant. allowedNfsMethods lists the methods tenants may turn on (tls, kerberos); a method left out is refused for all of them. enforceModeBits checks POSIX mode bits as well as Warden's permissions. posixIdFirst and posixIdLast are the range new users and credentials get their POSIX IDs from (1000 to 2147483646). Every field here applies live. allowedSmbMethods lists the SMB sign-in methods tenants may turn on (accessKey, password, kerberos).",
+      "dataPlane": "Warden's listeners. dataPlane.nfs is the NFS listener: its host names, ports, NFS versions, certificate files, and limits need a restart; serverHostnames applies live. rpcBindPort 0 turns the port mapper off. nsmPort is the status monitor of NFSv3, 0 for a free port. enableNsmUdp also hears it over UDP, where a message that releases a client's locks can be forged. dataPlane.smb is the SMB listener: its port, SMB versions, and limits need a restart; serverHostnames applies live."
     },
     "notPersisted": "Applied to the running server, but the settings file could not be written; the change is lost on restart.",
     "s3": {
@@ -918,7 +1000,8 @@
   "dataPlane": {
     "unavailableTitle": "Data plane not available",
     "unreachable": "Warden's REST data plane at {{url}} did not answer. Check the data plane URL on the login page, and that Warden reaches a PepperX controller.",
-    "failed": "Warden's REST data plane at {{url}} answered {{status}}: {{message}}"
+    "failed": "Warden's REST data plane at {{url}} answered {{status}}: {{message}}",
+    "denied": "You are not allowed to do this. It needs the permission {{permission}}; a tenant administrator can give it."
   },
   "scripts": {
     "notAllowed": "Warden or the controller refused the script. Scripts need the Script permission, Warden's setting scripting.enabled, and the controller's setting Resp.Scripting.AllowOnCommandInterface."
@@ -955,7 +1038,13 @@
     "openContainer": "Open the container",
     "goHome": "Go to Home",
     "failed": "The step failed.",
-    "noDataPlane": "Containers are created through Warden's data plane, and no data plane URL is configured. Set it on the login page, or skip this step."
+    "noDataPlane": "Containers are created through Warden's data plane, and no data plane URL is configured. Set it on the login page, or skip this step.",
+    "role": "Role of the credential",
+    "roleNone": "No role yet",
+    "roleHelp": "Without a role the access key signs in and can do nothing. Viewer reads, Editor also writes and deletes. Neither can do more than the owner.",
+    "roleFailed": "The credential was made, but its role was not assigned: {{message}} Assign it under Access > Assignments.",
+    "userRoleHelp": "Without a role the user can do nothing in the tenant's containers, and neither can a credential the user owns. Viewer reads, Editor also writes and deletes.",
+    "userRoleFailed": "The user was made, but the role was not assigned: {{message}} Assign it under Access > Assignments."
   },
   "tour": {
     "take": "Take the tour",
@@ -973,7 +1062,7 @@
     "groups": {
       "start": "Home summarizes traffic and recent denials. The setup wizard walks through a first tenant, user, credential, and container.",
       "data": "The PepperX pages for the selected tenant, through Warden's data plane. Data holds containers, objects, uploads, search, query, the container registry, backups, and snapshots as tabs; Analytics charts the traffic.",
-      "govern": "Who exists and what each may do. Tenants holds tenants and accounts; Access holds users, credentials, roles, permissions, assignments, and effective permissions; Activity holds request history, the audit trail, and sessions.",
+      "govern": "Who exists and what each may do. Tenants holds tenants and accounts; Access holds users, credentials, roles, permissions, assignments, and effective permissions; Activity holds request history, the audit trail, sessions, and open files and locks.",
       "system": "The cluster behind Warden (its controllers, storage nodes, and whether data is safe), one controller's capacity, client connections, and settings, Warden itself, and an explorer to call the API directly."
     },
     "finishTitle": "That's the tour",
@@ -1053,6 +1142,7 @@
     "deleted": "Snapshot {{name}} deleted.",
     "objectsTitle": "Objects",
     "objectsNotReady": "Objects can be browsed once the snapshot is ready.",
+    "objectsNotAllowed": "Your role shows which snapshots there are, but not what is in them.",
     "prefix": "Prefix",
     "applyPrefix": "Apply",
     "includeVersions": "Include noncurrent versions and delete markers",
@@ -1285,7 +1375,9 @@
     "wardenSettingsLink": "Warden settings",
     "clusterNote": "The controllers and storage nodes behind Warden, across every tenant. To stop client traffic to a controller, use the Proxy page:",
     "storageNote": "Storage is shared by every tenant. Changes here affect all of them.",
-    "proxyLink": "Proxy"
+    "proxyLink": "Proxy",
+    "jobsNote": "Jobs, schedules, and loops belong to the controllers and serve every tenant. Changes here affect all of them.",
+    "filesBypassWarden": "NFS or SMB is on for this controller, which sits behind Warden. Clients could reach its data without Warden. Turn Nfs.Enabled and Smb.Enabled off."
   },
   "capacity": {
     "nodeNote": "These figures are for all of PepperX, across every tenant, and name containers by their backend (wx-) names. The Tenant view shows what Warden counts for the tenant chosen in the topbar.",
@@ -1375,5 +1467,296 @@
     "notAllowed": "This policy is not offered to your tenant. Choose another one.",
     "notAvailable": "The storage cannot hold data under this policy right now. Choose another one, or try again later.",
     "loadFailed": "The policies offered to your tenant could not be loaded."
+  },
+  "fileProtocols": {
+    "nfsTitle": "NFS",
+    "nfsHelp": "Off until you turn it on. Each method is off, allowed (a client may use it), or required (every client must use it). When both are required, Kerberos calls are taken only inside a mutual TLS connection.",
+    "enabled": "NFS on for this tenant",
+    "enabledHelp": "Clients mount the tenant's containers through Warden's NFS listener. Needs mutual TLS or Kerberos.",
+    "tls": "Mutual TLS",
+    "tlsHelp": "The client presents a certificate registered on one of the tenant's credentials (Access > Credentials > Client certificates) and acts as that credential.",
+    "kerberos": "Kerberos",
+    "kerberosHelp": "The client presents a ticket from one of the realms below, mapped to a user of the tenant.",
+    "tlsNotAllowed": "The system does not allow mutual TLS for NFS (files.allowedNfsMethods). A system administrator can allow it in System > Settings.",
+    "kerberosNotAllowed": "The system does not allow Kerberos for NFS (files.allowedNfsMethods). A system administrator can allow it in System > Settings.",
+    "needsMethod": "Turn on mutual TLS or Kerberos to turn NFS on: AUTH_SYS alone is never accepted.",
+    "minimumFlavor": "Weakest Kerberos flavor accepted",
+    "flavor": "Kerberos flavor",
+    "flavorHelp": "Clients may use: {{flavors}}.",
+    "flavorOff": "Kerberos is off.",
+    "current": "Saved:",
+    "on": "On",
+    "off": "Off",
+    "listenerOff": "Warden's NFS listener is off (dataPlane.nfs.enabled), so no client can mount yet. A system administrator turns it on in System > Settings.",
+    "systemTitle": "What the system allows",
+    "systemHelp": "Set by a system administrator in System > Settings; read-only here.",
+    "listener": "NFS listener",
+    "listening": "On",
+    "notListening": "Off",
+    "allowedMethods": "Methods tenants may use",
+    "noMethods": "None",
+    "hostnames": "Host names clients mount",
+    "port": "Port",
+    "posixInvalid": "Enter a whole number.",
+    "posixRange": "Must be from 1000 to 2147483646.",
+    "posixNobody": "65534 is the nobody ID and cannot be used."
+  },
+  "certificates": {
+    "title": "Client certificates of {{name}}",
+    "summary": "An NFS client that presents one of these certificates over mutual TLS acts as this credential. A certificate is pinned by its SHA-256 thumbprint, which is unique in the whole system.",
+    "privateKeyWarning": "Paste the certificate only. Never paste or upload a private key: it stays on the client.",
+    "empty": "No client certificates on this credential yet.",
+    "add": "Register certificate",
+    "full": "A credential holds at most {{count}} certificates.",
+    "registerTitle": "Register a certificate",
+    "nameHelp": "Optional. Left empty, the certificate's common name is used.",
+    "pem": "Certificate (PEM)",
+    "pemPlaceholder": "-----BEGIN CERTIFICATE-----",
+    "pemHelp": "Paste the PEM text, or choose a .pem or .crt file below.",
+    "file": "Certificate file",
+    "fileUnreadable": "The file could not be read.",
+    "pemRequired": "Paste a certificate or choose a file.",
+    "privateKey": "This text holds a private key. Remove it and send the certificate only.",
+    "notPem": "This is not a PEM certificate (BEGIN CERTIFICATE ... END CERTIFICATE).",
+    "register": "Register",
+    "registered": "Certificate registered.",
+    "thumbprint": "Thumbprint (SHA-256)",
+    "subject": "Subject",
+    "issuer": "Issuer",
+    "validity": "Valid",
+    "validFrom": "From {{date}}",
+    "validTo": "Until {{date}}",
+    "expired": "Expired",
+    "rename": "Rename",
+    "renameTitle": "Rename certificate",
+    "enable": "Enable",
+    "enabled": "Certificate enabled.",
+    "disable": "Disable",
+    "disabled": "Certificate disabled.",
+    "remove": "Remove",
+    "removeTitle": "Remove certificate?",
+    "removeMessage": "NFS clients presenting {{name}} are refused from now on.",
+    "removed": "Certificate removed."
+  },
+  "kerberos": {
+    "realm": "Realm",
+    "realmHelp": "In upper case, for example CORP.EXAMPLE. It cannot change later, and a realm belongs to one tenant in the whole system.",
+    "kdcs": "KDCs",
+    "kdcsHelp": "One host or host:port per line. Leave empty to find them through DNS.",
+    "kdcsDns": "From DNS",
+    "mappingRule": "Mapping rule",
+    "mappingRuleHelp": "How a principal without an explicit mapping finds its user. Machine principals (host/..., nfs/...) are mapped only explicitly.",
+    "mappingDomain": "Mapping domain",
+    "mappingDomainHelp": "For Name at a domain: the principal alice maps to the user whose email is alice@ this domain.",
+    "mappingDomainRequired": "Name at a domain needs a mapping domain.",
+    "deleteDetail": "Its keytab and principal mappings are deleted with it, and its tickets are refused.",
+    "keytab": "Keytab",
+    "keytabEntries_one": "{{count}} key",
+    "keytabEntries_other": "{{count}} keys",
+    "keytabMissing": "No keytab",
+    "keytabAction": "Keytab",
+    "mapsAction": "Principal mappings",
+    "keytabTitle": "Keytab of {{realm}}",
+    "keytabHelp": "The service keytab Warden uses to accept tickets of {{realm}}. It must hold an AES key of the nfs/ principal (for NFS) or the cifs/ principal (for SMB) of every host name clients connect to. It is encrypted at rest and never shown again; only its entries are listed, never a key.",
+    "expected": "Principals clients will ask for:",
+    "keytabStored": "Keytab stored {{date}}.",
+    "noKeytab": "No keytab is stored, so tickets of this realm are refused.",
+    "missingPrincipals": "No supported key for: {{principals}}. Clients mounting those host names are refused.",
+    "noEntries": "The keytab lists no entries.",
+    "principal": "Principal",
+    "keyVersion": "Key version",
+    "encryptionType": "Encryption type",
+    "supported": "Supported",
+    "unsupported": "Not supported",
+    "uploadKeytab": "Upload a keytab",
+    "replaceKeytab": "Replace the keytab",
+    "keytabFile": "Keytab file",
+    "keytabFileHelp": "An MIT keytab, at most 1 MiB. It is read in the browser and sent to Warden only.",
+    "keytab_tooLarge": "The keytab is larger than 1 MiB.",
+    "keytab_empty": "The file is empty.",
+    "upload": "Upload",
+    "keytabUploaded": "Keytab stored.",
+    "removeKeytab": "Remove keytab",
+    "removeKeytabTitle": "Remove the keytab of {{realm}}?",
+    "removeKeytabMessage": "Tickets of this realm are refused until a new keytab is uploaded.",
+    "keytabRemoved": "Keytab removed.",
+    "mapsTitle": "Principal mappings of {{realm}}",
+    "mapsHelp": "An explicit mapping wins over the realm's rule ({{rule}}). A principal is mapped at most once.",
+    "noMaps": "No explicit mappings yet.",
+    "addMap": "Map a principal",
+    "principalPlaceholder": "alice or host/client.example",
+    "principalHelp": "Without the realm: @{{realm}} is added.",
+    "principalHasRealm": "Leave out the realm (the part from @).",
+    "principalInvalid": "A principal has no spaces.",
+    "map": "Map",
+    "mapped": "Principal mapped.",
+    "unmap": "Remove mapping",
+    "unmapTitle": "Remove mapping?",
+    "unmapMessage": "{{principal}} no longer maps to its user. The realm's rule applies to it from now on.",
+    "unmapped": "Mapping removed."
+  },
+  "nfsConnect": {
+    "title": "NFS",
+    "summary": "Mount the tenant's containers from a Linux client with mutual TLS or Kerberos. The export path is the container name; / lists the containers you may read.",
+    "noTenant": "No tenant is chosen, so the tenant's NFS settings are not shown. Choose a tenant in the top bar.",
+    "unknown": "The tenant's NFS settings could not be read; both methods are shown.",
+    "off": "NFS is off for this tenant. A tenant administrator turns it on in Access > File protocols.",
+    "openSettings": "Open File protocols",
+    "listenerOff": "Warden's NFS listener is off, so a mount fails until a system administrator turns it on.",
+    "container": "Container",
+    "containerPlaceholder": "my-container",
+    "containerHelp": "Leave empty to mount / and see every container you may read.",
+    "version": "NFS version",
+    "v42": "NFSv4.2",
+    "v3": "NFSv3",
+    "host": "Host name",
+    "server": "Server {{host}}, port {{port}}.",
+    "authSys": "AUTH_SYS alone is always refused.",
+    "tlsTitle": "Mutual TLS",
+    "tlsStep1": "Register the client's certificate on a credential: Access > Credentials, then Client certificates on its row. The client acts as that credential.",
+    "tlsStep2": "Install ktls-utils. Ask a system administrator for the authority of Warden's NFS certificate and save it as /etc/pki/nfs/warden-ca.pem. Then set up tlshd with the second command.",
+    "tlsStep3": "Mount with xprtsec=mtls.",
+    "tlshd": "tlshd configuration",
+    "tlsOff": "Mutual TLS is off for this tenant.",
+    "kerberosTitle": "Kerberos",
+    "kerberosStep1": "A tenant administrator registers the realm, uploads a keytab with nfs/<host>@REALM, and maps principals (or chooses a mapping rule) in Access > File protocols.",
+    "kerberosStep2": "On the client, run the first command below. mount runs as root, so root needs a ticket of its own; everyone else on the client gets theirs with kinit.",
+    "kerberosStep3": "Mount with sec= one of the flavors the tenant accepts.",
+    "kerberosClient": "Ticket and rpc.gssd",
+    "kerberosOff": "Kerberos is off for this tenant.",
+    "mount": "Mount",
+    "bothRequired": "The tenant requires both methods, so a Kerberos mount also runs inside mutual TLS.",
+    "openCredentials": "Open Credentials",
+    "makeCertificate": "Make a certificate on the client",
+    "tlsStepMake": "On the client, make a key and a certificate with the first command below. It prints the certificate; the key stays on the client.",
+    "v3Help": "NFSv3 asks Warden's port 111 where its services are, and rpcbind must run on the client. Prefer NFSv4.2.",
+    "v3Kerberos": "Linux cannot mount NFSv3 with Kerberos: it asks for the mount without the ticket. Choose NFSv4.2.",
+    "trouble": {
+      "refused": {
+        "means": "The certificate or ticket was refused, the container does not exist, or you may not read it.",
+        "action": "Check that the certificate is registered, enabled, and not expired. A refused certificate or ticket is in Activity > Audit. If nothing is there, the credential or user has no role that reads the container."
+      },
+      "tls": {
+        "means": "The client's kernel is older than 6.5, or tlshd is not running.",
+        "action": "Check with uname -r and systemctl status tlshd."
+      },
+      "denied": {
+        "means": "Your role does not allow this.",
+        "action": "Ask a tenant administrator for the permission."
+      }
+    },
+    "roleNote": "The credential and its owner each need a role that reads the container: Access > Assignments, under Credential scopes and User role assignments."
+  },
+  "smb": {
+    "title": "SMB",
+    "help": "Off until you turn it on. Windows, macOS, and Linux clients open the tenant's containers as shares. Guest and anonymous sessions are never accepted, and every session is signed.",
+    "enabled": "SMB on for this tenant",
+    "discard": "Discard SMB changes",
+    "save": "Save SMB settings",
+    "listenerOff": "Warden's SMB listener is off (dataPlane.smb.enabled), so no client can connect yet. A system administrator turns it on in System > Settings.",
+    "needsMethod": "Turn on access keys, SMB passwords, or Kerberos to turn SMB on.",
+    "accessKeyHelp": "The access key is the user name and its secret key the password. The credential must be allowed to sign requests.",
+    "accessKeyNotAllowed": "The system does not allow access keys for SMB (files.allowedSmbMethods). A system administrator can allow them in System > Settings.",
+    "passwordNotAllowed": "The system does not allow SMB passwords (files.allowedSmbMethods). A system administrator can allow them in System > Settings.",
+    "kerberosHelp": "The client presents a ticket from one of the realms below, mapped to a user of the tenant.",
+    "kerberosNotAllowed": "The system does not allow Kerberos for SMB (files.allowedSmbMethods). A system administrator can allow it in System > Settings.",
+    "kerberosConnectHelp": "Get a ticket first: sign in to the domain, or run kinit. Connect by a host name the realm's keytab has a cifs/ principal for, not by an IP address.",
+    "encryption": "Encryption (SMB 3)",
+    "encryptionHelp": "SMB 2 clients cannot encrypt: their sessions are signed, but anyone on the network can read them.",
+    "listener": "SMB listener",
+    "allowedMethods": "SMB sign-in methods tenants may use",
+    "hostnames": "Host names SMB clients connect to",
+    "port": "SMB port",
+    "minDialect": "Lowest SMB version",
+    "openSettings": "Open File protocols",
+    "off": "SMB is off for this tenant. A tenant administrator turns it on in Access > File protocols.",
+    "connectHelp": "Open one of the tenant's containers as a share. The share name is the container name.",
+    "container": "Share (container)",
+    "containerHelp": "A container made after you connect appears when you connect again.",
+    "signIn": "Sign in with",
+    "host": "SMB host name",
+    "otherPort": "The SMB port is {{port}}, not 445. Most Windows versions connect only to port 445.",
+    "asksPassword": "Each command asks for the password.",
+    "client": {
+      "windows": "Windows",
+      "macos": "macOS",
+      "linux": "Linux (cifs-utils)",
+      "smbclient": "smbclient"
+    },
+    "passwordTitle": "SMB password of {{name}}",
+    "userName": "User name:",
+    "passwordSetOn": "Set on {{date}}.",
+    "passwordNone": "This user has no SMB password.",
+    "newPassword": "New SMB password",
+    "passwordLength": "{{min}} to {{max}} characters, and not the login password.",
+    "repeatPassword": "Repeat the SMB password",
+    "passwordMismatch": "The two passwords differ.",
+    "savePassword": "Set SMB password",
+    "removePassword": "Remove SMB password",
+    "removePasswordTitle": "Remove the SMB password of {{name}}?",
+    "removePasswordMessage": "SMB sessions signed in with it end. The login password and access keys keep working.",
+    "passwordSaved": "SMB password set.",
+    "passwordRemoved": "SMB password removed.",
+    "passwordHelp": "The user ID is the user name and the user's SMB password the password. An administrator sets it in Access > Users.",
+    "passwordDialogHelp": "SMB clients sign in with the user ID and this password. It is separate from the login password and is never shown again.",
+    "accessKey": "SMB user name (access key)",
+    "userId": "SMB user name (user ID)",
+    "userMissing": "Fill this in before you copy a command. An administrator finds it in Access.",
+    "trouble": {
+      "signIn": {
+        "means": "The user name or password is not correct, this sign-in method is off, or the access key or user has no role that reads this container.",
+        "action": "Use the access key and its secret key, or the user ID and the SMB password, not the login password."
+      },
+      "ticket": {
+        "means": "The client has no Kerberos ticket for this host name.",
+        "action": "Run kinit, then klist. Use a host name the realm's keytab has a cifs/ principal for."
+      },
+      "dialect": {
+        "means": "The client asked for an SMB version Warden does not offer, or did not encrypt where the tenant requires it.",
+        "action": "Use the command above: it asks for vers=3.1.1, and for seal where the tenant requires encryption."
+      },
+      "share": {
+        "means": "The container does not exist, or you may not read it.",
+        "action": "Check the name under Data > Shares."
+      },
+      "denied": {
+        "means": "Your role does not allow this.",
+        "action": "Ask a tenant administrator for the permission."
+      }
+    },
+    "roleNote": "An access key can do nothing until it and its owner each have a role: Access > Assignments, under Credential scopes and User role assignments.",
+    "noTenant": "No tenant is chosen, so the tenant's SMB settings are not shown. Choose a tenant in the top bar.",
+    "unknown": "The tenant's SMB settings could not be read; both methods are shown."
+  },
+  "shares": {
+    "summary": "Every container of the tenant is an NFS export and an SMB share while the tenant has the protocol on, unless it was withdrawn or made read-only in its details, under Files. You see the containers you may read.",
+    "changeSettings": "File protocol settings",
+    "container": "Container",
+    "nfsExport": "NFS export",
+    "smbShare": "SMB share",
+    "notOffered": "Off",
+    "howToConnect": "How to connect",
+    "empty": "No containers yet. Create one under Containers.",
+    "state": {
+      "on": "{{protocol}} is on.",
+      "off": "{{protocol}} is off for this tenant. A tenant administrator turns it on in Access > File protocols.",
+      "listenerOff": "The tenant has {{protocol}} on, but Warden's {{protocol}} listener is off, so nobody can connect until a system administrator turns it on.",
+      "unknown": "Whether {{protocol}} is on could not be read."
+    },
+    "withdrawn": "Withdrawn",
+    "readOnly": "Read-only"
+  },
+  "fileHolds": {
+    "noNode": "No controller answered. Try again."
+  },
+  "fileAccess": {
+    "title": "File access",
+    "nfs": "Offer over NFS",
+    "smb": "Offer over SMB",
+    "readOnly": "Read-only for NFS and SMB",
+    "help": "This holds for everyone, administrators too, and for clients that are already connected. It never allows more than a role does. REST and S3 are not affected.",
+    "unknown": "The file access of this container could not be read.",
+    "withdrawnNote": "The container {{container}} is not offered over {{protocol}}. An administrator can offer it again in its details, under Files.",
+    "readOnlyNote": "The container {{container}} is read-only for NFS and SMB: clients read it, and every change is refused, whatever the role."
   }
 }

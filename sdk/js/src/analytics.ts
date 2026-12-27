@@ -9,7 +9,7 @@
 import { base64ToBytes } from './values.js';
 
 /** A protocol PepperX records analytics for. */
-export type AnalyticsProtocol = 'Rest' | 'S3' | 'Resp' | 'Websocket' | 'McpHttp' | 'McpTcp';
+export type AnalyticsProtocol = 'Rest' | 'S3' | 'Resp' | 'Websocket' | 'McpHttp' | 'McpTcp' | 'Nfs' | 'Smb';
 
 /** A preset time range; each reads one rollup tier (1, 15, 60, or 360-minute buckets). */
 export type AnalyticsRange = 'hour' | 'day' | 'week' | 'month';
@@ -96,7 +96,7 @@ export type AnalyticsGauge =
   | 'ContainerNoncurrentBytes'
   | 'ContainerDeleteMarkers';
 
-const PROTOCOLS: readonly AnalyticsProtocol[] = ['Rest', 'S3', 'Resp', 'Websocket', 'McpHttp', 'McpTcp'];
+const PROTOCOLS: readonly AnalyticsProtocol[] = ['Rest', 'S3', 'Resp', 'Websocket', 'McpHttp', 'McpTcp', 'Nfs', 'Smb'];
 const STATUS_CLASSES: readonly AnalyticsStatusClass[] = ['Success', 'ClientError', 'ServerError'];
 const RESOLUTIONS: readonly AnalyticsResolution[] = ['Minute', 'QuarterHour', 'Hour', 'SixHour'];
 const METRICS: readonly AnalyticsMetric[] = ['requests', 'errors', 'latency', 'throughput'];

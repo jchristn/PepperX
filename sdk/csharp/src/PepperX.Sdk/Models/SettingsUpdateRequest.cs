@@ -233,6 +233,174 @@ namespace PepperX.Sdk.Models
         /// <summary>Capture client names.</summary>
         public bool? AnalyticsCaptureClients { get; set; } = null;
 
+        /// <summary><c>Smb.Enabled</c>: run the SMB listener. At the next start.</summary>
+        public bool? SmbEnabled { get; set; } = null;
+
+        /// <summary><c>Smb.Port</c>, 1 to 65535. At the next start.</summary>
+        public int? SmbPort { get; set; } = null;
+
+        /// <summary><c>Smb.MinDialect</c>: 2.0.2, 2.1, 3.0, 3.0.2, or 3.1.1, at most <c>Smb.MaxDialect</c>. At the next start.</summary>
+        public string? SmbMinDialect { get; set; } = null;
+
+        /// <summary><c>Smb.MaxDialect</c>: 2.0.2, 2.1, 3.0, 3.0.2, or 3.1.1, at least <c>Smb.MinDialect</c>. At the next start.</summary>
+        public string? SmbMaxDialect { get; set; } = null;
+
+        /// <summary><c>Smb.ServerName</c>: 1 to 15 letters, digits, and '-'; an empty string clears it (the host name). At the next start.</summary>
+        public string? SmbServerName { get; set; } = null;
+
+        /// <summary><c>Smb.AllowGuest</c>: accept guest sessions. Live, for new connections.</summary>
+        public bool? SmbAllowGuest { get; set; } = null;
+
+        /// <summary><c>Smb.PreviousVersions</c>: offer snapshots as previous versions. Live.</summary>
+        public bool? SmbPreviousVersions { get; set; } = null;
+
+        /// <summary><c>Smb.GuestUid</c>, 0 to 4294967294. Live.</summary>
+        public long? SmbGuestUid { get; set; } = null;
+
+        /// <summary><c>Smb.GuestGid</c>, 0 to 4294967294. Live.</summary>
+        public long? SmbGuestGid { get; set; } = null;
+
+        /// <summary><c>Smb.MinAccountPasswordLength</c>, 8 to 128. Live.</summary>
+        public int? SmbMinAccountPasswordLength { get; set; } = null;
+
+        /// <summary><c>Smb.MaxConnections</c>, 1 to 1000000. At the next start.</summary>
+        public int? SmbMaxConnections { get; set; } = null;
+
+        /// <summary><c>Smb.MaxCredits</c>, 1 to 65535. Live, for new connections.</summary>
+        public int? SmbMaxCredits { get; set; } = null;
+
+        /// <summary><c>Files.EnforceModeBits</c>: check POSIX mode bits for file protocol requests. Live.</summary>
+        public bool? FilesEnforceModeBits { get; set; } = null;
+
+        /// <summary><c>Files.MaxLinkCount</c>: most names a file can have, 2 to 4294967294. Live.</summary>
+        public long? FilesMaxLinkCount { get; set; } = null;
+
+        /// <summary><c>Files.MaxSymlinkDepth</c>: links one path may pass through, 1 to 255. Live.</summary>
+        public int? FilesMaxSymlinkDepth { get; set; } = null;
+
+        /// <summary><c>Files.PieceBytes</c>, 1048576 to 67108864. Live, for new containers.</summary>
+        public int? FilesPieceBytes { get; set; } = null;
+
+        /// <summary><c>Files.InlineMaxBytes</c>, 0 (never) to 65536. Live, for content written afterwards.</summary>
+        public int? FilesInlineMaxBytes { get; set; } = null;
+
+        /// <summary><c>Files.ManifestCheckpointEvery</c>, 1 to 4096. Live.</summary>
+        public int? FilesManifestCheckpointEvery { get; set; } = null;
+
+        /// <summary><c>Files.DefaultFileMode</c>, a decimal number, 0 to 4095 (octal 07777); octal 0644 is 420. Live, for files written afterwards.</summary>
+        public int? FilesDefaultFileMode { get; set; } = null;
+
+        /// <summary><c>Files.DefaultDirectoryMode</c>, a decimal number, 0 to 4095 (octal 07777); octal 0755 is 493. Live, for folders created afterwards.</summary>
+        public int? FilesDefaultDirectoryMode { get; set; } = null;
+
+        /// <summary><c>Files.DefaultUid</c>, 0 to 4294967294. Live, for objects written afterwards.</summary>
+        public long? FilesDefaultUid { get; set; } = null;
+
+        /// <summary><c>Files.DefaultGid</c>, 0 to 4294967294. Live, for objects written afterwards.</summary>
+        public long? FilesDefaultGid { get; set; } = null;
+
+        /// <summary><c>Files.FeatureCheckIntervalSeconds</c>, 1 to 3600. Live.</summary>
+        public int? FilesFeatureCheckIntervalSeconds { get; set; } = null;
+
+        /// <summary><c>Files.EntryCacheEntries</c>, 0 (off) to 10000000. Live.</summary>
+        public int? FilesEntryCacheEntries { get; set; } = null;
+
+        /// <summary><c>Files.WriteBackMaxBytes</c>, 16777216 to 17179869184. Live.</summary>
+        public long? FilesWriteBackMaxBytes { get; set; } = null;
+
+        /// <summary><c>Files.WriteBackMaxAgeMs</c>, 100 to 60000. Live.</summary>
+        public int? FilesWriteBackMaxAgeMs { get; set; } = null;
+
+        /// <summary><c>Files.CompactionMaxBytesPerSecond</c>, 0 (off) to 4294967296. Live.</summary>
+        public long? FilesCompactionMaxBytesPerSecond { get; set; } = null;
+
+        /// <summary><c>Files.LockLeaseSeconds</c>, 15 to 600. Live.</summary>
+        public int? FilesLockLeaseSeconds { get; set; } = null;
+
+        /// <summary><c>Files.RenameBatchKeys</c>, 10 to 100000. Live.</summary>
+        public int? FilesRenameBatchKeys { get; set; } = null;
+
+        /// <summary><c>Files.RenameWorkers</c>, 0 to 16. At the next start.</summary>
+        public int? FilesRenameWorkers { get; set; } = null;
+
+        /// <summary><c>Files.DeferredDeleteIntervalSeconds</c>, 1 to 3600. Live.</summary>
+        public int? FilesDeferredDeleteIntervalSeconds { get; set; } = null;
+
+        /// <summary><c>Files.DeferredDeleteBatchSize</c>, 1 to 10000. Live.</summary>
+        public int? FilesDeferredDeleteBatchSize { get; set; } = null;
+
+        /// <summary><c>Files.DeferredDeleteWorkers</c>, 0 to 16. At the next start.</summary>
+        public int? FilesDeferredDeleteWorkers { get; set; } = null;
+
+        /// <summary><c>Nfs.Enabled</c>: run the NFS listeners. At the next start.</summary>
+        public bool? NfsEnabled { get; set; } = null;
+
+        /// <summary><c>Nfs.Hostname</c>: <c>*</c> (or an empty string) for every IPv4 address, an IP address, or a host name. At the next start.</summary>
+        public string? NfsHostname { get; set; } = null;
+
+        /// <summary><c>Nfs.Port</c>, 1 to 65535. At the next start.</summary>
+        public int? NfsPort { get; set; } = null;
+
+        /// <summary><c>Nfs.MountPort</c>, 1 to 65535. At the next start.</summary>
+        public int? NfsMountPort { get; set; } = null;
+
+        /// <summary><c>Nfs.LockManagerPort</c>, 1 to 65535. At the next start.</summary>
+        public int? NfsLockManagerPort { get; set; } = null;
+
+        /// <summary><c>Nfs.RpcBindPort</c>, 0 (off) to 65535. At the next start.</summary>
+        public int? NfsRpcBindPort { get; set; } = null;
+
+        /// <summary><c>Nfs.NsmPort</c>, 0 (a free port) to 65535. At the next start.</summary>
+        public int? NfsNsmPort { get; set; } = null;
+
+        /// <summary><c>Nfs.EnableNsmUdp</c>: hear over UDP that an NFSv3 client restarted. Such a message can be forged, and releases the client's locks. At the next start.</summary>
+        public bool? NfsEnableNsmUdp { get; set; } = null;
+
+        /// <summary><c>Nfs.ServerHostnames</c>: names and addresses clients mount by. Live.</summary>
+        public List<string>? NfsServerHostnames { get; set; } = null;
+
+        /// <summary><c>Nfs.EnableV3</c>. At the next start.</summary>
+        public bool? NfsEnableV3 { get; set; } = null;
+
+        /// <summary><c>Nfs.EnableV40</c>. At the next start.</summary>
+        public bool? NfsEnableV40 { get; set; } = null;
+
+        /// <summary><c>Nfs.EnableV41</c>. At the next start.</summary>
+        public bool? NfsEnableV41 { get; set; } = null;
+
+        /// <summary><c>Nfs.EnableV42</c>. At the next start.</summary>
+        public bool? NfsEnableV42 { get; set; } = null;
+
+        /// <summary><c>Nfs.Tls.PemCertificateFile</c>: a PEM file the controller can read; an empty string clears it. At the next start.</summary>
+        public string? NfsTlsPemCertificateFile { get; set; } = null;
+
+        /// <summary><c>Nfs.Tls.PemPrivateKeyFile</c>: a PEM file the controller can read; an empty string clears it. At the next start.</summary>
+        public string? NfsTlsPemPrivateKeyFile { get; set; } = null;
+
+        /// <summary><c>Nfs.Tls.Required</c>; needs a certificate. At the next start.</summary>
+        public bool? NfsTlsRequired { get; set; } = null;
+
+        /// <summary><c>Nfs.GracePeriodSeconds</c>, 15 to 600. Live, for grace periods begun afterwards.</summary>
+        public int? NfsGracePeriodSeconds { get; set; } = null;
+
+        /// <summary><c>Nfs.SnapshotDirectory</c>: a hidden <c>.snapshot</c> in every folder. Live.</summary>
+        public bool? NfsSnapshotDirectory { get; set; } = null;
+
+        /// <summary><c>Nfs.ProxyProtocol.Enabled</c>; needs trusted proxies. At the next start.</summary>
+        public bool? NfsProxyProtocolEnabled { get; set; } = null;
+
+        /// <summary><c>Nfs.ProxyProtocol.TrustedProxies</c>: addresses or CIDR ranges. At the next start.</summary>
+        public List<string>? NfsTrustedProxies { get; set; } = null;
+
+        /// <summary><c>Nfs.ProxyProtocol.HeaderTimeoutMs</c>, 100 to 60000. At the next start.</summary>
+        public int? NfsProxyProtocolHeaderTimeoutMs { get; set; } = null;
+
+        /// <summary><c>Nfs.MaxConnections</c>, 1 to 65536. At the next start.</summary>
+        public int? NfsMaxConnections { get; set; } = null;
+
+        /// <summary><c>Nfs.MaxIoBytes</c>, 65536 to 4194304. At the next start.</summary>
+        public int? NfsMaxIoBytes { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

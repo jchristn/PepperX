@@ -10,7 +10,7 @@ an independent full copy: it shares no file with its source, so writing to, dele
 affects the other.
 
 Snapshots and clones came in PepperX 0.6.0 and work in Durable and Memory mode, with the differences described in
-[Memory mode](#memory-mode). This document covers PepperX v0.6.0, which is alpha software. The design is in
+[Memory mode](#memory-mode). This document covers PepperX v0.7.0, which is alpha software. The design is in
 [`archive/SNAPSHOTS_AND_CLONES_PLAN.md`](../archive/SNAPSHOTS_AND_CLONES_PLAN.md); the routes are in
 [`REST_API.md`](REST_API.md#snapshots-and-clones).
 
@@ -261,10 +261,13 @@ not a pointer to the live row, so the snapshot does not change when the live obj
 | What | How the snapshot holds it |
 |---|---|
 | A string | By reference to the string's own extent. The entry names it with `ON DELETE RESTRICT`, so the database refuses to drop it, and the reclaimer keeps it as `Retained` after the live object is replaced or deleted |
+| A file written in place (inline content or a piece list) | By reference to the version's row, which holds the inline bytes or the piece list, and through it the data extents the pieces read; those are held like any referenced extent while the snapshot lasts. A later write to the file makes a new version and leaves the one the snapshot names. Bytes a file client has written but not yet committed are not in the snapshot: it holds the last committed content |
+| File attributes and the object ID | In the entry, with the version. A rollback or restore in place brings back the attributes; the object ID is the live object's when the key still names it |
+| Hard links | Under every name the file had, each entry naming the others, so any of them can be read or restored by name. A rollback, a restore, and a clone bring the file back as one object under all of its names; a rollback also removes names added since. Restoring one name links it to a name of the same file that still holds the captured version, and otherwise writes a file of its own. A name that was a separate file at the snapshot and was linked since is separated first, so the other names keep what they hold. A snapshot taken before 0.7.0 brings back one name |
 | A structured value (hash, list, set, sorted set, stream, JSON document, and the rest) | By reference to a snapshot file of the version the snapshot saw. When the value's current [structured snapshot file](DATA_TYPES.md) already holds that version, the entry names it; otherwise the capture reads the value and writes a new file of that version |
 | A noncurrent version | Like the current object, with its version ID. A snapshot of a [versioned container](VERSIONING.md) always carries every noncurrent version |
 | A delete marker | An entry with no extent |
-| Labels, tags, attributes, the metadata object | In the entry, or in the extent header that the entry's extent carries |
+| Labels, tags, attributes, the metadata object | In the entry, or in the extent header that the entry's extent carries. The metadata object of a file written in place is in the entry |
 | Expiry | As an absolute time. A read of the snapshot hides an object whose expiry has passed by now (not by the snapshot's instant), and a clone, rollback, or restore keeps the same absolute expiry and leaves out keys already past it |
 
 Each snapshot has a **kind**:
@@ -321,7 +324,7 @@ higher limit or a quieter time for its schedule.
 
 The copy in step 4 runs against a fixed view of the data and takes as long as the metadata needs; only the fence holds
 writers back. While a capture of a container runs, the reclaimer keeps every extent of that container, so nothing the
-snapshot's instant includes is destroyed before its entry exists; the janitor releases what it kept afterward.
+snapshot's instant includes is destroyed before its entry exists; the `extent-cleanup` schedule releases what it kept afterward.
 
 A node that stops responding in the moment it holds the fence keeps the container's writers waiting until PostgreSQL
 notices that its connection is gone, or until their own timeouts.
@@ -344,7 +347,7 @@ ends up holding a full second copy.
 | Figure | Where | Meaning |
 |---|---|---|
 | `TotalBytes` | The snapshot record | The logical size of the snapshot's current objects |
-| `ExclusiveBytes` | The snapshot record | What deleting this snapshot would free: extents no other snapshot, backup, or live object holds. Computed by the janitor at most every `Snapshots.ExclusiveBytesIntervalSeconds` (default 3600), up to ten snapshots per pass; `null` until first computed, with `ExclusiveBytesUtc` saying when |
+| `ExclusiveBytes` | The snapshot record | What deleting this snapshot would free: extents no other snapshot, backup, or live object holds. Computed by the `snapshot-maintenance` schedule at most every `Snapshots.ExclusiveBytesIntervalSeconds` (default 3600), up to ten snapshots per pass; `null` until first computed, with `ExclusiveBytesUtc` saying when |
 | `SnapshotExclusiveBytes` | `GET /v1.0/containers/{c}/snapshot-space` | Bytes only the container's snapshots hold: what deleting every one of them would free |
 | `SharedBytes` | `GET /v1.0/containers/{c}/snapshot-space` | Bytes the container's snapshots share with live data (current objects, noncurrent versions, and current structured snapshot files) |
 | `LiveBytes` | `GET /v1.0/containers/{c}/snapshot-space` | The container's live bytes |
@@ -383,6 +386,9 @@ A snapshot is read in place, with no restore, on every protocol. Every read path
 | S3 | The `x-pepperx-snapshot` header, or the `snapshot` query parameter, on `GetObject`, `HeadObject`, `ListObjects`, `ListObjectsV2`, and `HeadBucket`. Any other operation that names a snapshot is `405` | [S3_API.md](S3_API.md#snapshots), [S3_COMPATIBILITY.md](S3_COMPATIBILITY.md#snapshot-reads-x-pepperx-snapshot-snapshot) |
 | RESP | `PEPPERX.SNAPSHOT.SELECT <container> <snapshot>`; then every read command answers from the snapshot, writes answer `READONLY`, and `PEPPERX.SNAPSHOT.SELECT NONE` returns to live data | [RESP_API.md](RESP_API.md#reading-a-snapshot-pepperxsnapshotselect), [RESP_COMPATIBILITY.md](RESP_COMPATIBILITY.md#pepperxsnapshotselect) |
 | WebSockets | `SnapshotRead`, `SnapshotObjectList`, and `SnapshotObjectRead`, with the snapshot in the envelope's `Snapshot` field | [WEBSOCKETS_API.md](WEBSOCKETS_API.md#snapshots) |
+| REST, as folders | `GET .../snapshots/{s}/fs/entry`, `/fs/entries`, and `/fs/data` read files and folders by path, with attributes as they were; `GET .../fs/objects/{id}/snapshots` lists the snapshots that hold a folder | [FILESYSTEM_API.md](FILESYSTEM_API.md#snapshots) |
+| NFS | `.snapshot/{name}/` in every folder | [NFS.md](NFS.md#snapshots) |
+| SMB | Previous versions: `@GMT-YYYY.MM.DD-HH.MM.SS` in a path | [SMB.md](SMB.md#previous-versions) |
 | MCP | `pepperx_snapshot_read`, `pepperx_snapshot_object_list`, and `pepperx_snapshot_object_read` | [MCP_API.md](MCP_API.md#snapshots-1) |
 
 Reads of a string go through the same storage path as a live read, so checksums are verified the same way and the
@@ -424,11 +430,18 @@ others, and the answer is `200` either way: check `Succeeded`.
 adds a new current version and each delete adds a delete marker. The container's history is kept: what the rollback
 replaced stays as noncurrent versions. The snapshot's own noncurrent versions are not copied into the live history.
 
-**Long rollbacks.** A rollback runs in the request, so a large one can outlast the client's timeout (100 seconds by default in the
-SDKs); raise it for a large container. A client that gives up does not stop the rollback once it has started to change keys: the
-controller finishes it, logs the counts, and publishes `SnapshotRolledBack`. Do not send it again meanwhile. When the container is
-deleted while it is rolled back, the answer is `404`. If the controller itself stops, the container is left part way: roll back again,
-or return to the safety snapshot.
+**Long rollbacks.** The answer comes when the rollback is done, so a large one can outlast the client's timeout (100 seconds by default
+in the SDKs); raise it for a large container. The rollback is a `SnapshotRollback` job ([JOBS.md](JOBS.md)):
+- A client that gives up does not stop it, and `GET /v1.0/admin/jobs` shows how far it is.
+- When its controller stops, another one goes on after the last key it changed, once the job's lease lapses
+  (`Jobs.LeaseSeconds`). Each key is counted once. In Memory mode there is no other controller, and no container left.
+- Asking for the same rollback while the job is open waits for that job and answers with its result. It takes no second safety
+  snapshot.
+- When the container is deleted meanwhile, the answer is `404`. A rollback that failed part way is not resumed: roll back again, which
+  starts from the beginning and leaves alone what is already as the snapshot has it, or return to the safety snapshot.
+
+**Hard links.** A name that the snapshot does not hold goes alone when the file has others, and raises a `Deleted` event as every
+other key that goes does.
 
 **Writes during a rollback.** A rollback works key by key and does not hold writers back. A key written
 while the rollback runs can end with either value. Stop writers first when the result must be exact.
@@ -468,7 +481,8 @@ curl -X POST http://localhost:8000/v1.0/containers/reports/snapshots/nightly-202
   -d '{"Prefix":"2026/","TargetContainer":"reports-restored","Overwrite":false}'
 ```
 
-A restore, like a rollback, finishes when the client gives up. It takes no safety snapshot: take one first when it overwrites live data.
+A restore is a `SnapshotRestore` job: like a rollback it finishes when the client gives up, and on another controller when its own
+stops. Asking again makes another job, which skips what the first restored. The job can be cancelled; what it restored stays. It takes no safety snapshot: take one first when it overwrites live data.
 
 Restore is the way to use a snapshot of a container that has been deleted, or deleted and created again: name a
 `TargetContainer`, or leave it out to create a new container with the old name.
@@ -493,10 +507,15 @@ Polling `GET /v1.0/containers/{clone}/clone` is the main way to wait; each SDK w
 record when `Ready` and throws on `Failed` or a timeout. `Wait: true` is bounded by the client's timeout; a client that
 gives up leaves the copy running, and a retry of the clone answers `409 Conflict` because the container exists.
 
+**A clone is a job** (`Clone`, [JOBS.md](JOBS.md)). If the controller copying it dies, another one goes on from the last page. Cancelling
+the job marks the clone `Failed`; delete its container.
+
 **What is copied.** Every current object of the snapshot, with its labels, tags, attributes, and absolute expiry (keys
 already past it are left out). A string keeps its metadata object; in Durable mode a structured value does not, as in a
 [backup restore](BACKUPS.md#limitations-and-recorded-deviations). Strings are written into new files of the clone's own, whose headers
-name the clone, so a rebuild assigns them to the clone. Structured values are rebuilt from their snapshot files. When the
+name the clone, so a rebuild assigns them to the clone; a file written in place (inline or a piece list) is read
+through its pieces and written whole, so a clone shares no data extent with its source either. Each cloned object is a
+new object with an object ID of its own and the source's file attributes. Structured values are rebuilt from their snapshot files. When the
 source is versioned, the clone is versioned too and each key's history is replayed, noncurrent versions and delete
 markers included, in order.
 
@@ -566,20 +585,20 @@ Schedule names are 1 to 64 letters, digits, `.`, `_`, or `-`, and start with a l
 `<schedule>-<yyyyMMdd-HHmmss>` and then applies the keep rules to that schedule's snapshots only. The rules combine: a
 snapshot any rule keeps is kept, and the rest of the schedule's snapshots are deleted. With no keep rule, every snapshot
 the schedule takes stays until its own expiry or deletion; leave the rules out to keep everything. A manual snapshot is never pruned by a schedule. A run that
-fails records `LastError` on the schedule (`GET .../snapshot-schedules/{name}`), and the next run comes at the next
-cron time. Runs missed while no controller was running are taken as one run, at the next maintenance pass. Deleting a schedule leaves the snapshots it took.
+fails records `LastError` on the schedule (`GET .../snapshot-schedules/{name}`). If a limit or a setting refused it, the next run comes at the
+next cron time; after any other error the run is tried again after a pause, under the same name, and a run that comes due meanwhile joins it. Runs missed while no controller was running are taken as one run, at the next maintenance pass. Deleting a schedule leaves the snapshots it took.
 
 A `PUT` replaces a schedule of the same name, keep rules included; `"CreateOnly": true` refuses instead (`409 Conflict`). To
 see what a change of keep rules would delete, `POST` the same body to `.../snapshot-schedules/{name}/preview`: it saves
 nothing and names the snapshots the next run would delete, with the least space that frees.
 
-**Who runs them.** Schedules, keep rules, and expiry run in the janitor's snapshot maintenance, every
-`Cluster.JanitorIntervalSeconds`, on every controller. In Durable mode each due run is claimed in PostgreSQL, so exactly
-one controller takes it. The same pass marks `Failed` the captures and clone copies whose controller stopped (after
+**Who runs them.** The `snapshot-maintenance` schedule runs every `Cluster.JanitorIntervalSeconds`, once for the cluster, and starts a
+`SnapshotSchedule` job for each schedule that is due. If the controller dies, another one finishes the run: there is one snapshot of
+it. The same pass deletes expired snapshots, marks `Failed` the captures whose controller stopped (after
 `Snapshots.StaleJobSeconds`, default 900) and refreshes `ExclusiveBytes`. With `Snapshots.Enabled` false, schedules do
 not run, but expiry still does.
 
-**Deleting** a snapshot removes its entries and manifest; the reclaimer then destroys the extents that nothing else holds.
+**Deleting** a snapshot removes its entries and manifest; a `SnapshotDelete` job then destroys the extents that nothing else holds.
 
 ---
 
@@ -589,7 +608,7 @@ not run, but expiry still does.
 |---|---|
 | Snapshot name | 1 to 128 letters, digits, `.`, `_`, or `-`, starting with a letter or digit; unique per container and case-sensitive. A name is looked up in the current container first; a snapshot of an earlier container of the same name is found by name only when the current one has none of that name, and otherwise by its `snp_` identifier. A delete is stricter, so that repeating it never removes another snapshot: a name means the current container's only, and when there is no current container, a name that several earlier ones used is refused (`409`) |
 | Manual and scheduled snapshots per container | `Snapshots.MaxPerContainer` (`409 SnapshotLimitReached` beyond it). Implicit and safety snapshots are not counted |
-| Rollbacks, restores, clones, and rollback previews at once, on one controller in Durable mode | A quarter of `Database.MaxPoolSize` (25 by default), as each keeps a database connection. More wait for their turn |
+| Rollback previews, and rollbacks, restores, and clones being started, at once on one controller in Durable mode | A quarter of `Database.MaxPoolSize` (25 by default), as each keeps a database connection. More wait for their turn |
 | Keys per restore call | 1000 (`Keys` and `KeysBase64` together) |
 | A page of a list | 100 by default, 1000 at most |
 | Container names in a node-wide list filter | 1000 |
@@ -624,8 +643,9 @@ maintenance marks it `Failed`.
 
 When a Durable snapshot becomes `Ready`, its entries are written to a **manifest**: a JSON file stored through the storage
 driver as a system extent in the `_system` namespace, under the default protection policy, beside the container and
-function manifests. Deleting the snapshot deletes its manifest. A manifest that cannot be written is logged as a warning;
-the snapshot is usable without it, but a rebuild would not bring it back.
+function manifests. It has everything the entries need: keys, attributes, the pieces of files that were written in place, and inline
+content. Deleting the snapshot deletes its manifest. A manifest that cannot be written is logged as a warning; the snapshot is usable
+without it, but a rebuild would not bring it back. The `SnapshotManifests` [job](JOBS.md) tries again every 300 seconds.
 
 A rebuild of the database from the storage nodes (`rehydrate --mode Rebuild`, [STORAGE.md](STORAGE.md)) restores the live
 objects first and then registers every snapshot whose manifest it finds and the database does not know:
@@ -633,15 +653,29 @@ objects first and then registers every snapshot whose manifest it finds and the 
 - an entry whose file a restored live object already has shares that object's file;
 - an entry whose file only snapshots needed gets a `Retained` row again, and the file leaves the report's unreferenced
   count;
-- an entry whose file is missing from storage is left out, with a warning in the log;
+- an entry that was a file written in place gets its version row and its pieces again, so it has the same content, holes, size,
+  attributes, names, and entity tag. Data extents that only the snapshot needs get a row too, so no cleanup removes them while the
+  snapshot is there, and they are freed after it is deleted;
+- an entry whose data is missing from storage is left out, counted, and named in the report;
 - the snapshot comes back `Ready`, with its name, kind, instant, counts, and expiry.
 
-The report counts them in `SnapshotsRestored`, and a manifest that cannot be registered adds a line to `Drift`. A second
-rebuild registers nothing twice. A file only a snapshot holds is never brought back as a live object, because the
+The report counts the snapshots in `SnapshotsRestored`, and a manifest that cannot be registered adds a line to `Drift`. What a
+snapshot did not get back is counted in `SnapshotObjectsMissing`, and `Drift` has a line for each, up to 1000, with the snapshot, the
+key, and the reason. When the data returns to storage, for example with a storage node that was away, run `Repair`: it adds the
+objects to the snapshot and counts them in `SnapshotObjectsAdded`. A second rebuild registers nothing twice. A file only a snapshot holds is never brought back as a live object, because the
 reclaimer marked it as no longer live when it stopped being one.
 
 What a rebuild does **not** restore: schedules and clone records (lineage) live only in PostgreSQL; `ExclusiveBytes` is
 recomputed later. A clone needs nothing: it is an ordinary container with its own files, rebuilt like any other.
+
+**Manifests of earlier builds.** Manifests of 0.6.0 and of earlier builds of 0.7.0 do not have the pieces of files, so a rebuild left those files
+out. Such manifests can still be read. For a file they name without its pieces, a rebuild looks in the object manifests, which have the
+pieces until a checkpoint written after the file changed retires them. What it does not find there is counted and named as above. The
+`SnapshotManifests` job writes old manifests again from the database, once each, and then nothing is missing. While it writes one, a
+request to delete that snapshot answers `409 SnapshotInUse`; repeat it a moment later.
+
+An earlier build that rebuilds from a new manifest registers the snapshot, leaves out the files that were written in place, and logs a
+warning for each. It does not stop, and it does not give them wrong content. Rebuild with this version instead.
 
 Memory-mode snapshots have no manifest and are lost when the process stops.
 
@@ -653,7 +687,7 @@ Snapshots and clones work in Memory mode, with these differences.
 
 - **A capture is a copy.** It takes the container gate's write side, so no command, transaction, or script is inside the
   container, and copies every current object, noncurrent version, and delete marker. A string shares its immutable
-  payload; every structured value, sketches and vector sets included, is deep-copied into the snapshot file format.
+  payload, a file written in place keeps its inline bytes or shares its pieces' immutable payloads; every structured value, sketches and vector sets included, is deep-copied into the snapshot file format.
   Writers to the container wait for the whole capture, not only a fence. The capture waits at most
   `Snapshots.MaxCaptureStallMs` to enter the gate (a running script can hold it) and is not retried: if it does not
   get in, the request answers `503 CaptureTimeout`; try again. `Snapshots.CaptureAttempts` does not apply.
@@ -680,8 +714,11 @@ names rewritten in both directions.
 
 - **Permissions.** The resource type is `Snapshot`, scopable to one container, with `Create`, `Read`, `Delete`, and
   `Admin` (rollback, restore, and schedules). A clone also needs `Container:Create`, and a restore into another container
-  needs `Snapshot:Admin` there too. `TenantAdmin` and `ContainerAdmin` hold every snapshot operation; `Editor` and
-  `Viewer` hold none.
+  needs `Snapshot:Admin` there too. `TenantAdmin` and `ContainerAdmin` hold every snapshot operation. `Snapshot:Read`
+  shows which snapshots there are; what is inside one, and a clone from one, needs `SnapshotContent:Read`. `Editor` and `Viewer` hold
+  `Snapshot:Read` only, so they see snapshots and can do nothing with them.
+- **NFS and SMB.** `.snapshot` and previous versions need `SnapshotContent:Read` beside what the live path needs, so an `Editor` or `Viewer`
+  cannot open them. See [WARDEN_NFS.md](WARDEN_NFS.md#snapshots) and [WARDEN_SMB.md](WARDEN_SMB.md#previous-versions).
 - **Tenant scoping.** A tenant sees only its own containers' snapshots; another tenant's container or snapshot is `404`,
   and `GET /v1.0/snapshots` is narrowed to the tenant's containers. Lineage hides clones in other tenants.
 - **Clones are provisioned** like a container create, with a tenant-scoped backend name and quota accounting.
@@ -736,6 +773,17 @@ can no longer give that object back. No check stops it: the one above runs only 
 The check is cached for five seconds. Reading, restoring from, and deleting existing snapshots are not affected.
 Schema migrations 20 (the snapshot tables) and 21 (their search catalogs) are additive, and are applied by the first 0.6.0 controller to start
 ([OPERATIONS.md](OPERATIONS.md#upgrading)). Warden 0.6.0 adds its ownership tables in its own migration 4.
+
+Migration 44 records which folders each snapshot holds, for NFS and SMB. For snapshots taken before it, that is the root folder and
+folders that were made explicitly.
+
+Migration 46 records which snapshots have a complete manifest. After the upgrade the `SnapshotManifests` job goes through all
+snapshots once: it writes the manifests that lack pieces, and only marks the others, among them all string and structured-value
+snapshots of 0.6.0 that have a manifest. Nothing has to be done for it. The job first runs within
+five minutes of the start, and `GET /v1.0/admin/jobs?kind=SnapshotManifests` shows it; a run that found nothing to do is removed after
+an hour. Until it has gone through all snapshots, a rebuild can miss files of old ones. A manifest that cannot be written is tried again
+every 300 seconds, with the warning `could not bring the manifest of snapshot ... up to date` in the log each time.
+The manifests of snapshots that a controller of an earlier version takes during a rolling upgrade are written again too.
 
 ---
 

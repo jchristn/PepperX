@@ -243,9 +243,16 @@
 
 .page-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--spacing-md);
+}
+
+/* The buttons go under the text when they do not fit beside it. */
+.page-header-text {
+  flex: 1 1 320px;
+  min-width: 0;
 }
 
 .page-breadcrumb {
@@ -268,7 +275,8 @@
 
 .page-header-actions {
   display: flex;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: var(--spacing-sm);
 }
 
@@ -314,6 +322,11 @@
   display: flex;
   flex-shrink: 0;
   gap: var(--spacing-sm);
+}
+
+/* Filters wrap where they do not fit beside the title. */
+.card-actions:has(> .inline-filters) {
+  flex-shrink: 1;
 }
 
 .card > .form-field,
@@ -516,6 +529,7 @@
 
 .table-pagination-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--spacing-xs);
 }
@@ -822,6 +836,131 @@
   max-height: 100%;
 }
 
+/* A container's details: the figures in one strip, then a list of sections and the chosen one at full width. */
+.detail-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-md) var(--spacing-xl, 32px);
+  margin: 0 0 var(--spacing-lg);
+}
+
+.detail-facts dt {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.detail-facts dd {
+  margin: 0;
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+}
+
+.detail-layout {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  align-items: stretch;
+  gap: var(--spacing-lg);
+}
+
+.detail-nav {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.detail-nav-item {
+  justify-content: flex-start;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: var(--radius-md);
+  text-align: start;
+  color: var(--color-text-secondary);
+}
+
+.detail-nav-item:hover {
+  background-color: var(--color-surface-hover);
+}
+
+.detail-nav-item.is-active {
+  background-color: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.detail-panel {
+  min-width: 0;
+  padding-inline-start: var(--spacing-lg);
+  border-inline-start: 1px solid var(--color-border);
+}
+
+/* One field per line, so its hint has the width of the dialog; the control itself stays a readable size. */
+.detail-panel .settings-form,
+.detail-panel .form-grid {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--spacing-md);
+  padding-inline: 0;
+}
+
+.detail-panel .settings-form .form-field,
+.detail-panel .form-grid .form-field {
+  max-width: none;
+  margin: 0;
+}
+
+.detail-panel .form-field input:not([type='checkbox'], [type='radio']) {
+  max-width: 420px;
+}
+
+.detail-panel > section > .detail-heading:first-child {
+  margin-top: 0;
+}
+
+@media (max-width: 800px) {
+  .detail-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .detail-nav {
+    position: static;
+    flex-flow: row wrap;
+  }
+
+  .detail-panel {
+    padding-inline-start: 0;
+    border-inline-start: 0;
+  }
+}
+
+/* The instructions of one protocol inside a dialog, which has its own padding. */
+.container-connect .tabs {
+  margin-inline: 0;
+}
+
+.container-connect > .tabs {
+  margin-top: var(--spacing-md);
+}
+
+.connect-embedded {
+  padding-top: var(--spacing-md);
+}
+
+.connect-embedded .card-padded,
+.connect-embedded .tab-panel {
+  padding: 0 0 var(--spacing-md);
+}
+
+.connect-embedded .tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  padding-top: var(--spacing-md);
+}
+
 .modal-header {
   display: flex;
   align-items: flex-start;
@@ -964,6 +1103,24 @@
 .data-table .mono,
 .data-table code {
   white-space: nowrap;
+}
+
+/* Open files and locks: a long path wraps, so that the columns after it stay near. */
+.data-table .hold-file {
+  display: block;
+  min-width: 18ch;
+  max-width: 40ch;
+  white-space: normal;
+}
+
+/* Its dialog: each file apart from the next, however many lines it takes. */
+.bulk-result-list.is-holds {
+  gap: var(--spacing-md);
+  max-height: 240px;
+}
+
+.bulk-result-list.is-holds li {
+  gap: 2px var(--spacing-sm);
 }
 
 /* Detail lists ----------------------------------------------------------- */
@@ -2097,8 +2254,8 @@ a.observability-open {
     flex-direction: column;
   }
 
-  .page-header-actions {
-    flex-wrap: wrap;
+  .page-header-text {
+    flex: none;
     max-width: 100%;
   }
 
@@ -3975,4 +4132,335 @@ mark {
   max-height: 320px;
   margin-top: var(--spacing-xs);
   overflow: auto;
+}
+
+/* File sharing: NFS exports (design/files/UX.md). */
+
+.radio-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.radio-stack .checkbox-row {
+  align-items: flex-start;
+}
+
+.radio-stack .checkbox-row input {
+  margin-top: 3px;
+}
+
+.input-prefix {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.input-prefix-text {
+  color: var(--color-text-muted);
+}
+
+.input-prefix input {
+  flex: 1;
+  min-width: 0;
+}
+
+.folder-trail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.folder-list {
+  max-height: 40vh;
+  margin: var(--spacing-md) 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.folder-list button {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  width: 100%;
+  padding: var(--spacing-sm);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.folder-list button:hover {
+  background: var(--color-surface-hover);
+}
+
+.network-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+/* Paths and networks break anywhere rather than push the table wider than the screen. */
+.network-list .mono,
+.export-folder {
+  overflow-wrap: anywhere;
+}
+
+.plain-fieldset + .plain-fieldset,
+.form-field + .plain-fieldset,
+.plain-fieldset + .form-field {
+  margin-top: var(--spacing-md);
+}
+
+.plain-fieldset .banner {
+  margin-top: var(--spacing-xs);
+}
+
+/* ------------------------------------------------------------------ SMB shares, accounts, and Connect card */
+
+/* A warning beside a field that weakens protection (design/files/UX.md U11); a word, not color alone. */
+.field-warning {
+  margin: var(--spacing-xs) 0 0;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-left: 3px solid var(--color-warning);
+  background: var(--color-warning-soft);
+  color: var(--color-text);
+  font-size: var(--font-size-xs);
+}
+
+.plain-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.smb-check-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: var(--spacing-xs) var(--spacing-md);
+  max-height: 200px;
+  margin-top: var(--spacing-xs);
+  overflow: auto;
+}
+
+.smb-password {
+  display: flex;
+  gap: var(--spacing-xs);
+}
+
+.smb-password input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Commands wrap at spaces on narrow screens; the copy button copies the unwrapped command. */
+.smb-command {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A container's folders and files. */
+
+.files-page {
+  position: relative;
+}
+
+.skip-link {
+  position: absolute;
+  top: 0;
+  inset-inline-start: 0;
+  z-index: 60;
+  padding: var(--spacing-sm) var(--spacing-md);
+  background: var(--color-surface);
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+/* A name shows every space it has, and a long one breaks rather than widening the page. */
+.file-name {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A space at either end of a name. */
+.edge-space {
+  border-radius: 2px;
+  background: var(--color-warning-soft);
+  box-shadow: inset 0 0 0 1px var(--color-warning);
+}
+
+.files-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm) var(--spacing-md);
+  padding: var(--spacing-md);
+}
+
+.files-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-width: 0;
+}
+
+.files-path ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.files-path li {
+  display: flex;
+  gap: var(--spacing-xs);
+  min-width: 0;
+}
+
+.files-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.files-filter input {
+  width: 220px;
+  max-width: 100%;
+}
+
+.file-row-name {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-sm);
+}
+
+.file-row-name > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.file-row-name .link-button {
+  text-align: start;
+}
+
+.data-table .file-name-cell {
+  min-width: 180px;
+  white-space: normal;
+}
+
+.rename-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.permission-bits {
+  white-space: nowrap;
+}
+
+.permission-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-md);
+}
+
+.permission-class {
+  min-width: 90px;
+}
+
+.permission-octal input {
+  width: 90px;
+}
+
+.permission-editor details {
+  margin: var(--spacing-sm) 0;
+}
+
+.delete-names,
+.upload-failures {
+  margin: 0 0 var(--spacing-md);
+  padding: 0;
+  list-style: none;
+}
+
+.delete-names li,
+.upload-failures li {
+  overflow-wrap: anywhere;
+}
+
+.upload-failures li {
+  display: flex;
+  flex-direction: column;
+  padding: var(--spacing-xs) 0;
+}
+
+.file-progress {
+  width: 100%;
+}
+
+/* Docked, so browsing goes on while files are sent. */
+.upload-panel {
+  position: sticky;
+  bottom: var(--spacing-md);
+  z-index: 50;
+  max-height: 50vh;
+  margin-top: var(--spacing-md);
+  padding: var(--spacing-md);
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.upload-panel header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+}
+
+.upload-panel p {
+  margin: var(--spacing-xs) 0;
+}
+
+.file-detail-actions {
+  flex-wrap: wrap;
+  margin-bottom: var(--spacing-md);
+}
+
+.file-attributes-form {
+  margin-bottom: var(--spacing-md);
+}
+
+.folder-list button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.container-files {
+  padding: var(--spacing-md);
+}
+
+.form-field + .collapsible {
+  margin-top: var(--spacing-md);
+}
+
+.permission-class,
+.permission-editor summary {
+  font-size: var(--font-size-sm);
 }

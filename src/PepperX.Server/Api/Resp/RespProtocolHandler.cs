@@ -20,6 +20,7 @@ namespace PepperX.Server.Api.Resp
     using PepperX.Core.DataTypes.Parsing;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Memory;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
@@ -142,6 +143,15 @@ namespace PepperX.Server.Api.Resp
                 _MaxBufferedOutputBytes = Math.Clamp(value, 4096, 16777216);
             }
         }
+
+        #endregion
+
+        #region Public-Members
+
+        /// <summary>
+        /// Registry that shows this service's loops, or null. Set it before the service starts.
+        /// </summary>
+        public LivenessRegistry? Liveness { get; set; } = null;
 
         #endregion
 
@@ -324,6 +334,7 @@ namespace PepperX.Server.Api.Resp
         public void Start()
         {
             _Cts = new CancellationTokenSource();
+            if (_ScriptCluster != null) _ScriptCluster.Liveness = Liveness;
             _ScriptCluster?.Start();
             PepperX.Core.Settings.ProxyProtocolSettings proxy = _RespSettings.ProxyProtocol;
 
@@ -511,6 +522,7 @@ namespace PepperX.Server.Api.Resp
             DataTypeContainer container = await CurrentContainerAsync(state, token).ConfigureAwait(false);
             DataTypeContext context = new DataTypeContext(container);
             context.Source = CommandSourceEnum.Resp;
+            context.ShareClient = String.Empty;
             context.ReplyProtocol = state.Resp3 ? ReplyProtocolEnum.Resp3 : ReplyProtocolEnum.Resp2;
             context.NoTouch = state.NoTouch;
             context.ContainerResolver = _Resolver;
@@ -701,6 +713,7 @@ namespace PepperX.Server.Api.Resp
             }
             DataTypeContext context = new DataTypeContext(container);
             context.Source = CommandSourceEnum.Resp;
+            context.ShareClient = String.Empty;
             context.ReplyProtocol = state.Resp3 ? ReplyProtocolEnum.Resp3 : ReplyProtocolEnum.Resp2;
             context.NoTouch = state.NoTouch;
             context.ContainerResolver = _Resolver;
@@ -869,6 +882,11 @@ namespace PepperX.Server.Api.Resp
             catch (CommandException ex)
             {
                 reply = CommandReply.Error(ex.Message);
+            }
+            catch (Exception ex) when (KeyCommandErrors.IsKeyError(ex))
+            {
+                // F14, F15, as Redis words a refused argument.
+                reply = CommandReply.Error(KeyCommandErrors.TextOf(ex)!);
             }
             catch (InsufficientStorageException ex)
             {

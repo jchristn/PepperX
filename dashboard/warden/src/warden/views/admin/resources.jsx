@@ -11,8 +11,12 @@ import React from 'react';
 import { Badge } from '@components/Badges.jsx';
 import ConfirmModal from '@components/ConfirmModal.jsx';
 import { CopyableId } from '@components/CopyButton.jsx';
+import { denialCount, groupDenials } from '../../auditGroups.js';
 import { enumLabel, enumList, personName } from '../../format.js';
 import SecretDialog from '../../components/SecretDialog.jsx';
+import ClientCertificatesDialog from '../../components/ClientCertificatesDialog.jsx';
+import SmbPasswordDialog from '../../components/SmbPasswordDialog.jsx';
+import { POSIX_ID_MAX, POSIX_ID_MIN, posixIdProblem } from '../../fileProtocols.js';
 import { NukeTenantDialog, NukeUserDialog, PromptDialog, TENANT_HAS_CONTAINERS, TenantHasContainersDialog } from '../../components/AdminDialogs.jsx';
 import { pathFor } from '../../navigation.js';
 import { S3ConnectDialog } from '../../components/S3Connect.jsx';
@@ -22,7 +26,7 @@ import { PROTOCOLS } from '../RequestHistoryView.jsx';
 
 export const RESOURCE_TYPES = [
   'All', 'Account', 'Tenant', 'Admin', 'User', 'Credential', 'Session', 'Role', 'Permission', 'Assignment', 'Audit',
-  'Container', 'Object', 'ObjectVersion', 'SearchIndex', 'Channel', 'Script', 'Backup', 'Snapshot', 'Analytics', 'RequestHistory', 'Node', 'Proxy', 'Settings',
+  'Container', 'Object', 'ObjectVersion', 'SearchIndex', 'Channel', 'Script', 'Backup', 'Snapshot', 'SnapshotContent', 'Analytics', 'RequestHistory', 'Node', 'Proxy', 'Settings',
 ];
 export const OPERATION_TYPES = ['All', 'Create', 'Read', 'Write', 'Update', 'Delete', 'Execute', 'Admin'];
 export const AUTH_MODES = ['DirectHeader', 'SignedRequest', 'SessionExchange', 'Hybrid'];
@@ -44,6 +48,16 @@ export const AUDIT_EVENTS = [
   'tenantNuked', 'tenantNukeIncomplete', 'userNuked', 'objectVersionDeleted', 'scriptManaged',
   'nodeDrained', 'nodeUndrained', 'containerPolicyChanged', 'protectionPolicyPublished', 'storageNodeStateChanged',
   'snapshotCreated', 'snapshotDeleted', 'snapshotRolledBack', 'snapshotRestored', 'containerCloned',
+  // FP9: NFS through Warden.
+  'fileProtocolsUpdated', 'clientCertificateRegistered', 'clientCertificateUpdated', 'clientCertificateRemoved',
+  'kerberosRealmCreated', 'kerberosRealmUpdated', 'kerberosRealmDeleted', 'kerberosKeytabUploaded', 'kerberosKeytabRemoved',
+  'kerberosPrincipalMapped', 'kerberosPrincipalUnmapped', 'posixIdsChanged',
+  // FP10: SMB through Warden.
+  'smbPasswordSet', 'smbPasswordRemoved',
+  // FP29.2: what NFS and SMB clients are offered of a container.
+  'containerFileAccessUpdated',
+  // FP16.6: open files and locks that an administrator released.
+  'fileHoldsReleased',
 ];
 
 /**
@@ -86,6 +100,20 @@ const idColumn = (ctx, key, labelKey, extra = {}) => ({
   ...extra,
 });
 const activeField = { name: 'active', labelKey: 'warden.fields.active', type: 'checkbox', defaultValue: true };
+
+/**
+ * FP9.3: the POSIX user and group IDs NFS clients see. Optional: left empty, the server allocates them on create and
+ * keeps them on update. 1000 to 2147483646, never 65534 (`nobody`); a uid already used in the tenant answers 409.
+ */
+const posixFields = (helpKey) => [
+  // Unique in the tenant, so Duplicate leaves it for the server to allocate.
+  { name: 'posixUid', labelKey: 'warden.fields.posixUid', type: 'number', mono: true, unique: true, min: POSIX_ID_MIN, max: POSIX_ID_MAX, helpKey, validate: posixIdProblem },
+  { name: 'posixGid', labelKey: 'warden.fields.posixGid', type: 'number', mono: true, min: POSIX_ID_MIN, max: POSIX_ID_MAX, helpKey: 'warden.help.posixGid', validate: posixIdProblem },
+];
+const posixColumns = (ctx) => [
+  { key: 'posixUid', label: ctx.t('warden.fields.posixUid'), cellClass: 'mono', defaultHidden: true, render: (item) => item.posixUid ?? ctx.t('warden.common.none') },
+  { key: 'posixGid', label: ctx.t('warden.fields.posixGid'), cellClass: 'mono', defaultHidden: true, render: (item) => item.posixGid ?? ctx.t('warden.common.none') },
+];
 
 /** Open the page that answers "what can this principal do?" for one record. */
 const effectiveAction = (ctx, principalType, item) => ({
@@ -321,7 +349,7 @@ export const usersConfig = {
   tenantScoped: true,
   routeLabel: '/v1.0/tenants/{tenantGuid}/users',
   titleOf: (item) => personName(item),
-  uniqueFields: ['email'],
+  uniqueFields: ['email', 'posixUid'],
   columns: (ctx) => [
     { key: 'name', label: ctx.t('warden.fields.name'), pinned: true, render: (item) => <strong>{personName(item)}</strong> },
     { key: 'email', label: ctx.t('warden.fields.email'), render: (item) => item.email },
@@ -337,6 +365,14 @@ export const usersConfig = {
           <span className="muted">{ctx.t('warden.common.none')}</span>
         ),
     },
+    ...posixColumns(ctx),
+    {
+      // FP10.2a: never the password, only when it was set.
+      key: 'smbPasswordSetUtc',
+      label: ctx.t('warden.fields.smbPassword'),
+      defaultHidden: true,
+      render: (item) => (item.smbPasswordSetUtc ? <span title={ctx.formatters.dateTime(item.smbPasswordSetUtc)}>{ctx.formatters.relative(item.smbPasswordSetUtc)}</span> : ctx.t('warden.common.none')),
+    },
     id(ctx),
     active(ctx),
     created(ctx),
@@ -350,6 +386,7 @@ export const usersConfig = {
     { name: 'password', labelKey: 'warden.fields.password', type: 'password', required: 'create', helpKey: 'warden.help.password' },
     ...(ctx.allows('tenantAdmin') ? [{ name: 'isTenantAdmin', labelKey: 'warden.fields.isTenantAdmin', type: 'checkbox', helpKey: 'warden.help.isTenantAdmin' }] : []),
     ...(ctx.allows('globalAdmin') ? [{ name: 'isAdmin', labelKey: 'warden.fields.isAdmin', type: 'checkbox', helpKey: 'warden.help.isAdmin' }] : []),
+    ...posixFields('warden.help.posixUidUser'),
     activeField,
   ],
   editable: (item, ctx) => mayEditUser(ctx.auth.whoami, item),
@@ -361,6 +398,15 @@ export const usersConfig = {
   },
   rowActions: (item, ctx) => [
     effectiveAction(ctx, 'User', item),
+    {
+      key: 'smbPassword',
+      label: ctx.t('warden.actions.smbPassword'),
+      hidden: !ctx.allows('tenantAdmin') || !mayEditUser(ctx.auth.whoami, item),
+      onClick: () =>
+        ctx.openDialog(
+          <SmbPasswordDialog api={ctx.api} tenantId={ctx.tenantId} user={item} name={personName(item)} notify={ctx.notify} onChanged={ctx.reload} onClose={() => ctx.openDialog(null)} />,
+        ),
+    },
     {
       key: 'revokeSessions',
       label: ctx.t('warden.actions.revokeSessions'),
@@ -417,6 +463,7 @@ export const credentialsConfig = {
       render: (item) => (item.lastUsedUtc ? ctx.formatters.relative(item.lastUsedUtc) : ctx.t('warden.common.never')),
     },
     { key: 'expiresUtc', label: ctx.t('warden.fields.expires'), defaultHidden: true, render: (item) => (item.expiresUtc ? ctx.formatters.dateTime(item.expiresUtc) : ctx.t('warden.common.never')) },
+    ...posixColumns(ctx),
     id(ctx),
     active(ctx),
     created(ctx),
@@ -426,10 +473,33 @@ export const credentialsConfig = {
     { name: 'userId', labelKey: 'warden.fields.ownerUser', type: 'user', required: true, mono: true, createOnly: true, helpKey: 'warden.help.credentialOwner' },
     { name: 'authMode', labelKey: 'warden.fields.authMode', type: 'select', required: true, enumFamily: 'authMode', options: options(AUTH_MODES), helpKey: 'warden.help.authMode' },
     { name: 'expiresUtc', labelKey: 'warden.fields.expires', type: 'text', mono: true, helpKey: 'warden.help.expires' },
+    ...posixFields('warden.help.posixUidCredential'),
     activeField,
   ],
   rowActions: (item, ctx) => [
     effectiveAction(ctx, 'Credential', item),
+    {
+      // FP15.3: the SMB commands with this access key filled in.
+      key: 'connectSmb',
+      label: ctx.t('warden.actions.connectSmb'),
+      onClick: () => ctx.navigate(`${pathFor('connect')}?accessKey=${encodeURIComponent(item.accessKey)}`),
+    },
+    {
+      // FP9.2: the certificates an NFS client presents over mutual TLS to act as this credential.
+      key: 'certificates',
+      label: ctx.t('warden.actions.clientCertificates'),
+      onClick: () =>
+        ctx.openDialog(
+          <ClientCertificatesDialog
+            api={ctx.api}
+            tenantId={ctx.tenantId}
+            credential={item}
+            canChange={ctx.allows('tenantAdmin')}
+            notify={ctx.notify}
+            onClose={() => ctx.openDialog(null)}
+          />,
+        ),
+    },
     {
       key: 's3',
       label: ctx.t('warden.actions.s3Connect'),
@@ -796,6 +866,10 @@ export function auditConfig(allTenants) {
     titleOf: (item) => item?.id,
     editable: () => false,
     duplicable: false,
+    // FP29.3: identical denials share a row.
+    groupRows: groupDenials,
+    groupCount: denialCount,
+    groupColumn: 'eventType',
     filterFields: [
       { name: 'eventType', labelKey: 'warden.fields.event', options: AUDIT_EVENTS, enumFamily: 'auditEvent', allKey: 'warden.pages.audit.anyEvent' },
       { name: 'principalId', labelKey: 'warden.fields.principal', mono: true },

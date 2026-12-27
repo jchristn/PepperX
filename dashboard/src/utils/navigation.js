@@ -36,6 +36,21 @@ export const SECTIONS = {
       { id: 'snapshots', labelKey: 'nav.snapshots' },
     ],
   },
+  files: {
+    id: 'files',
+    path: '/files',
+    labelKey: 'nav.files',
+    // New in 0.7.0; nothing to redirect from the top level.
+    legacy: false,
+    // design/files/UX.md U3: NFS exports, SMB shares, SMB accounts, Renamed keys. FP16.6: Open files and locks.
+    tabs: [
+      { id: 'exports', labelKey: 'nav.filesExports' },
+      { id: 'shares', labelKey: 'nav.filesShares' },
+      { id: 'accounts', labelKey: 'nav.filesAccounts' },
+      { id: 'open-files', labelKey: 'nav.filesHolds' },
+      { id: 'key-renames', labelKey: 'nav.filesKeyRenames' },
+    ],
+  },
   node: {
     id: 'node',
     path: '/node',

@@ -65,7 +65,8 @@ is named `node`.
 - **Free host ports.** 8000 to 8004, 6379, 9000, 3000 to 3002 for `compose.yaml`; the same plus 9001, and 9090 and
   3200 on 127.0.0.1, for `compose.warden.yaml`; 8200 to 8204, 6382, and 3020 (plus 3021 with telemetry) for `compose.single.yaml`;
   8100 to 8104, 6381, and 3010 (plus 3011, 3101, 3201, 4327, 4328,
-  and 9091 with telemetry) for `compose.memory.yaml`. Every port can be moved in [`.env`](#variables-env).
+  and 9091 with telemetry) for `compose.memory.yaml`. With NFS or SMB turned on, a stack also takes
+  2049 (20048, 32803, and 111 for NFSv3) and 445, so by default only one stack on a host can have them. Every port can be moved in [`.env`](#variables-env).
 - **For the scripts:** `bash` (Git Bash or WSL on Windows for the `.sh` scripts; `.bat` twins exist for
   `factory/reset` and `update`), `curl`, and `python3` for seeding. `warden/rolling-restart.sh` also needs `jq`.
 - **Images.** Every stack pulls published images and works from a bare copy of `docker/`. The source tree is
@@ -119,6 +120,7 @@ docker compose down -v               # stop and delete everything, data included
              your application (or clients on a trusted network)
                            │
    8000 REST  8001 S3  8002 WS  8003 MCP  8004 MCP/TCP  6379 RESP
+   2049 NFS (20048, 32803, 111 for v3)  445 SMB   (off by default)
    9000 management  3000 dashboard  3001 Grafana  3002 Switchboard UI
                            │
                   ┌────────┴────────┐
@@ -146,6 +148,7 @@ docker compose down -v               # stop and delete everything, data included
   `/v1.0/api/health` every 2 seconds. A controller's S3, WebSockets, MCP, and RESP instances follow its
   REST health check. Requests are spread across the controllers, and when one stops, Switchboard sends its traffic
   to the others ([docs/HIGH_AVAILABILITY.md](../docs/HIGH_AVAILABILITY.md)). It never talks to a storage node.
+- **NFS and SMB** are off, and their ports are commented out. [docs/FILES.md](../docs/FILES.md#turn-it-on) turns them on.
 - **Nothing else publishes a port.** PostgreSQL, the controllers, the storage nodes, and the telemetry containers
   are reachable only on the compose network.
 
@@ -216,10 +219,10 @@ Host ports are the defaults in `.env`. Every one of them is a Switchboard listen
 | Container | Image | Host port(s), through Switchboard | Inside the network | What it is |
 |---|---|---|---|---|
 | `pepperx-switchboard` | `jchristn77/switchboard:v7.6.1` | all of those below | | Load balancer and the only published container |
-| `pepperx-node-<n>` | `jchristn77/pepperx-server:v0.6.0` | `8000` REST (Swagger UI at `/swagger`), `8001` S3, `8002` WebSockets, `8003` MCP over HTTP (`/mcp`), `8004` MCP over TCP, `6379` RESP | `node:8000` to `node:8004`, `node:6379` | Controllers (`PEPPERX_NODES`, 3 by default) |
-| `pepperx-storage-1` to `pepperx-storage-6` | `jchristn77/pepperx-storage:v0.6.0` | none | `storage-1:8010` to `storage-6:8010`, for controllers only | Storage nodes. Zones `a`, `b`, `c`, `a`, `b`, `c`; volume `storage-<n>-data` at `/data/volume1` |
+| `pepperx-node-<n>` | `jchristn77/pepperx-server:v0.7.0` | `8000` REST (Swagger UI at `/swagger`), `8001` S3, `8002` WebSockets, `8003` MCP over HTTP (`/mcp`), `8004` MCP over TCP, `6379` RESP; commented out: `2049`, `20048`, `32803`, `111` NFS, `445` SMB | `node:8000` to `node:8004`, `node:6379`, and the NFS and SMB ports when on | Controllers (`PEPPERX_NODES`, 3 by default) |
+| `pepperx-storage-1` to `pepperx-storage-6` | `jchristn77/pepperx-storage:v0.7.0` | none | `storage-1:8010` to `storage-6:8010`, for controllers only | Storage nodes. Zones `a`, `b`, `c`, `a`, `b`, `c`; volume `storage-<n>-data` at `/data/volume1` |
 | `pepperx-switchboard` | | `9000` management API | `switchboard:9000` | Switchboard's management API (`/_sb/v1.0/`) |
-| `pepperx-dashboard` | `jchristn77/pepperx-dashboard:v0.6.0` | `3000` | `dashboard:80` | PepperX dashboard (connect it to `http://127.0.0.1:8000`) |
+| `pepperx-dashboard` | `jchristn77/pepperx-dashboard:v0.7.0` | `3000` | `dashboard:80` | PepperX dashboard (connect it to `http://127.0.0.1:8000`) |
 | `pepperx-grafana` | `grafana/grafana:11.4.0` | `3001` | `grafana:3000` | Grafana (`telemetry` profile) |
 | `pepperx-switchboard-ui` | `jchristn77/switchboard-ui:v7.6.1` | `3002` | `switchboard-ui:80` | Switchboard dashboard (sign in to `http://127.0.0.1:9000`) |
 | `pepperx-postgres` | `postgres:17` | none | `postgres:5432` | Databases `pepperx` and `switchboard`; `max_connections` 600 |
@@ -249,9 +252,9 @@ else; see [Security](../docs/OPERATIONS.md#security). PepperX itself has none.
 
 | Service | Image |
 |---|---|
-| `node` | `jchristn77/pepperx-server:v0.6.0` (`PEPPERX_SERVER_IMAGE`:`PEPPERX_VERSION`) |
-| `storage-1` to `storage-6` | `jchristn77/pepperx-storage:v0.6.0` (`PEPPERX_STORAGE_IMAGE`:`PEPPERX_VERSION`) |
-| `dashboard` | `jchristn77/pepperx-dashboard:v0.6.0` (`PEPPERX_DASHBOARD_IMAGE`:`PEPPERX_VERSION`) |
+| `node` | `jchristn77/pepperx-server:v0.7.0` (`PEPPERX_SERVER_IMAGE`:`PEPPERX_VERSION`) |
+| `storage-1` to `storage-6` | `jchristn77/pepperx-storage:v0.7.0` (`PEPPERX_STORAGE_IMAGE`:`PEPPERX_VERSION`) |
+| `dashboard` | `jchristn77/pepperx-dashboard:v0.7.0` (`PEPPERX_DASHBOARD_IMAGE`:`PEPPERX_VERSION`) |
 | `switchboard` | `jchristn77/switchboard:v7.6.1` (`SWITCHBOARD_IMAGE`:`SWITCHBOARD_VERSION`) |
 | `switchboard-ui` | `jchristn77/switchboard-ui:v7.6.1` (`SWITCHBOARD_UI_IMAGE`:`SWITCHBOARD_VERSION`) |
 
@@ -274,6 +277,10 @@ To turn it on, set `"ProxyProtocol": "V2"` on the `pepperx-resp` and `pepperx-mc
 **This needs a PepperX server of version 0.3.0 or later.** A v0.2.0 controller closes connections that start with
 the header, so leave it at `None` until the image is upgraded.
 
+The NFS, MOUNT, and lock endpoints already send the header, and controllers require it there, so exports see each client's own
+address. SMB does not support it: every SMB client behind Switchboard has Switchboard's address
+([docs/FILES.md](../docs/FILES.md#turn-it-on)).
+
 ---
 
 ## One controller
@@ -290,7 +297,7 @@ docker compose -f compose.single.yaml down -v    # stop and delete everything, d
 
 | Container | Host port | What it is | Credentials |
 |---|---|---|---|
-| `pepperx-single-node` | `8200` REST, `8201` S3, `8202` WebSockets, `8203` MCP over HTTP, `8204` MCP over TCP, `6382` RESP | The controller with its storage node | S3 `pepperx` / `pepperx` (`config/single.json`); otherwise none |
+| `pepperx-single-node` | `8200` REST, `8201` S3, `8202` WebSockets, `8203` MCP over HTTP, `8204` MCP over TCP, `6382` RESP; commented out: `2049`, `20048`, `32803`, `111` NFS, `445` SMB | The controller with its storage node | S3 `pepperx` / `pepperx` (`config/single.json`); otherwise none |
 | `pepperx-single-dashboard` | `3020` | PepperX dashboard (connect to `http://127.0.0.1:8200`) | None |
 | `pepperx-single-postgres` | none | Database `pepperx` | `pepperx` / `pepperx` |
 | `pepperx-single-grafana` | `3021` | Grafana (`telemetry`) | `admin` / `admin` |
@@ -324,7 +331,7 @@ That is why this stack has no Switchboard, and each container publishes its own 
 
 | Container | Host port | What it is | Credentials |
 |---|---|---|---|
-| `pepperx-memory-node` | `8100` REST, `8101` S3, `8102` WebSockets, `8103` MCP over HTTP, `8104` MCP over TCP, `6381` RESP | The controller | S3 `pepperx` / `pepperx` (`config/memory.json`); otherwise none |
+| `pepperx-memory-node` | `8100` REST, `8101` S3, `8102` WebSockets, `8103` MCP over HTTP, `8104` MCP over TCP, `6381` RESP; commented out: `2049`, `20048`, `32803`, `111` NFS, `445` SMB | The controller | S3 `pepperx` / `pepperx` (`config/memory.json`); otherwise none |
 | `pepperx-memory-dashboard` | `3010` | PepperX dashboard (connect to `http://127.0.0.1:8100`) | None |
 | `pepperx-memory-grafana` | `3011` | Grafana (`telemetry`) | `admin` / `admin` |
 | `pepperx-memory-otel-collector` | `4327` (gRPC), `4328` (HTTP) | OTLP collector (`telemetry`) | None |
@@ -344,6 +351,7 @@ curl 'http://127.0.0.1:8100/v1.0/containers/resp0/object?key=greeting'
 | `PEPPERX_MEMORY_VERSION` | empty, so `PEPPERX_VERSION` | Image tag; Memory mode needs 0.2.0 or later |
 | `PEPPERX_MEMORY_OTLP_ENDPOINT` | `http://otel-collector:4317` | The Memory stack's own collector |
 | `PEPPERX_MEMORY_REST_PORT`, `_S3_PORT`, `_WS_PORT`, `_MCP_HTTP_PORT`, `_MCP_TCP_PORT`, `_RESP_PORT` | `8100` to `8104`, `6381` | |
+| `PEPPERX_MEMORY_NFS_PORT`, `_NFS_MOUNT_PORT`, `_NFS_LOCK_PORT`, `_NFS_RPCBIND_PORT`, `_SMB_PORT` | `2049`, `20048`, `32803`, `111`, `445` | Commented out; [docs/FILES.md](../docs/FILES.md#turn-it-on) turns NFS and SMB on |
 | `PEPPERX_MEMORY_DASHBOARD_PORT`, `PEPPERX_MEMORY_DASHBOARD_SERVER_URL` | `3010`, `http://127.0.0.1:8100` | |
 | `PEPPERX_MEMORY_OTLP_GRPC_PORT`, `_OTLP_HTTP_PORT`, `_PROMETHEUS_PORT`, `_GRAFANA_PORT`, `_LOKI_PORT`, `_TEMPO_PORT` | `4327`, `4328`, `9091`, `3011`, `3101`, `3201` | `telemetry` profile |
 
@@ -436,6 +444,7 @@ continues from here: create a tenant, a user, and a credential, then use it over
                       clients, browsers, operators
                                   │
    8000 REST  8001 S3  8002 WS  8003 MCP  8004 MCP/TCP  6379 RESP
+   2049 NFS (20048, 32803, 111 for v3)  445 SMB   (off by default)
    9000 Warden management  9001 edge management
    3000 Warden dashboard   3001 Grafana   3002 edge dashboard
    9090 Prometheus and 3200 Tempo (127.0.0.1, not through the edge)
@@ -457,9 +466,10 @@ continues from here: create a tenant, a user, and a credential, then use it over
 - **The edge** is the vanilla Switchboard image and the only container that publishes ports (Prometheus and Tempo
   aside). It resolves the service name `warden` into one origin per replica and checks each replica's
   `/v1.0/api/ready` every 2 seconds; a replica that is not ready (no database, no healthy controller, or draining) gets
-  no traffic on any surface. RESP and MCP over TCP carry each client's address to Warden in a PROXY v2 header.
+  no traffic on any surface. RESP, MCP over TCP, NFS, and SMB carry each client's address to Warden in a PROXY v2 header.
+- **NFS and SMB** are off, and their ports are commented out. [docs/FILES.md](../docs/FILES.md#through-warden) turns them on.
 - **Warden** runs `WARDEN_REPLICAS` replicas (2). Each one serves the management API on 9000 and the six
-  data planes through an embedded Switchboard, whose origins are the `node` service. Replicas share the
+  data planes through an embedded Switchboard, whose origins are the `node` service, and NFS and SMB by itself when they are on. Replicas share the
   token and secret keys, the database, and a shared state container (`wx-system-state`) on the controllers for
   rate limits, MCP session routes, and cache invalidation. Singleton jobs (pruning, the reconciler, the example
   data) run on whichever replica holds the database lease.
@@ -522,15 +532,19 @@ certificate and key; see [docs/WARDEN.md](../docs/WARDEN.md)), before using real
 |---|---|---|
 | `WARDEN_PROJECT_NAME` | `pepperx-warden` | Compose project and network name; prefixes containers and volumes |
 | `WARDEN_REPLICAS`, `WARDEN_NODES` | `2`, `2` | `--scale warden=N --scale node=M` changes them at run time |
-| `WARDEN_VERSION` | `v0.6.0` | Tag of `pepperx-warden` and `pepperx-warden-dashboard` (`local` for a local build) |
+| `WARDEN_VERSION` | `v0.7.0` | Tag of `pepperx-warden` and `pepperx-warden-dashboard` (`local` for a local build) |
 | `WARDEN_IMAGE`, `WARDEN_DASHBOARD_IMAGE` | `jchristn77/pepperx-warden`, `jchristn77/pepperx-warden-dashboard` | Image repositories, for running a local build |
 | `WARDEN_NODE_IMAGE`, `WARDEN_STORAGE_IMAGE` | `jchristn77/pepperx-server`, `jchristn77/pepperx-storage` | The controllers and storage nodes behind Warden ([Warden images](#warden-images)) |
-| `WARDEN_NODE_VERSION` | `v0.6.0` | Tag of both |
+| `WARDEN_NODE_VERSION` | `v0.7.0` | Tag of both |
 | `PEPPERX_STORAGE_CLUSTER_KEY`, `PEPPERX_STORAGE_PREVIOUS_CLUSTER_KEY` | a development key, empty | Shared with `compose.yaml` ([Changing the cluster key](#changing-the-cluster-key)) |
 | `WARDEN_TOKEN_KEY`, `WARDEN_SECRET_KEY` | development keys | Base64 of 32 bytes each; see the credentials above |
 | `WARDEN_ADMIN_API_KEY` | `pepperx-warden-dev-admin-key-not-for-production` | Sent as `x-api-key` on the management API. Empty for none |
 | `WARDEN_OTLP_ENDPOINT` | `http://otel-collector:4317` | Where Warden sends metrics and traces; empty turns export off |
 | `WARDEN_REST_PORT`, `WARDEN_S3_PORT`, `WARDEN_WS_PORT`, `WARDEN_MCP_HTTP_PORT`, `WARDEN_MCP_TCP_PORT`, `WARDEN_RESP_PORT` | `8000` to `8004`, `6379` | The edge's data-plane listeners |
+| `WARDEN_NFS_ENABLED`, `WARDEN_SMB_ENABLED` | empty, so off | `true` turns NFS or SMB on, with the ports of the `edge` service uncommented ([docs/FILES.md](../docs/FILES.md#through-warden)). Needs 0.7.0 or later |
+| `WARDEN_NFS_TLS_CERTIFICATE`, `WARDEN_NFS_TLS_KEY` | empty | The server certificate and key NFS needs, as paths in the container (`/app/certs/...`) |
+| `WARDEN_FILES_HOSTNAMES` | empty | The names NFS and SMB clients connect to, comma-separated: for the commands the dashboard shows, and to tell NFSv3 clients which server restarted |
+| `WARDEN_NFS_PORT`, `WARDEN_NFS_MOUNT_PORT`, `WARDEN_NFS_LOCK_PORT`, `WARDEN_NFS_RPCBIND_PORT`, `WARDEN_SMB_PORT` | `2049`, `20048`, `32803`, `111`, `445` | Host ports for NFS and SMB. NFSv3 needs its four numbers unchanged |
 | `WARDEN_MANAGEMENT_PORT`, `WARDEN_EDGE_MANAGEMENT_PORT` | `9000`, `9001` | Warden's management API; the edge's own |
 | `WARDEN_DASHBOARD_PORT`, `WARDEN_GRAFANA_PORT`, `WARDEN_EDGE_UI_PORT` | `3000`, `3001`, `3002` | The web UIs, through the edge |
 | `WARDEN_PROMETHEUS_PORT`, `WARDEN_TEMPO_PORT` | `9090`, `3200` | Prometheus and Tempo on 127.0.0.1 (`telemetry` profile); the dashboard's Home links to them |
@@ -590,12 +604,16 @@ The Memory stack's variables are in [Memory mode](#memory-mode), the Warden stac
 | `COMPOSE_PROFILES` | `telemetry` | Which optional services start ([Profiles](#profiles)). Empty for none |
 | `PEPPERX_PROJECT_NAME` | `pepperx` | Compose project of `compose.yaml`; prefixes containers, volumes, and the network |
 | `PEPPERX_NODES` | `3` | Controllers. `--scale node=N` changes it at run time |
-| `PEPPERX_VERSION` | `v0.6.0` | Tag of `pepperx-server`, `pepperx-storage`, and `pepperx-dashboard` |
+| `PEPPERX_VERSION` | `v0.7.0` | Tag of `pepperx-server`, `pepperx-storage`, and `pepperx-dashboard` |
 | `PEPPERX_SERVER_IMAGE`, `PEPPERX_STORAGE_IMAGE`, `PEPPERX_DASHBOARD_IMAGE` | `jchristn77/pepperx-server`, `jchristn77/pepperx-storage`, `jchristn77/pepperx-dashboard` | Image repositories, for running a local build |
 | `PEPPERX_STORAGE_CLUSTER_KEY` | `pepperx-storage-dev-cluster-key-not-for-production` | Signs requests between controllers and storage nodes, also in the Warden stack. 32 to 512 printable characters, no spaces |
 | `PEPPERX_STORAGE_PREVIOUS_CLUSTER_KEY` | empty | The old key, only while [changing it](#changing-the-cluster-key) |
 | `SWITCHBOARD_VERSION` | `v7.6.1` | Tag of `switchboard` and `switchboard-ui` (both stacks) |
 | `SWITCHBOARD_IMAGE`, `SWITCHBOARD_UI_IMAGE` | `jchristn77/switchboard`, `jchristn77/switchboard-ui` | |
+| `PEPPERX_NFS_ENABLED`, `PEPPERX_SMB_ENABLED` | empty, so off | `true` turns NFS or SMB on, with the ports uncommented, in the `switchboard` service or, in `compose.single.yaml` and `compose.memory.yaml`, the `node` service ([docs/FILES.md](../docs/FILES.md#turn-it-on)). Needs 0.7.0 or later |
+| `PEPPERX_SMB_ACCOUNT_KEY` | empty | Encrypts the stored SMB passwords: base64 of 32 bytes. Empty keeps a generated key in the database beside them |
+| `PEPPERX_NFS_SERVER_HOSTNAMES` | empty | Addresses and names NFSv3 clients mount by, comma-separated, so that they take their locks again after a controller fails |
+| `PEPPERX_NFS_PORT`, `PEPPERX_NFS_MOUNT_PORT`, `PEPPERX_NFS_LOCK_PORT`, `PEPPERX_NFS_RPCBIND_PORT`, `PEPPERX_SMB_PORT` | `2049`, `20048`, `32803`, `111`, `445` | Host ports for NFS and SMB. NFSv3 needs its four numbers unchanged |
 | `PEPPERX_PROXY_PROTOCOL` | `true` | Controllers accept a PROXY protocol v2 header on RESP and MCP over TCP |
 | `PEPPERX_TRUSTED_PROXIES` | `172.16.0.0/12,192.168.0.0/16,10.0.0.0/8` | Addresses allowed to send the header |
 | `PEPPERX_TELEMETRY_ENABLED` | `true` | Whether controllers and storage nodes export OTLP (also in the Warden stack) |
@@ -607,6 +625,7 @@ The Memory stack's variables are in [Memory mode](#memory-mode), the Warden stac
 | `PEPPERX_DASHBOARD_SERVER_URL` | `http://127.0.0.1:8000` | Pre-filled on the dashboard's connect screen; keep in step with `PEPPERX_REST_PORT` |
 | `PEPPERX_SINGLE_PROJECT_NAME` | `pepperx-single` | Compose project of `compose.single.yaml` |
 | `PEPPERX_SINGLE_REST_PORT`, `_S3_PORT`, `_WS_PORT`, `_MCP_HTTP_PORT`, `_MCP_TCP_PORT`, `_RESP_PORT` | `8200` to `8204`, `6382` | The controller's ports in `compose.single.yaml` |
+| `PEPPERX_SINGLE_NFS_PORT`, `_NFS_MOUNT_PORT`, `_NFS_LOCK_PORT`, `_NFS_RPCBIND_PORT`, `_SMB_PORT` | `2049`, `20048`, `32803`, `111`, `445` | Its NFS and SMB ports, commented out |
 | `PEPPERX_SINGLE_DASHBOARD_PORT`, `PEPPERX_SINGLE_DASHBOARD_SERVER_URL`, `PEPPERX_SINGLE_GRAFANA_PORT` | `3020`, `http://127.0.0.1:8200`, `3021` | Its dashboard and Grafana |
 | `PEPPERX_MEMORY_*` | see [Memory mode](#memory-mode) | Only `compose.memory.yaml` reads these |
 | `WARDEN_*` | see [Warden variables](#warden-variables) | Only `compose.warden.yaml` reads these |
@@ -691,7 +710,7 @@ ones (it has no storage image). For the Memory stack, the same `PEPPERX_SERVER_I
 `build-all.sh` and `build-all.bat` (and `build-server.*`, `build-storage.*`, `build-dashboard.*`, `build-warden.*`, and
 `build-warden-dashboard.*`) in the repository root build multi-architecture images (`linux/amd64`,
 `linux/arm64/v8`) on Docker Build Cloud and push them to Docker Hub; they take the version tag as their argument
-(`./build-all.sh v0.6.0`).
+(`./build-all.sh v0.7.0`).
 
 To update a local build, run the same `docker build` commands again, then the same `docker compose up -d`:
 compose recreates the containers whose image changed and keeps the volumes. `update.sh` is for registry images

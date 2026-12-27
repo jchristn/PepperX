@@ -51,6 +51,16 @@ namespace PepperX.Warden.Core.Database.Sqlite.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<User?> ReadByIdAsync(string id, CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(id);
+            User? found = await ReadOneAsync(new SqlStatement(SqliteUserQueries.SelectById).With("guid", id), token).ConfigureAwait(false);
+
+            // Some collations ignore case; an ID never does.
+            return found != null && String.Equals(found.Id, id, StringComparison.Ordinal) ? found : null;
+        }
+
+        /// <inheritdoc />
         public async Task<User?> UpdateAsync(User obj, CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(obj);
@@ -80,6 +90,8 @@ namespace PepperX.Warden.Core.Database.Sqlite.Implementations
             batch.Add(new SqlStatement(SqliteUserQueries.Cascade5).With("guid", id).With("tenantguid", tenantId));
             batch.Add(new SqlStatement(SqliteUserQueries.Cascade6).With("guid", id).With("tenantguid", tenantId));
             batch.Add(new SqlStatement(SqliteUserQueries.Cascade7).With("guid", id).With("tenantguid", tenantId));
+            batch.Add(new SqlStatement(SqliteUserQueries.Cascade8).With("guid", id).With("tenantguid", tenantId));
+            batch.Add(new SqlStatement(SqliteUserQueries.Cascade9).With("guid", id).With("tenantguid", tenantId));
             batch.Add(new SqlStatement(SqliteUserQueries.Delete).With("guid", id).With("tenantguid", tenantId));
             batch.Add(SqliteAuthzVersionQueries.IncrementStatement(existing.TenantId));
             await _Database.ExecuteAsync(batch, true, token).ConfigureAwait(false);

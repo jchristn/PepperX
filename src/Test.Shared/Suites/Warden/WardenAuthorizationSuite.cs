@@ -242,10 +242,10 @@ namespace Test.Shared.Suites.Warden
             Expect(OperationScopeMap.ClassifyWebSocket("SnapshotRestore"), ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "WebSocket SnapshotRestore");
             Check.True(OperationScopeMap.ClassifyWebSocket("SnapshotRestore").IsAdminClass, "SnapshotRestore is admin-class, as on REST");
             Expect(OperationScopeMap.ClassifyWebSocket("CloneCreate"), ResourceTypeEnum.Snapshot, OperationTypeEnum.Create, "WebSocket CloneCreate (of the live container)");
-            Expect(OperationScopeMap.CloneFromSnapshot, ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "a clone that names a snapshot");
+            Expect(OperationScopeMap.CloneFromSnapshot, ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "a clone that names a snapshot");
             Expect(OperationScopeMap.ClassifyWebSocket("ContainerLineage"), ResourceTypeEnum.Container, OperationTypeEnum.Read, "WebSocket ContainerLineage");
 
-            // Every MCP tool PepperX lists (docs/MCP_API.md: exactly 50).
+            // Every MCP tool PepperX lists (docs/MCP_API.md: exactly 55).
             string[] tools = new string[]
             {
                 "pepperx_analytics", "pepperx_backup_create", "pepperx_backup_delete", "pepperx_backup_list", "pepperx_backup_read",
@@ -257,12 +257,14 @@ namespace Test.Shared.Suites.Warden
                 "pepperx_object_write", "pepperx_search", "pepperx_stats", "pepperx_transaction",
                 "pepperx_container_set_versioning", "pepperx_container_set_retention", "pepperx_object_versions", "pepperx_object_restore_version",
                 "pepperx_cluster", "pepperx_storage_health", "pepperx_storage_policy_list", "pepperx_storage_job_list",
+                "pepperx_job_cancel", "pepperx_job_get", "pepperx_job_kinds", "pepperx_job_list", "pepperx_job_retry", "pepperx_job_schedule_list", "pepperx_job_schedule_run", "pepperx_job_schedule_update", "pepperx_job_summary", "pepperx_liveness_list",
                 "pepperx_snapshot_create", "pepperx_snapshot_list", "pepperx_snapshot_read", "pepperx_snapshot_object_list", "pepperx_snapshot_object_read",
                 "pepperx_snapshot_delete", "pepperx_snapshot_restore", "pepperx_snapshot_space", "pepperx_snapshot_schedule_list", "pepperx_snapshot_schedule_read",
-                "pepperx_clone_create", "pepperx_clone_read", "pepperx_container_lineage"
+                "pepperx_clone_create", "pepperx_clone_read", "pepperx_container_lineage",
+                "pepperx_file_list", "pepperx_file_stat", "pepperx_file_read", "pepperx_file_write", "pepperx_file_delete", "pepperx_file_delete_read", "pepperx_file_delete_cancel", "pepperx_file_hold_list", "pepperx_file_hold_release", "pepperx_key_renames"
             };
-            Check.Equal(50, tools.Length, "tool count");
-            Check.Equal(50, OperationScopeMap.McpTools.Count, "the map has exactly the 50 tools");
+            Check.Equal(70, tools.Length, "tool count");
+            Check.Equal(70, OperationScopeMap.McpTools.Count, "the map has exactly the 70 tools");
             foreach (string tool in tools) Check.True(OperationScopeMap.ClassifyMcp("tools/call", tool).IsMapped, "MCP tool " + tool);
             Check.False(OperationScopeMap.ClassifyMcp("tools/call", "pepperx_nope").IsMapped, "unknown tool");
             Check.True(OperationScopeMap.ClassifyMcp("initialize", null).IsMapped, "initialize");
@@ -919,7 +921,7 @@ namespace Test.Shared.Suites.Warden
             Check.Equal(t.Id, clone.TenantId, "the clone is a tenant role");
             Check.False(clone.IsBuiltIn || clone.IsProtected, "the clone is a plain custom role");
             EnumerationResult<RolePermissionMap> maps = await f.Identity.Roles.EnumerateMapsAsync(t.Id, clone.Id, new EnumerationQuery()).ConfigureAwait(false);
-            Check.Equal(2L, maps.TotalRecords, "both permissions copied");
+            Check.Equal(3L, maps.TotalRecords, "every permission copied");
             foreach (RolePermissionMap m in maps.Objects)
             {
                 Check.NotNull(await f.Database.Permissions.ReadAsync(t.Id, m.PermissionId).ConfigureAwait(false), "copied into tenant permissions");

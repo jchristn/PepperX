@@ -130,6 +130,27 @@ namespace PepperX.Warden.Server.Settings
             Apply(settings, read, "PEPPERX_WARDEN_SCRIPTING_MAX_DURATION_MS", "Scripting.MaxDurationMs", v => settings.Scripting.MaxDurationMs = ParseInt(v));
             Apply(settings, read, "PEPPERX_WARDEN_SCRIPTING_AUDIT_FUNCTION_SOURCE", "Scripting.AuditFunctionSource", v => settings.Scripting.AuditFunctionSource = ParseBool(v));
             Apply(settings, read, "PEPPERX_WARDEN_SCRIPTING_ALLOW_LOG", "Scripting.AllowLog", v => settings.Scripting.AllowLog = ParseBool(v));
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_ENABLED", "DataPlane.Nfs.Enabled", v => settings.DataPlane.Nfs.Enabled = ParseBool(v));
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_PORT", "DataPlane.Nfs.Port", v => settings.DataPlane.Nfs.Port = ParseInt(v));
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_MOUNT_PORT", "DataPlane.Nfs.MountPort", v => settings.DataPlane.Nfs.MountPort = ParseInt(v));
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_LOCK_MANAGER_PORT", "DataPlane.Nfs.LockManagerPort", v => settings.DataPlane.Nfs.LockManagerPort = ParseInt(v));
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_RPCBIND_PORT", "DataPlane.Nfs.RpcBindPort", v => settings.DataPlane.Nfs.RpcBindPort = ParseInt(v));
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_NSM_PORT", "DataPlane.Nfs.NsmPort", v => settings.DataPlane.Nfs.NsmPort = ParseInt(v));
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_NSM_UDP", "DataPlane.Nfs.EnableNsmUdp", v => settings.DataPlane.Nfs.EnableNsmUdp = ParseBool(v));
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_SERVER_HOSTNAMES", "DataPlane.Nfs.ServerHostnames", v => settings.DataPlane.Nfs.ServerHostnames = new List<string>(v.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_TLS_CERTIFICATE", "DataPlane.Nfs.PemCertificateFile", v => settings.DataPlane.Nfs.PemCertificateFile = v);
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_TLS_KEY", "DataPlane.Nfs.PemPrivateKeyFile", v => settings.DataPlane.Nfs.PemPrivateKeyFile = v);
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_REQUIRE_TLS", "DataPlane.Nfs.RequireTls", v => settings.DataPlane.Nfs.RequireTls = ParseBool(v));
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_CLIENT_CA", "DataPlane.Nfs.ClientCaPemFile", v => settings.DataPlane.Nfs.ClientCaPemFile = v);
+            Apply(settings, read, "PEPPERX_WARDEN_SMB_ENABLED", "DataPlane.Smb.Enabled", v => settings.DataPlane.Smb.Enabled = ParseBool(v));
+            Apply(settings, read, "PEPPERX_WARDEN_SMB_PORT", "DataPlane.Smb.Port", v => settings.DataPlane.Smb.Port = ParseInt(v));
+            Apply(settings, read, "PEPPERX_WARDEN_SMB_MIN_DIALECT", "DataPlane.Smb.MinDialect", v => settings.DataPlane.Smb.MinDialect = v);
+            Apply(settings, read, "PEPPERX_WARDEN_SMB_MAX_DIALECT", "DataPlane.Smb.MaxDialect", v => settings.DataPlane.Smb.MaxDialect = v);
+            Apply(settings, read, "PEPPERX_WARDEN_SMB_PROXY_PROTOCOL", "DataPlane.Smb.ProxyProtocol.Enabled", v => settings.DataPlane.Smb.ProxyProtocol.Enabled = ParseBool(v));
+            Apply(settings, read, "PEPPERX_WARDEN_SMB_TRUSTED_PROXIES", "DataPlane.Smb.ProxyProtocol.TrustedProxies", v => settings.DataPlane.Smb.ProxyProtocol.TrustedProxies = new List<string>(v.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
+            Apply(settings, read, "PEPPERX_WARDEN_SMB_SERVER_HOSTNAMES", "DataPlane.Smb.ServerHostnames", v => settings.DataPlane.Smb.ServerHostnames = new List<string>(v.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
+            Apply(settings, read, "PEPPERX_WARDEN_FILES_ALLOWED_SMB_METHODS", "Files.AllowedSmbMethods", v => settings.Files.AllowedSmbMethods = ParseSmbMethods(v));
+            Apply(settings, read, "PEPPERX_WARDEN_FILES_ALLOWED_NFS_METHODS", "Files.AllowedNfsMethods", v => settings.Files.AllowedNfsMethods = ParseNfsMethods(v));
             string? bootstrapPassword = read("PEPPERX_WARDEN_BOOTSTRAP_PASSWORD");
             if (bootstrapPassword != null && bootstrapPassword.Length == 0)
             {
@@ -186,6 +207,44 @@ namespace PepperX.Warden.Server.Settings
             }
 
             return warnings;
+        }
+
+        /// <summary>
+        /// Check the NFS and SMB listeners: no port of another enabled listener, usable PROXY protocol settings, and a
+        /// certificate where TLS is required. Warden does not start with such settings, so saving them is refused too.
+        /// </summary>
+        /// <param name="settings">Settings.</param>
+        /// <returns>What is wrong, by the field that has to change; null when nothing is.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="settings"/> is null.</exception>
+        public static SettingsFieldError? FileListenerProblem(WardenSettings settings)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+            DataPlaneSettings plane = settings.DataPlane;
+            List<KeyValuePair<string, int>> others = new List<KeyValuePair<string, int>>();
+            others.Add(new KeyValuePair<string, int>("Management.Port", settings.Management.Port));
+            if (plane.Rest.Enabled) others.Add(new KeyValuePair<string, int>("DataPlane.Rest.Port", plane.Rest.Port));
+            if (plane.S3.Enabled) others.Add(new KeyValuePair<string, int>("DataPlane.S3.Port", plane.S3.Port));
+            if (plane.Websockets.Enabled) others.Add(new KeyValuePair<string, int>("DataPlane.Websockets.Port", plane.Websockets.Port));
+            if (plane.McpHttp.Enabled) others.Add(new KeyValuePair<string, int>("DataPlane.McpHttp.Port", plane.McpHttp.Port));
+            if (plane.McpTcp.Enabled) others.Add(new KeyValuePair<string, int>("DataPlane.McpTcp.Port", plane.McpTcp.Port));
+            if (plane.Resp.Enabled) others.Add(new KeyValuePair<string, int>("DataPlane.Resp.Port", plane.Resp.Port));
+            List<KeyValuePair<string, int>> files = plane.Nfs.ListenerPorts();
+            if (plane.Smb.Enabled) files.Add(new KeyValuePair<string, int>("DataPlane.Smb.Port", plane.Smb.Port));
+            foreach (KeyValuePair<string, int> file in files)
+            {
+                foreach (KeyValuePair<string, int> other in others)
+                {
+                    if (file.Value == other.Value) return new SettingsFieldError(file.Key, file.Key + " " + file.Value + " is already used by " + other.Key + ". Choose another port for one of them.");
+                }
+
+                others.Add(file);
+            }
+
+            string? error;
+            if (plane.Nfs.Enabled && plane.Nfs.RequireTls && !plane.Nfs.TlsConfigured) return new SettingsFieldError("DataPlane.Nfs.RequireTls", "DataPlane.Nfs.RequireTls needs DataPlane.Nfs.PemCertificateFile.");
+            if (plane.Nfs.Enabled && !plane.Nfs.ProxyProtocol.Validate("DataPlane.Nfs.ProxyProtocol", out error)) return new SettingsFieldError("DataPlane.Nfs.ProxyProtocol.TrustedProxies", error!);
+            if (plane.Smb.Enabled && !plane.Smb.ProxyProtocol.Validate("DataPlane.Smb.ProxyProtocol", out error)) return new SettingsFieldError("DataPlane.Smb.ProxyProtocol.TrustedProxies", error!);
+            return null;
         }
 
         /// <summary>
@@ -298,6 +357,34 @@ namespace PepperX.Warden.Server.Settings
             int parsed;
             if (!Int32.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed)) throw new ArgumentException("must be a whole number");
             return parsed;
+        }
+
+        private static List<NfsAuthMethodEnum> ParseNfsMethods(string value)
+        {
+            List<NfsAuthMethodEnum> methods = new List<NfsAuthMethodEnum>();
+            foreach (string part in value.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                NfsAuthMethodEnum method;
+                if (String.Equals(part, "none", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!Enum.TryParse(part, true, out method) || !Enum.IsDefined(method)) throw new ArgumentException("must list Tls, Kerberos, or none");
+                if (!methods.Contains(method)) methods.Add(method);
+            }
+
+            return methods;
+        }
+
+        private static List<SmbAuthMethodEnum> ParseSmbMethods(string value)
+        {
+            List<SmbAuthMethodEnum> methods = new List<SmbAuthMethodEnum>();
+            foreach (string part in value.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                SmbAuthMethodEnum method;
+                if (String.Equals(part, "none", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!Enum.TryParse(part, true, out method) || !Enum.IsDefined(method)) throw new ArgumentException("must list AccessKey, Password, Kerberos, or none");
+                if (!methods.Contains(method)) methods.Add(method);
+            }
+
+            return methods;
         }
 
         private static bool ParseBool(string value)

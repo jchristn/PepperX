@@ -52,6 +52,7 @@ namespace PepperX.Core.Services
         // row delete checks every table that references extents, and one transaction takes the locks for that once.
         private const int _MaxBatch = 64;
         private const int _MaxRunners = 2;
+        private const int _MarkBatch = 100;
         private readonly Queue<KeyValuePair<string, TaskCompletionSource<ExtentReclaimResult>>> _Waiting = new Queue<KeyValuePair<string, TaskCompletionSource<ExtentReclaimResult>>>();
         private int _Runners = 0;
 
@@ -190,21 +191,47 @@ namespace PepperX.Core.Services
         /// <param name="extentIds">Extent identifiers.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
-        internal async Task MarkForBackupsOnlyAsync(IReadOnlyCollection<string> extentIds, CancellationToken token)
+        internal Task MarkForBackupsOnlyAsync(IReadOnlyCollection<string> extentIds, CancellationToken token)
         {
-            if (extentIds.Count == 0 || _Db.Backups == null) return;
+            return MarkAsync(extentIds, false, token);
+        }
+
+        /// <summary>
+        /// Settle the replaced files of a container whose manifest records were just written. While a record of what replaced a file is
+        /// queued, the file is kept without a mark. Now it is destroyed when nothing references it, and marked, unless it is, when
+        /// something does.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task SettleReplacedAsync(string containerId, CancellationToken token)
+        {
+            if (_Db.Backups == null) return;
+            List<string> retained;
             try
             {
-                await _Db.Backups.MarkForBackupsOnlyAsync(extentIds, async (row, ct) =>
-                {
-                    if (!OwnsFile(row)) return;
-                    ExtentExpiryRecord record = new ExtentExpiryRecord { ExtentId = row.Id, ExpiresUtc = DateTime.UtcNow, UpdatedUtc = DateTime.UtcNow };
-                    await _Storage.For(row).WriteExpiryRecordAsync(row.StorageLocation, record, ct).ConfigureAwait(false);
-                }, token).ConfigureAwait(false);
+                retained = await _Db.Backups.EndManifestWaitsAsync(containerId, token).ConfigureAwait(false);
             }
             catch (Exception ex) when (!(ex is OperationCanceledException))
             {
-                _Logging?.Debug(_Header + "could not mark " + extentIds.Count + " retained extent(s): " + ex.Message);
+                _Logging?.Debug(_Header + "could not end the waits of container " + containerId + ": " + ex.Message);
+                return;
+            }
+            // The rows are locked while their files are marked, so a few at a time.
+            for (int at = 0; at < retained.Count; at += _MarkBatch)
+            {
+                List<string> batch = retained.GetRange(at, Math.Min(_MarkBatch, retained.Count - at));
+                try
+                {
+                    IReadOnlyList<Extent> released = await _Db.Backups.ReleaseRetainedAsync(batch, token).ConfigureAwait(false);
+                    foreach (Extent row in released) batch.Remove(row.Id);
+                    if (released.Count > 0) await ReclaimBatchAsync(_Db.Backups, released, token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!(ex is OperationCanceledException))
+                {
+                    _Logging?.Debug(_Header + "could not free replaced extents, the janitor will retry: " + ex.Message);
+                }
+                await MarkAsync(batch, true, token).ConfigureAwait(false);
             }
         }
 
@@ -229,6 +256,29 @@ namespace PepperX.Core.Services
         #endregion
 
         #region Private-Methods
+
+        private async Task MarkAsync(IReadOnlyCollection<string> extentIds, bool unlessMarked, CancellationToken token)
+        {
+            if (extentIds.Count == 0 || _Db.Backups == null) return;
+            try
+            {
+                await _Db.Backups.MarkForBackupsOnlyAsync(extentIds, async (row, ct) =>
+                {
+                    if (!OwnsFile(row)) return;
+                    if (unlessMarked)
+                    {
+                        ExtentExpiryRecord? had = await _Storage.For(row).ReadExpiryRecordAsync(row.StorageLocation, ct).ConfigureAwait(false);
+                        if (had != null && had.ExpiresUtc <= DateTime.UtcNow) return;
+                    }
+                    ExtentExpiryRecord record = new ExtentExpiryRecord { ExtentId = row.Id, ExpiresUtc = DateTime.UtcNow, UpdatedUtc = DateTime.UtcNow };
+                    await _Storage.For(row).WriteExpiryRecordAsync(row.StorageLocation, record, ct).ConfigureAwait(false);
+                }, token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException))
+            {
+                _Logging?.Debug(_Header + "could not mark " + extentIds.Count + " retained extent(s): " + ex.Message);
+            }
+        }
 
         private Task<ExtentReclaimResult> ReclaimTogetherAsync(IBackupMethods backups, string id)
         {

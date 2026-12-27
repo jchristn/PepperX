@@ -211,11 +211,12 @@ namespace PepperX.Core.Database.Postgresql
             return RunAsync(context, Array.Empty<string>(), async s =>
             {
                 KeyScanResult result = new KeyScanResult();
-                if (request.Cursor > UInt32.MaxValue) return result;
+                if (request.Cursor > Int64.MaxValue) return result;
 
+                // FP3.7: the cursor is an entry ID, which a rename does not change.
                 int count = (int)Math.Clamp(request.Count, 1, 100000);
                 List<ScannedKey> page = new List<ScannedKey>();
-                await using (NpgsqlCommand cmd = s.Command(EngineQueries.ScanKeys))
+                await using (NpgsqlCommand cmd = s.Command(EngineQueries.ScanEntries))
                 {
                     cmd.Parameters.AddWithValue("cid", context.Container.Id);
                     cmd.Parameters.AddWithValue("from", (long)request.Cursor);
@@ -223,34 +224,18 @@ namespace PepperX.Core.Database.Postgresql
                     s.AddNow(cmd);
                     await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                     {
-                        while (await reader.ReadAsync(token).ConfigureAwait(false)) page.Add(new ScannedKey(PostgresqlKeys.Read(reader, 0), (ValueTypeEnum)reader.GetInt16(1), reader.GetInt64(2)));
+                        while (await reader.ReadAsync(token).ConfigureAwait(false))
+                        {
+                            if (reader.IsDBNull(0)) continue;
+                            page.Add(new ScannedKey(PostgresqlKeys.Read(reader, 0), (ValueTypeEnum)reader.GetInt16(1), reader.GetInt64(2)));
+                        }
                     }
                 }
 
                 if (page.Count >= count)
                 {
-                    // Finish the last hash bucket so a cursor never splits keys that share a hash.
                     long last = page[page.Count - 1].Hash;
-                    HashSet<string> have = new HashSet<string>(StringComparer.Ordinal);
-                    foreach (ScannedKey k in page)
-                    {
-                        if (k.Hash == last) have.Add(k.Key);
-                    }
-                    await using (NpgsqlCommand cmd = s.Command(EngineQueries.ScanKeysAtHash))
-                    {
-                        cmd.Parameters.AddWithValue("cid", context.Container.Id);
-                        cmd.Parameters.AddWithValue("h", last);
-                        s.AddNow(cmd);
-                        await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-                        {
-                            while (await reader.ReadAsync(token).ConfigureAwait(false))
-                            {
-                                string k = PostgresqlKeys.Read(reader, 0);
-                                if (have.Add(k)) page.Add(new ScannedKey(k, (ValueTypeEnum)reader.GetInt16(1), last));
-                            }
-                        }
-                    }
-                    result.NextCursor = last >= UInt32.MaxValue ? 0 : (ulong)(last + 1);
+                    result.NextCursor = last >= Int64.MaxValue ? 0 : (ulong)(last + 1);
                 }
 
                 foreach (ScannedKey k in page)
@@ -271,6 +256,8 @@ namespace PepperX.Core.Database.Postgresql
                 KeyListResult result = new KeyListResult();
                 bool all = request.Pattern.Length == 1 && request.Pattern[0] == (byte)'*';
                 byte[]? after = null;
+                // F25: KEYS reads stored keys in order; a move's rename job runs to the end first.
+                await PostgresqlRenameCatchUp.EnsureAsync(s.Connection, s.Transaction, context.Container.Id, null, null, token).ConfigureAwait(false);
                 while (true)
                 {
                     int read = 0;
@@ -306,6 +293,7 @@ namespace PepperX.Core.Database.Postgresql
             return RunAsync(context, Array.Empty<string>(), async s =>
             {
                 long from = Random.Shared.NextInt64(0, (long)UInt32.MaxValue + 1);
+                await PostgresqlRenameCatchUp.EnsureAsync(s.Connection, s.Transaction, context.Container.Id, null, null, token).ConfigureAwait(false);
                 string? key = await FirstScanKeyAsync(s, context.Container, from, token).ConfigureAwait(false);
                 if (key == null && from > 0) key = await FirstScanKeyAsync(s, context.Container, 0, token).ConfigureAwait(false);
                 return new KeyRandomResult { Key = key };
@@ -477,8 +465,10 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
-        /// Move a value to another key (and container): structured values re-key their row (members stay); strings
-        /// are rewritten under the new key so the extent file's header names it (rehydration reads the header).
+        /// Move a value to another key (and container): structured values re-key their row (members stay), and so do strings that
+        /// stay in their container (the object keeps its ID, its content, and the clients that have it open; a rename record tells a
+        /// rebuild the new key). Other strings are rewritten under the new key: into another container, in a versioned container
+        /// (the source key keeps its versions), and one this transaction wrote.
         /// Any destination value is replaced. Publishes <c>Deleted</c> for the source and <c>Written</c> or
         /// <c>Modified</c> for the destination, named <c>rename_from</c> and <c>rename_to</c> (<c>move_from</c> and
         /// <c>move_to</c> for <c>MOVE</c>).
@@ -490,12 +480,19 @@ namespace PepperX.Core.Database.Postgresql
             s.EnsureKeyLength(destinationKey);
             if (source.ValueType == ValueTypeEnum.String)
             {
+                if (String.Equals(from.Id, to.Id, StringComparison.Ordinal) && !s.IsStaged(source)
+                    && !await s.IsVersionedAsync(from, token).ConfigureAwait(false))
+                {
+                    await s.MoveStringAsync(from, source, destinationKey, destination, fromCommand, toCommand, token).ConfigureAwait(false);
+                    return;
+                }
                 byte[] payload = await s.ReadStringAsync(from, source, token).ConfigureAwait(false);
                 await s.DeleteAsync(from, source, true, fromCommand, token).ConfigureAwait(false);
                 await s.WriteStringAsync(to, destinationKey, payload, source.ExpiresUtc, source, source.EncodingHint, toCommand, token).ConfigureAwait(false);
                 return;
             }
 
+            await s.RequireShareAsync(source, FileShareAccessEnum.Delete, token).ConfigureAwait(false);
             long version = source.Version + 1;
             bool fromVersioned = await s.IsVersionedAsync(from, token).ConfigureAwait(false);
             bool toVersioned = await s.IsVersionedAsync(to, token).ConfigureAwait(false);
@@ -510,6 +507,7 @@ namespace PepperX.Core.Database.Postgresql
             {
                 version = Math.Max(version, destination.Version + 1);
                 await s.DeleteAsync(to, destination, false, token).ConfigureAwait(false);
+                await s.ReleaseLinkNameAsync(to, destination, token).ConfigureAwait(false);
             }
             else
             {
@@ -621,7 +619,7 @@ namespace PepperX.Core.Database.Postgresql
             string writer = String.Empty;
             NpgsqlTid first = default;
             NpgsqlTid last = default;
-            await s.ExecuteAsync(EngineQueries.InStoredOrder, token).ConfigureAwait(false);
+            await s.ExecuteAsync(EngineQueries.InStoredOrder + EngineQueries.EntriesBulkOn, token).ConfigureAwait(false);
             await using (NpgsqlCommand cmd = s.Command(EngineQueries.TombstoneContainer))
             {
                 cmd.CommandTimeout = 0;
@@ -640,7 +638,17 @@ namespace PepperX.Core.Database.Postgresql
                     }
                 }
             }
-            await s.ExecuteAsync(EngineQueries.InAnyOrder, token).ConfigureAwait(false);
+            await s.ExecuteAsync(EngineQueries.InAnyOrder + EngineQueries.EntriesBulkOff, token).ConfigureAwait(false);
+            if (count > 0)
+            {
+                // The tombstoned rows skipped the per-row entry triggers; their names go in one pass (FP3.1).
+                await using (NpgsqlCommand cmd = s.Command(EngineQueries.SweepEntries))
+                {
+                    cmd.CommandTimeout = 0;
+                    cmd.Parameters.AddWithValue("cid", container.Id);
+                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+            }
 
             if (count > 0)
             {
@@ -724,19 +732,19 @@ namespace PepperX.Core.Database.Postgresql
         private async Task FlushVersionedAsync(PostgresqlEngineSession s, DataTypeContainer container, CancellationToken token)
         {
             const int batchSize = 500;
-            string? after = null;
+            long after = 0;
             Cache.Get(container.Id)?.Clear();
             while (true)
             {
                 token.ThrowIfCancellationRequested();
                 List<Extent> batch = new List<Extent>();
-                string sql = "SELECT " + PostgresqlExtentMethods.Columns + " FROM extents WHERE container_id = @cid AND state = 'Active'" +
-                    (after != null ? " AND object_key > @after" : "") + " ORDER BY object_key ASC LIMIT @limit;";
+                string sql = "SELECT " + PostgresqlExtentMethods.CurrentKeyColumns + " FROM extents WHERE container_id = @cid AND state = 'Active' AND object_id > @after " +
+                    "ORDER BY object_id ASC LIMIT @limit;";
                 await using (NpgsqlCommand cmd = s.Command(sql))
                 {
                     cmd.Parameters.AddWithValue("cid", container.Id);
                     cmd.Parameters.AddWithValue("limit", batchSize);
-                    if (after != null) cmd.Parameters.Add(PostgresqlKeys.Param("after", after));
+                    cmd.Parameters.AddWithValue("after", after);
                     await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                     {
                         while (await reader.ReadAsync(token).ConfigureAwait(false)) batch.Add(Converters.ReadExtent(reader));
@@ -745,7 +753,7 @@ namespace PepperX.Core.Database.Postgresql
 
                 foreach (Extent row in batch)
                 {
-                    after = row.Key;
+                    after = row.ObjectId;
                     bool expired = row.ExpiresUtc.HasValue && row.ExpiresUtc.Value <= s.Now;
                     bool removed = await s.DeleteAsync(container, row, false, null, token).ConfigureAwait(false);
                     if (removed) s.QueueEvent(expired ? ObjectEventTypeEnum.Expired : ObjectEventTypeEnum.Deleted, container, row, "flushdb");
@@ -771,6 +779,7 @@ namespace PepperX.Core.Database.Postgresql
             // Redis refuses COPY of a vector set or a RedisBloom module type (no copy callback); PepperX copies them with
             // the same SQL a noncurrent version uses. The copy's new extent id has no cached vector graph, so the first
             // VSIM on it rebuilds the graph from the copied rows.
+            s.NoteRead(source);
             Extent copy = await s.CreateAsync(to, destinationKey, source.ValueType, source.ExpiresUtc, false, token).ConfigureAwait(false);
             long count = source.MemberCount;
             long bytes = source.MemberBytes;

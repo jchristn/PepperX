@@ -83,6 +83,14 @@ namespace PepperX.Core.Enums
         /// A clone's copy ended Failed (objects that could not be copied, or the copying node stopped). The clone holds only
         /// part of the snapshot; read its record with <c>GET /v1.0/containers/{clone}/clone</c> for the error, then delete it.
         /// </summary>
-        CloneFailed
+        CloneFailed,
+
+        /// <summary>
+        /// A name moved to another path in its container (archive/FILE_PROTOCOLS_PLAN.md FP3.10): a file, link, or structured value, or a
+        /// folder with everything under it. <see cref="PepperX.Core.Events.ObjectEvent.Key"/> is the new key and
+        /// <see cref="PepperX.Core.Events.ObjectEvent.PreviousKey"/> the old one; a folder's keys end in '/'. One event for a folder,
+        /// not one for each name under it. A rename that replaced a target also publishes <see cref="Deleted"/> for the target.
+        /// </summary>
+        Renamed
     }
 }

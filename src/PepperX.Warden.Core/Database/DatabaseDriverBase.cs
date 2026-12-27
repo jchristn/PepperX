@@ -107,6 +107,11 @@ namespace PepperX.Warden.Core.Database
         public ILeaseMethods Leases { get; protected set; } = null!;
 
         /// <summary>
+        /// Names of Warden's NFS servers on the nodes.
+        /// </summary>
+        public IFileInstanceMethods FileInstances { get; protected set; } = null!;
+
+        /// <summary>
         /// MCP over HTTP session bindings (W10.1).
         /// </summary>
         public IMcpSessionMethods McpSessions { get; protected set; } = null!;
@@ -140,6 +145,26 @@ namespace PepperX.Warden.Core.Database
         /// Which tenant owns each node snapshot and backup (S10 in <c>archive/SNAPSHOTS_AND_CLONES_PLAN.md</c>).
         /// </summary>
         public IOwnershipMethods Ownership { get; protected set; } = null!;
+
+        /// <summary>
+        /// Tenant file-protocol settings (FP9.2b).
+        /// </summary>
+        public ITenantFileProtocolMethods TenantFileProtocols { get; protected set; } = null!;
+
+        /// <summary>
+        /// POSIX id allocation for users and credentials (FP9.3).
+        /// </summary>
+        public IPosixIdMethods PosixIds { get; protected set; } = null!;
+
+        /// <summary>
+        /// Client certificates registered on credentials (FP9.2).
+        /// </summary>
+        public IClientCertificateMethods ClientCertificates { get; protected set; } = null!;
+
+        /// <summary>
+        /// Kerberos realms of tenants and their principal mappings (FP9.2a).
+        /// </summary>
+        public IKerberosRealmMethods KerberosRealms { get; protected set; } = null!;
 
         /// <summary>
         /// Instantiate the driver.

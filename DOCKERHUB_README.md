@@ -16,14 +16,14 @@
 
 | Image | What it is | Ports |
 |---|---|---|
-| [`jchristn77/pepperx-server`](https://hub.docker.com/r/jchristn77/pepperx-server) | A PepperX server, called a controller | REST 8000, S3 8001, WebSockets 8002, MCP 8003 (HTTP) and 8004 (TCP), RESP 6379 |
+| [`jchristn77/pepperx-server`](https://hub.docker.com/r/jchristn77/pepperx-server) | A PepperX server, called a controller | REST 8000, S3 8001, WebSockets 8002, MCP 8003 (HTTP) and 8004 (TCP), RESP 6379; from v0.7.0, when turned on, NFS 2049 (with 20048, 32803, and 111 for NFSv3) and SMB 445 |
 | [`jchristn77/pepperx-storage`](https://hub.docker.com/r/jchristn77/pepperx-storage) | A storage node, which keeps objects on its own disks for several controllers | 8010, internal |
 | [`jchristn77/pepperx-dashboard`](https://hub.docker.com/r/jchristn77/pepperx-dashboard) | The PepperX admin dashboard (React, served by nginx) | 80 |
 
-The current release is **v0.6.0 (alpha)**, which adds container snapshots and clones. Durable objects are kept on storage nodes, as copies
-or erasure coded (from v0.5.0). Stop every Durable controller before the first v0.6.0 controller starts, and read the
+The current release is **v0.7.0 (alpha)**, which adds NFS and SMB: containers can be mounted as network drives, once turned on. Durable objects are kept on storage nodes, as copies
+or erasure coded (from v0.5.0). Stop every Durable controller before the first v0.7.0 controller starts, and read the
 [upgrade notes](https://github.com/jchristn/PepperX/blob/main/CHANGELOG.md) first. The release is covered by
-more than 7,000 backend test cases, by Redis parity scripts run against a real Redis 8.12.1, and by an S3 client
+more than 9,000 backend test cases, by Redis parity scripts run against a real Redis 8.12.1, and by an S3 client
 matrix (the AWS CLI, boto3, the AWS SDK for JavaScript v3, rclone, s3cmd, and the MinIO client), but it has not run in
 production yet. Interfaces, the database schema, and
 the on-disk format may change before 1.0, so pin a tag rather than using `latest`.
@@ -65,6 +65,7 @@ t-digest, time series, and vector sets, with `FT.*` search over hashes and JSON 
 | **Redis RESP** | 6379 | Code that already speaks Redis: every core and Redis 8 type, transactions, pub/sub, blocking commands |
 | **WebSockets** | 8002 | REST-equivalent operations over one connection, plus change notifications |
 | **MCP** | 8003 (HTTP), 8004 (TCP) | Tool access for LLM agents, each tool with a full JSON Schema |
+| **NFS** and **SMB** | 2049, 445 | From v0.7.0, off by default: containers as network drives for Linux, macOS, and Windows ([Files](https://github.com/jchristn/PepperX/blob/main/docs/FILES.md)) |
 
 ---
 
@@ -172,10 +173,10 @@ docker run -d --name pepperx \
   -p 127.0.0.1:8000:8000 -p 127.0.0.1:8001:8001 -p 127.0.0.1:8002:8002 \
   -p 127.0.0.1:8003:8003 -p 127.0.0.1:8004:8004 -p 127.0.0.1:6379:6379 \
   -v "$PWD/memory.json:/app/pepperx.json:ro" \
-  jchristn77/pepperx-server:v0.6.0
+  jchristn77/pepperx-server:v0.7.0
 
 curl http://127.0.0.1:8000/v1.0/api/health
-# {"Status":"Healthy","Product":"PepperX","Version":"0.6.0","Mode":"Memory"}
+# {"Status":"Healthy","Product":"PepperX","Version":"0.7.0","Mode":"Memory"}
 ```
 
 Store an object with labels and tags, read it back, and find it by its metadata:
@@ -213,7 +214,7 @@ curl 'http://127.0.0.1:8000/v1.0/containers/resp0/object?key=session:42'   # Red
 ```bash
 docker run -d --name pepperx-dashboard -p 127.0.0.1:3000:80 \
   -e PEPPERX_SERVER_URL=http://127.0.0.1:8000 \
-  jchristn77/pepperx-dashboard:v0.6.0
+  jchristn77/pepperx-dashboard:v0.7.0
 ```
 
 Open http://127.0.0.1:3000. `PEPPERX_SERVER_URL` is the controller's REST address as your browser sees it. There is no
@@ -233,7 +234,7 @@ docker run -d --name pepperx --network your-network \
   -v "$PWD/pepperx.json:/app/pepperx.json" \
   -v pepperx-storage:/app/data/storage \
   -e PEPPERX_DB_HOSTNAME=postgres -e PEPPERX_DB_USERNAME=pepperx -e PEPPERX_DB_PASSWORD=change-me \
-  jchristn77/pepperx-server:v0.6.0
+  jchristn77/pepperx-server:v0.7.0
 ```
 
 There is one copy of the data, so a lost volume is lost data. To run several controllers, or to survive the loss of a disk, start
@@ -275,6 +276,8 @@ The most common ones. Each overrides the matching value in the settings file.
 | `PEPPERX_MEMORY_MAX_BYTES`, `PEPPERX_MEMORY_EVICTION_POLICY` | Memory mode's limit and eviction policy |
 | `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS` | How often version retention runs, in seconds (default 300) |
 | `PEPPERX_REST_PORT`, `PEPPERX_S3_PORT`, `PEPPERX_WS_PORT`, `PEPPERX_MCP_HTTP_PORT`, `PEPPERX_MCP_TCP_PORT`, `PEPPERX_RESP_PORT` | Listener ports inside the container |
+| `PEPPERX_NFS_ENABLED`, `PEPPERX_SMB_ENABLED` | From v0.7.0: `true` turns NFS or SMB on (default `false`). Publish the ports too |
+| `PEPPERX_SMB_ACCOUNT_KEY` | From v0.7.0: encrypts the stored SMB passwords, 32 bytes in base64, the same on every controller |
 | `PEPPERX_S3_ALLOW_ANONYMOUS`, `PEPPERX_S3_STATIC_ACCESS_KEY`, `PEPPERX_S3_STATIC_SECRET_KEY` | `false` requires every S3 request to be signed with this key pair (default `true`, `pepperx`, `pepperx`). |
 | `PEPPERX_S3_BEHIND_WARDEN` | `true` on a controller whose S3 port only Warden reaches (default `false`). |
 | `PEPPERX_S3_BASE_DOMAINS` | Host names under which S3 requests name the bucket in the host (virtual-hosted style), comma-separated; empty by default, which leaves path-style only |

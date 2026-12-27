@@ -70,6 +70,7 @@ namespace PepperX.Warden.Core.Database.SqlServer
             AuthzVersions = new SqlServerAuthzVersionMethods(this);
             RequestNonces = new SqlServerRequestNonceMethods(this);
             Leases = new SqlServerLeaseMethods(this);
+            FileInstances = new SqlServerFileInstanceMethods(this);
             McpSessions = new SqlServerMcpSessionMethods(this);
             AuditRecords = new SqlServerAuditRecordMethods(this);
             RequestHistory = new SqlServerRequestHistoryMethods(this);
@@ -77,6 +78,10 @@ namespace PepperX.Warden.Core.Database.SqlServer
             ContainerRespIndexes = new SqlServerContainerRespIndexMethods(this);
             ProtectionPolicyPublications = new SqlServerProtectionPolicyPublicationMethods(this);
             Ownership = new SqlServerOwnershipMethods(this);
+            TenantFileProtocols = new SqlServerTenantFileProtocolMethods(this);
+            PosixIds = new SqlServerPosixIdMethods(this);
+            ClientCertificates = new SqlServerClientCertificateMethods(this);
+            KerberosRealms = new SqlServerKerberosRealmMethods(this);
         }
 
         /// <inheritdoc />

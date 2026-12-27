@@ -17,6 +17,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Responses;
     using PepperX.Core.Storage;
     using PepperX.Core.Storage.Format;
+    using PepperX.Core.Storage.Manifest;
     using PepperX.Core.Telemetry;
     using SyslogLogging;
 
@@ -29,7 +30,7 @@ namespace PepperX.Core.Services
     /// with its member rows as of the snapshot, a structured row without a snapshot file is kept (its member
     /// rows are the truth) and marked for a new snapshot, and stale snapshots are reported.
     /// </summary>
-    public sealed class RehydrationService
+    public sealed partial class RehydrationService
     {
         #region Private-Members
 
@@ -40,6 +41,9 @@ namespace PepperX.Core.Services
         private const int _StaleDriftLimit = 100;
         private const int _MaxUnreferencedLocations = 1000;
         private readonly ExtentReclaimer _Reclaimer;
+        private readonly HashSet<string> _AllocatedObjectIds = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _RestoredRows = new HashSet<string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _RecordedKeys = new Dictionary<string, string>(StringComparer.Ordinal);
 
         #endregion
 
@@ -102,9 +106,14 @@ namespace PepperX.Core.Services
                 Dictionary<string, List<RehydrationVersionFile>> versionFiles = new Dictionary<string, List<RehydrationVersionFile>>(StringComparer.Ordinal);
                 Dictionary<string, bool> versioned = new Dictionary<string, bool>(StringComparer.Ordinal);
                 Dictionary<string, List<RehydrationVersionFile>> structuredFiles = new Dictionary<string, List<RehydrationVersionFile>>(StringComparer.Ordinal);
+                Dictionary<string, RehydrationVersionFile> dataFiles = new Dictionary<string, RehydrationVersionFile>(StringComparer.Ordinal);
+                _AllocatedObjectIds.Clear();
+                _RestoredRows.Clear();
+                _RecordedKeys.Clear();
+                if (mutate) await ReadRecordedKeysAsync(report, token).ConfigureAwait(false);
                 foreach (ContainerManifest manifest in manifests)
                 {
-                    await EnsureContainerAsync(manifest.Id, manifest.Name, manifest.Tags, manifest.Cache, manifest.RespDatabaseIndex, manifest.MultipartUploadExpiryDays, manifest.DefaultTtlSeconds, mutate, report, token).ConfigureAwait(false);
+                    await EnsureContainerAsync(manifest.Id, manifest.Name, manifest.Tags, manifest.Cache, manifest.RespDatabaseIndex, manifest.MultipartUploadExpiryDays, manifest.DefaultTtlSeconds, manifest, mutate, report, token).ConfigureAwait(false);
                     if (mutate) await RestoreVersioningAsync(manifest, token).ConfigureAwait(false);
                     if (mutate) await ProtectionRestorer.RestoreAsync(_Db, manifest, report.Drift, token).ConfigureAwait(false);
                     if (!targetCount.ContainsKey(manifest.Id)) { targetCount[manifest.Id] = 0; targetBytes[manifest.Id] = 0; }
@@ -138,6 +147,13 @@ namespace PepperX.Core.Services
                     report.ExtentsDiscovered++;
                     Extent? existing = await _Db.Extents.ReadByIdAsync(header.ExtentId, token).ConfigureAwait(false);
 
+                    // FP1.5: a data extent is no object; only a manifest record places it (after the scan).
+                    if (header.Role == ExtentRoleEnum.Piece)
+                    {
+                        if (existing == null) dataFiles[header.ExtentId] = new RehydrationVersionFile(header, location, null);
+                        continue;
+                    }
+
                     // A file a row names (retained for a backup, a snapshot, an intent, or a deleted value the janitor has
                     // yet to remove) is accounted for, and is not a live object to count.
                     if (existing != null && existing.State != ExtentStateEnum.Active)
@@ -164,7 +180,7 @@ namespace PepperX.Core.Services
                         continue;
                     }
 
-                    await EnsureContainerAsync(header.ContainerId, header.ContainerName, null, null, null, null, null, mutate, report, token).ConfigureAwait(false);
+                    await EnsureContainerAsync(header.ContainerId, header.ContainerName, null, null, null, null, null, null, mutate, report, token).ConfigureAwait(false);
 
                     if (header.ValueType != ValueTypeEnum.String)
                     {
@@ -205,6 +221,7 @@ namespace PepperX.Core.Services
                     {
                         if (mutate)
                         {
+                            ApplyRecordedKey(header, report);
                             Extent rebuilt = BuildExtent(header, location);
                             rebuilt.ExpiresUtc = expiresUtc;
                             try
@@ -213,6 +230,7 @@ namespace PepperX.Core.Services
                                 await _Db.Extents.CreateAsync(rebuilt, token).ConfigureAwait(false);
                                 report.RowsAdded++;
                                 restored[rebuilt.Id] = new RehydrationRestored(header, location, null, header.SizeBytes);
+                                _RestoredRows.Add(rebuilt.Id);
                             }
                             catch (Exception ex) when (ex is not OperationCanceledException)
                             {
@@ -246,6 +264,21 @@ namespace PepperX.Core.Services
                 {
                     token.ThrowIfCancellationRequested();
                     await RehydrateStructuredVersionsAsync(files, report, targetCount, targetBytes, counted, restored, token).ConfigureAwait(false);
+                }
+
+                // FP1.5: inline content, piece lists, and attribute changes come back from the manifest records, over what the
+                // headers said; then object IDs are made unique and the sequence moved past them.
+                ManifestState state = await RestoreManifestsAsync(dataFiles, versioned, mutate, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
+                if (mutate && _Db.Manifests != null) report.ObjectIdsRepaired += await _Db.Manifests.RepairObjectIdsAsync(_AllocatedObjectIds, token).ConfigureAwait(false);
+                await ApplyManifestRenamesAsync(state.Keys.Values, mutate, report, token).ConfigureAwait(false);
+                await ApplyManifestLinksAsync(state.Links.Values, mutate, report, token).ConfigureAwait(false);
+                if (_Db.Manifests != null)
+                {
+                    foreach (Extent linked in await _Db.Manifests.FindMissingLinksAsync(mutate, token).ConfigureAwait(false))
+                    {
+                        report.Drift.Add("Object " + linked.ObjectId + " (" + RedisKeyCodec.Display(linked.Key) + ") had " + linked.Posix!.LinkCount +
+                            " names (hard links) and came back with fewer: the manifests do not have the others. Restore a backup or snapshot to bring them back.");
+                    }
                 }
 
                 // SN8: snapshots come back once the live objects are, so a file a live object has is shared with them
@@ -282,7 +315,7 @@ namespace PepperX.Core.Services
 
         #region Private-Methods
 
-        private async Task EnsureContainerAsync(string containerId, string containerName, Dictionary<string, string>? tags, ContainerCacheSettings? cache, int? respIndex, int? multipartExpiryDays, long? defaultTtlSeconds, bool mutate, RehydrationReport report, CancellationToken token)
+        private async Task EnsureContainerAsync(string containerId, string containerName, Dictionary<string, string>? tags, ContainerCacheSettings? cache, int? respIndex, int? multipartExpiryDays, long? defaultTtlSeconds, ContainerManifest? manifest, bool mutate, RehydrationReport report, CancellationToken token)
         {
             Container? existing = await _Db.Containers.ReadByIdAsync(containerId, token).ConfigureAwait(false);
             if (existing != null)
@@ -313,6 +346,7 @@ namespace PepperX.Core.Services
             if (respIndex.HasValue) container.RespDatabaseIndex = respIndex.Value;
             if (multipartExpiryDays.HasValue) container.MultipartUploadExpiryDays = multipartExpiryDays;
             if (defaultTtlSeconds.HasValue) container.DefaultTtlSeconds = defaultTtlSeconds;
+            manifest?.ApplyFileSettings(container);
             try
             {
                 await _Db.Containers.CreateAsync(container, token).ConfigureAwait(false);
@@ -406,6 +440,7 @@ namespace PepperX.Core.Services
                     await _Db.Extents.CreateAsync(newest, token).ConfigureAwait(false);
                     report.RowsAdded++;
                     counted.Add(newest.Id);
+                    _RestoredRows.Add(newest.Id);
                     AddTarget(targetCount, targetBytes, containerId, newest.SizeBytes);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -644,6 +679,10 @@ namespace PepperX.Core.Services
         {
             SnapshotRegistration registration = await SnapshotService.RegisterFromManifestsAsync(_Db, _Storage, _Logging, token).ConfigureAwait(false);
             report.SnapshotsRestored += registration.Snapshots;
+            report.SnapshotObjectsMissing += registration.ObjectsMissing;
+            report.SnapshotObjectsAdded += registration.ObjectsAdded;
+            report.Drift.AddRange(registration.Missing);
+            if (registration.ObjectsMissing > registration.Missing.Count) report.Drift.Add((registration.ObjectsMissing - registration.Missing.Count) + " more object(s) missing from snapshots not listed; see the log.");
             if (registration.Failed > 0) report.Drift.Add(registration.Failed + " snapshot manifest(s) could not be registered; see the log.");
             if (registration.Extents.Count == 0) return;
 
@@ -676,6 +715,7 @@ namespace PepperX.Core.Services
         private async Task RemoveOrphansAsync(bool mutate, RehydrationReport report, Dictionary<string, long> targetCount, Dictionary<string, long> targetBytes, HashSet<string> counted, CancellationToken token)
         {
             string? continuation = null;
+            string? previous = null;
             while (true)
             {
                 token.ThrowIfCancellationRequested();
@@ -684,6 +724,9 @@ namespace PepperX.Core.Services
 
                 foreach (Extent extent in page.Objects)
                 {
+                    // The names of a hard-linked file follow each other in this order; its row is looked at once.
+                    if (String.Equals(extent.Id, previous, StringComparison.Ordinal)) continue;
+                    previous = extent.Id;
                     if (extent.ValueType != ValueTypeEnum.String)
                     {
                         // A noncurrent structured version (D10, V25) lives in its member rows and has no snapshot of
@@ -699,6 +742,14 @@ namespace PepperX.Core.Services
                             report.Drift.Add("Structured value " + extent.Id + " (" + extent.Key + ") has no snapshot file" + (mutate ? "; marked for a new snapshot." : "."));
                             if (mutate && _Db.StructuredValues != null) await _Db.StructuredValues.MarkSnapshotStaleAsync(extent.Id, token).ConfigureAwait(false);
                         }
+                        continue;
+                    }
+
+                    // FP1.1: inline content lives in the row and a piece list in its data extents (held by reference), so
+                    // neither has a file of its own to miss.
+                    if (extent.ContentForm != ContentFormEnum.Extent)
+                    {
+                        if (extent.State == ExtentStateEnum.Active && counted.Add(extent.Id)) AddTarget(targetCount, targetBytes, extent.ContainerId, extent.SizeBytes);
                         continue;
                     }
 
@@ -753,6 +804,7 @@ namespace PepperX.Core.Services
 
         private Extent BuildExtent(ExtentHeader header, string location)
         {
+            if (header.ObjectId == 0) _AllocatedObjectIds.Add(header.ExtentId);
             return new Extent
             {
                 Id = header.ExtentId,
@@ -777,7 +829,11 @@ namespace PepperX.Core.Services
                 MemberBytes = header.MemberBytes,
                 EncodingHint = header.EncodingHint,
                 // S06: a string's user metadata, content headers, checksum, and part layout travel in its header.
-                Attributes = header.ValueType == ValueTypeEnum.String ? ObjectAttributes.CloneOrNull(header.Attributes) : null
+                Attributes = header.ValueType == ValueTypeEnum.String ? ObjectAttributes.CloneOrNull(header.Attributes) : null,
+                // FP1: the object ID and POSIX attributes the file names (zero and null in a file written before 0.7.0).
+                ObjectId = header.ObjectId,
+                Posix = PosixAttributes.CloneOrNull(header.Posix),
+                PosixExplicit = header.Posix != null
             };
         }
 

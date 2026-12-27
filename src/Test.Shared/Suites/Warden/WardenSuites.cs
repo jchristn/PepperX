@@ -49,6 +49,19 @@ namespace Test.Shared.Suites.Warden
                     WardenRestSuite.Build(),
                     WardenRestEndToEndSuite.Build(),
                     WardenManagementSuite.Build(),
+                    WardenFileProtocolSuite.Build(),
+                    WardenNfsSuite.Build(),
+                    WardenNfsKernelSuite.Build(),
+                    WardenSmbClientsSuite.Build(),
+                    WardenSmbSuite.Build(),
+                    WardenSmbKerberosSuite.Build(),
+                    WardenNfsKerberosSuite.Build(),
+                    WardenSmbStateSuite.Build(),
+                    TestTarget.Retarget(WardenSmbStateSuite.Build(), TestTargetEnum.Memory, WardenSmbStateSuite.MemorySkips),
+                    WardenNfsStateSuite.Build(),
+                    TestTarget.Retarget(WardenNfsStateSuite.Build(), TestTargetEnum.Memory, WardenNfsStateSuite.MemorySkips),
+                    WardenStateBenchSuite.Build(),
+                    WardenFileTelemetrySuite.Build(),
                     WardenMcpSuite.Build(),
                     WardenMcpEndToEndSuite.Build(),
                     WardenProxySuite.Build(),
@@ -64,7 +77,11 @@ namespace Test.Shared.Suites.Warden
                     WardenJsonAmbiguitySuite.Build(),
                     WardenScriptDenialSuite.Build(),
                     WardenVersioningSuite.Build(),
-                    WardenSnapshotSuite.Build()
+                    WardenSnapshotSuite.Build(),
+                    WardenFileBatchSuite.Build(),
+                    TestTarget.Retarget(WardenFileBatchSuite.Build(), TestTargetEnum.Memory),
+                    WardenSnapshotFilesSuite.Build(),
+                    TestTarget.Retarget(WardenSnapshotFilesSuite.Build(), TestTargetEnum.Memory)
                 };
             }
         }

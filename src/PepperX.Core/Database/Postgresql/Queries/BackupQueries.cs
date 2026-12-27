@@ -10,7 +10,10 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// The columns of a backup row.
         /// </summary>
         internal const string Columns =
-            "id, name, container_id, container_name, state, node_id, created_utc, completed_utc, expires_utc, object_count, total_bytes, extent_count, planned_objects, processed_objects, export_location, error, include_versions, last_update_utc";
+            "id, name, container_id, container_name, state, node_id, created_utc, completed_utc, expires_utc, object_count, total_bytes, extent_count, " +
+            "CASE WHEN state = 'Creating' THEN COALESCE((SELECT j.units_total FROM storage_jobs j WHERE j.kind = 'Backup' AND j.purpose_key = backups.id AND j.state IN ('Queued', 'Running', 'Failed') LIMIT 1), planned_objects) ELSE planned_objects END AS planned_objects, " +
+            "CASE WHEN state = 'Creating' THEN COALESCE((SELECT j.units_done FROM storage_jobs j WHERE j.kind = 'Backup' AND j.purpose_key = backups.id AND j.state IN ('Queued', 'Running', 'Failed') LIMIT 1), processed_objects) ELSE processed_objects END AS processed_objects, " +
+            "export_location, error, include_versions, last_update_utc";
 
         /// <summary>
         /// Insert a backup.
@@ -49,21 +52,24 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string CountAfter = "SELECT count(*) FROM backups WHERE (@after::varchar IS NULL OR id < @after) AND (@cname::varchar IS NULL OR container_name = @cname) AND (@cnames::varchar[] IS NULL OR container_name = ANY(@cnames));";
 
         /// <summary>
-        /// Record progress.
-        /// </summary>
-        internal const string Progress = "UPDATE backups SET planned_objects = @planned, processed_objects = @processed, last_update_utc = now() WHERE id = @id;";
-
-        /// <summary>
         /// Mark completed, counting the backup's references.
         /// </summary>
         internal const string Complete =
-            "UPDATE backups SET state = 'Completed', completed_utc = now(), export_location = @loc, object_count = @oc, total_bytes = @tb, processed_objects = @oc, " +
-            "extent_count = (SELECT count(*) FROM backup_extents WHERE backup_id = @id), last_update_utc = now() WHERE id = @id RETURNING " + Columns + ";";
+            "UPDATE backups SET state = 'Completed', completed_utc = now(), export_location = @loc, object_count = @oc, total_bytes = @tb, planned_objects = @oc, processed_objects = @oc, " +
+            "extent_count = (SELECT count(*) FROM backup_extents WHERE backup_id = @id), last_update_utc = now() WHERE id = @id AND state = 'Creating' RETURNING " + Columns + ";";
 
         /// <summary>
         /// Mark failed.
         /// </summary>
-        internal const string Fail = "UPDATE backups SET state = 'Failed', completed_utc = now(), error = @err, last_update_utc = now() WHERE id = @id;";
+        internal const string Fail = "UPDATE backups SET state = 'Failed', completed_utc = now(), error = @err, " +
+            "planned_objects = COALESCE((SELECT j.units_total FROM storage_jobs j WHERE j.kind = 'Backup' AND j.purpose_key = backups.id AND j.state = 'Running'), planned_objects), " +
+            "processed_objects = COALESCE((SELECT j.units_done FROM storage_jobs j WHERE j.kind = 'Backup' AND j.purpose_key = backups.id AND j.state = 'Running'), processed_objects), last_update_utc = now() WHERE id = @id AND state = 'Creating';";
+
+        /// <summary>
+        /// Put a backup that is not complete back to the start of its capture. Parameters: id.
+        /// </summary>
+        internal const string Restart =
+            "UPDATE backups SET state = 'Creating', error = NULL, completed_utc = NULL, last_update_utc = now() WHERE id = @id AND state <> 'Completed';";
 
         /// <summary>
         /// Drop a backup's references, returning the extent ids.
@@ -80,7 +86,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// list is appended by the caller.
         /// </summary>
         internal static readonly string ReleaseRetainedManyReturning =
-            "UPDATE extents e SET state = 'Deleting', last_update_utc = now() WHERE e.id = ANY(@ids) AND e.state = 'Retained' AND NOT " +
+            "UPDATE extents e SET state = 'Deleting', last_update_utc = now() WHERE e.id = ANY(@ids) AND e.state IN ('Retained', 'Piece') AND NOT " +
             ExtentReferenceQueries.Referenced("e.id") + " RETURNING ";
 
         /// <summary>
@@ -160,7 +166,8 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// <summary>
         /// Creating backups unchanged for <c>@age</c> (interval).
         /// </summary>
-        internal const string StaleCreating = "SELECT id FROM backups WHERE state = 'Creating' AND last_update_utc < now() - @age ORDER BY id;";
+        internal const string StaleCreating = "SELECT id FROM backups WHERE state = 'Creating' AND last_update_utc < now() - @age " +
+            "AND NOT EXISTS (SELECT 1 FROM storage_jobs j WHERE j.kind = 'Backup' AND j.purpose_key = backups.id AND j.state IN ('Queued', 'Running', 'Failed')) ORDER BY id;";
 
         /// <summary>
         /// The extent ids a backup references.

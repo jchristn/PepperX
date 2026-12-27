@@ -8,6 +8,7 @@ namespace PepperX.Warden.Core.Services
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
+    using OpenCIFS.Server;
     using PepperX.Core.S3;
     using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Enums;
@@ -30,6 +31,8 @@ namespace PepperX.Warden.Core.Services
         public const string ThrottledMessage = "Too many refused requests; try again later.";
 
         private const string _Unauthorized = "Authentication failed.";
+        private const string _UserIdPrefix = "usr_";
+        private const string _RateLimited = "rate limited";
         private static readonly TimeSpan _TenantCacheTtl = TimeSpan.FromSeconds(30);
         private readonly DatabaseDriverBase _Database;
         private readonly TokenCodec _Tokens;
@@ -606,6 +609,214 @@ namespace PepperX.Warden.Core.Services
         }
 
         /// <summary>
+        /// Authenticate a file-protocol client by the TLS client certificate it presented (FP9.2, F7): the certificate's
+        /// SHA-256 thumbprint must be registered, active, and inside its validity on an active credential whose owner, tenant,
+        /// and account are active. Fills <see cref="RequestContext.Authentication"/> with the credential as the principal and
+        /// sets <see cref="RequestContext.TenantId"/>. A failure is audited (<c>AuthFailure</c>) and never says which check
+        /// failed; a success is audited as a credential use at most once per interval.
+        /// </summary>
+        /// <param name="thumbprint">SHA-256 thumbprint of the presented certificate, lower-case hex.</param>
+        /// <param name="context">Context to fill; its protocol, method, and source address describe the request.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The outcome. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
+        public async Task<AuthenticationOutcome> AuthenticateClientCertificateAsync(string? thumbprint, RequestContext context, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            AuthenticationContext auth = context.Authentication;
+            auth.Scheme = AuthSchemeEnum.ClientCertificate;
+            auth.AttemptedIdentity = Attempted("certificate", thumbprint);
+            AuthenticationOutcome outcome = await ClientCertificatePrincipalAsync(thumbprint, auth, token).ConfigureAwait(false);
+            return Finish(context, outcome);
+        }
+
+        /// <summary>
+        /// Authenticate a file-protocol client by the Kerberos principal of a verified RPCSEC_GSS context (FP9.2a, F7): the
+        /// realm resolution must name an active user of an active tenant and account. Fills
+        /// <see cref="RequestContext.Authentication"/> with the user as the principal and sets
+        /// <see cref="RequestContext.TenantId"/>. Failures, including a refused resolution, are audited (<c>AuthFailure</c>).
+        /// </summary>
+        /// <param name="principal">The client principal as presented, <c>name@REALM</c>, for the audit record.</param>
+        /// <param name="resolution">What the tenant's realm registration made of the principal.</param>
+        /// <param name="context">Context to fill.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The outcome. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="resolution"/> or <paramref name="context"/> is null.</exception>
+        public async Task<AuthenticationOutcome> AuthenticateKerberosAsync(string? principal, KerberosResolution resolution, RequestContext context, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(resolution);
+            ArgumentNullException.ThrowIfNull(context);
+            AuthenticationContext auth = context.Authentication;
+            auth.Scheme = AuthSchemeEnum.Kerberos;
+            auth.AttemptedIdentity = Attempted("principal", principal);
+            AuthenticationOutcome outcome = await KerberosPrincipalAsync(resolution, auth, token).ConfigureAwait(false);
+            return Finish(context, outcome);
+        }
+
+        /// <summary>
+        /// Look up who an SMB client says it is (FP10.2): a user name that starts with <c>usr_</c> is a user signing in with its
+        /// SMB password, and any other name is an access key signing in with its secret. The credential must allow signed
+        /// requests, as NTLMv2 proves the secret without sending it. Nothing is audited or marked as used until the client's
+        /// proof is checked: call <see cref="CompleteSmb"/> or <see cref="FailSmbAsync"/> then.
+        /// </summary>
+        /// <param name="userName">User name from the client.</param>
+        /// <param name="context">Context to fill; its protocol, method, and source address describe the request.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The sign-in. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
+        public async Task<SmbSignIn> BeginNtlmAsync(string? userName, RequestContext context, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            string name = userName ?? String.Empty;
+            SmbSignIn signIn = new SmbSignIn(context);
+            signIn.UserName = name;
+            signIn.Method = name.StartsWith(_UserIdPrefix, StringComparison.Ordinal) ? SmbAuthMethodEnum.Password : SmbAuthMethodEnum.AccessKey;
+            AuthenticationContext auth = context.Authentication;
+            auth.Scheme = signIn.Method == SmbAuthMethodEnum.Password ? AuthSchemeEnum.NtlmSmbPassword : AuthSchemeEnum.NtlmAccessKey;
+            auth.AttemptedIdentity = Attempted(signIn.Method == SmbAuthMethodEnum.Password ? "user" : "access key", name);
+            if (await SmbLimitedAsync(signIn, token).ConfigureAwait(false)) return signIn;
+            AuthenticationOutcome outcome = await NtlmPrincipalAsync(signIn, auth, token).ConfigureAwait(false);
+            if (!outcome.Continue)
+            {
+                signIn.NtHash = null;
+                signIn.Refusal = auth.FailureReason ?? "refused";
+            }
+            else
+            {
+                // The names and scopes are the tenant's, but nobody has proved to be the principal yet.
+                context.TenantId = auth.Tenant?.Id;
+            }
+
+            return signIn;
+        }
+
+        /// <summary>
+        /// Whether sign-ins from the client's address are refused for now, because too many failed.
+        /// </summary>
+        /// <param name="signIn">Sign-in.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when they are; <see cref="SmbSignIn.Refusal"/> then says so.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="signIn"/> is null.</exception>
+        public async Task<bool> SmbLimitedAsync(SmbSignIn signIn, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(signIn);
+            foreach (string key in SmbLimitKeys(signIn))
+            {
+                if (await _Limiter.CheckAsync(key, token).ConfigureAwait(false) == null) continue;
+                signIn.Refusal = _RateLimited;
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Start an SMB sign-in by Kerberos (FP10.2b), after the server verified the client's ticket. Nothing is recorded yet: the caller
+        /// checks the tenant's policy and then calls <see cref="CompleteSmb"/> or <see cref="FailSmbAsync"/>.
+        /// </summary>
+        /// <param name="principal">The client principal, <c>name@REALM</c>.</param>
+        /// <param name="serviceRealm">Realm of the ticket.</param>
+        /// <param name="resolution">What the realm registration made of the principal.</param>
+        /// <param name="context">Request context to fill; <see cref="RequestContext.TenantId"/> is set when the principal is a user.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The sign-in. Never null.</returns>
+        /// <exception cref="ArgumentNullException">An argument is null.</exception>
+        public async Task<SmbSignIn> BeginKerberosAsync(string principal, string serviceRealm, KerberosResolution resolution, RequestContext context, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(principal);
+            ArgumentNullException.ThrowIfNull(serviceRealm);
+            ArgumentNullException.ThrowIfNull(resolution);
+            ArgumentNullException.ThrowIfNull(context);
+            SmbSignIn signIn = new SmbSignIn(context) { Method = SmbAuthMethodEnum.Kerberos, UserName = principal, ServiceRealm = serviceRealm };
+            AuthenticationContext auth = context.Authentication;
+            auth.Scheme = AuthSchemeEnum.Kerberos;
+            auth.AttemptedIdentity = Attempted("principal", principal);
+            if (await SmbLimitedAsync(signIn, token).ConfigureAwait(false)) return signIn;
+            AuthenticationOutcome outcome = await KerberosPrincipalAsync(resolution, auth, token).ConfigureAwait(false);
+            if (outcome.Continue) context.TenantId = auth.Tenant?.Id;
+            else signIn.Refusal = auth.FailureReason ?? "refused";
+            return signIn;
+        }
+
+        /// <summary>
+        /// Whether the user of a completed Kerberos sign-in may still act: the principal still maps to the same user, and the user, the
+        /// tenant, and the account are active.
+        /// </summary>
+        /// <param name="signIn">Completed sign-in.</param>
+        /// <param name="resolution">What the realm registration makes of the principal now.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The principal as it is now, or null when it may not act any more.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="signIn"/> or <paramref name="resolution"/> is null.</exception>
+        public async Task<AuthenticationContext?> RecheckKerberosAsync(SmbSignIn signIn, KerberosResolution resolution, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(signIn);
+            ArgumentNullException.ThrowIfNull(resolution);
+            if (!resolution.Mapped || !String.Equals(resolution.User!.Id, signIn.Context.Authentication.User?.Id, StringComparison.Ordinal)) return null;
+            AuthenticationContext auth = new RequestContext().Authentication;
+            auth.Scheme = AuthSchemeEnum.Kerberos;
+            AuthenticationOutcome outcome = await KerberosPrincipalAsync(resolution, auth, token).ConfigureAwait(false);
+            if (!outcome.Continue) return null;
+            auth.Result = AuthenticationResultEnum.Success;
+            return auth;
+        }
+
+        /// <summary>
+        /// The client proved to be the principal of <see cref="BeginNtlmAsync"/>'s or <see cref="BeginKerberosAsync"/>'s sign-in: mark it authenticated,
+        /// record the use of the credential, and audit it as other schemes do.
+        /// </summary>
+        /// <param name="signIn">Sign-in.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="signIn"/> is null.</exception>
+        /// <exception cref="InvalidOperationException">The lookup refused the sign-in.</exception>
+        public void CompleteSmb(SmbSignIn signIn)
+        {
+            ArgumentNullException.ThrowIfNull(signIn);
+            if (signIn.Refusal != null || (signIn.NtHash == null && signIn.Method != SmbAuthMethodEnum.Kerberos)) throw new InvalidOperationException("The sign-in was refused.");
+            Finish(signIn.Context, new AuthenticationOutcome { Result = AuthenticationResultEnum.Success });
+            Credential? credential = signIn.Context.Authentication.Credential;
+            if (credential != null) _ = TouchQuietlyAsync(credential);
+        }
+
+        /// <summary>
+        /// The sign-in failed: the lookup refused it, a policy did, or the client's proof was wrong. It is audited
+        /// (<c>AuthFailure</c>) and counted against the client's address.
+        /// </summary>
+        /// <param name="signIn">Sign-in.</param>
+        /// <param name="reason">Why, for the audit record; null when the lookup's refusal says it.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="signIn"/> is null.</exception>
+        public async Task FailSmbAsync(SmbSignIn signIn, string? reason, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(signIn);
+            AuthenticationContext auth = signIn.Context.Authentication;
+            AuthenticationResultEnum result = auth.Result == AuthenticationResultEnum.Success || auth.Result == AuthenticationResultEnum.None ? AuthenticationResultEnum.Invalid : auth.Result;
+            Finish(signIn.Context, Fail(auth, 401, result, _Unauthorized, signIn.Refusal ?? reason ?? "wrong password"));
+            if (String.Equals(signIn.Refusal, _RateLimited, StringComparison.Ordinal)) return;
+            foreach (string key in SmbLimitKeys(signIn)) await _Limiter.RecordFailureAsync(key, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Whether the principal of a completed sign-in may still act: it, its owner, its tenant, and its account are active,
+        /// and the secret it signed in with has not been changed. For sessions that outlive a request.
+        /// </summary>
+        /// <param name="signIn">Completed sign-in.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The principal as it is now, or null when it may not act any more.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="signIn"/> is null.</exception>
+        public async Task<AuthenticationContext?> RecheckNtlmAsync(SmbSignIn signIn, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(signIn);
+            SmbSignIn again = new SmbSignIn(new RequestContext()) { Method = signIn.Method, UserName = signIn.UserName };
+            AuthenticationContext auth = again.Context.Authentication;
+            auth.Scheme = signIn.Context.Authentication.Scheme;
+            AuthenticationOutcome outcome = await NtlmPrincipalAsync(again, auth, token).ConfigureAwait(false);
+            again.NtHash = null;
+            if (!outcome.Continue || !String.Equals(again.SecretFingerprint, signIn.SecretFingerprint, StringComparison.Ordinal)) return null;
+            auth.Result = AuthenticationResultEnum.Success;
+            return auth;
+        }
+
+        /// <summary>
         /// Issue a session token (<c>POST /v1.0/token</c>): the request authenticates with <c>x-email</c> and
         /// <c>x-password</c> (users name their tenant with <c>x-tenant-guid</c>, the route, or the host; without one the
         /// email is an administrator's), or with <c>x-access-key</c> and <c>x-secret-key</c> for a credential whose mode is
@@ -886,6 +1097,103 @@ namespace PepperX.Warden.Core.Services
             return new AuthenticationOutcome { Result = AuthenticationResultEnum.Success };
         }
 
+        private async Task<AuthenticationOutcome> ClientCertificatePrincipalAsync(string? thumbprint, AuthenticationContext auth, CancellationToken token)
+        {
+            if (String.IsNullOrEmpty(thumbprint)) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "no client certificate");
+            ClientCertificate? registered = await _Database.ClientCertificates.ReadByThumbprintAsync(thumbprint.ToLowerInvariant(), token).ConfigureAwait(false);
+            if (registered == null) return Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, "certificate not registered");
+            auth.Failed = new FailedTarget { TenantId = registered.TenantId, CredentialId = registered.CredentialId, UserId = registered.UserId };
+            DateTime now = _Clock();
+            if (!registered.Active) return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "certificate disabled");
+            if (now < registered.NotBeforeUtc || now > registered.NotAfterUtc) return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "certificate outside its validity");
+            Credential? credential = await _Database.Credentials.ReadAsync(registered.TenantId, registered.CredentialId, token).ConfigureAwait(false);
+            AuthenticationOutcome outcome = await CredentialPrincipalAsync(credential, auth, token).ConfigureAwait(false);
+            if (outcome.Continue && (registered.LastUsedUtc == null || now - registered.LastUsedUtc.Value >= _Options.TouchInterval))
+            {
+                await _Database.ClientCertificates.TouchAsync(registered.TenantId, registered.Id, now, token).ConfigureAwait(false);
+            }
+
+            return outcome;
+        }
+
+        // The user a Kerberos principal maps to.
+        private async Task<AuthenticationOutcome> KerberosPrincipalAsync(KerberosResolution resolution, AuthenticationContext auth, CancellationToken token)
+        {
+            if (resolution.Refusal != null || resolution.User == null)
+            {
+                if (resolution.Realm != null) auth.Failed = new FailedTarget { TenantId = resolution.Realm.TenantId };
+                return Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, resolution.Refusal ?? "principal maps to no user");
+            }
+
+            auth.Failed = new FailedTarget { TenantId = resolution.User.TenantId, UserId = resolution.User.Id };
+            return await UserPrincipalAsync(resolution.User, auth, token).ConfigureAwait(false);
+        }
+
+        // The principal an SMB user name stands for, and the hash its proof is checked against.
+        private async Task<AuthenticationOutcome> NtlmPrincipalAsync(SmbSignIn signIn, AuthenticationContext auth, CancellationToken token)
+        {
+            if (String.IsNullOrEmpty(signIn.UserName)) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "no user name");
+            if (signIn.Method == SmbAuthMethodEnum.Password)
+            {
+                User? user = await _Database.Users.ReadByIdAsync(signIn.UserName, token).ConfigureAwait(false);
+                if (user == null) return Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, "user not found");
+                auth.Failed = new FailedTarget { TenantId = user.TenantId, UserId = user.Id };
+                signIn.SecretFingerprint = user.SmbPasswordEncrypted;
+                if (String.IsNullOrEmpty(user.SmbPasswordEncrypted)) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "the user has no SMB password");
+                signIn.NtHash = _Credentials.RevealNtHash(user);
+                if (signIn.NtHash == null) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "SMB password does not decrypt");
+                return await UserPrincipalAsync(user, auth, token).ConfigureAwait(false);
+            }
+
+            Credential? credential = await _Database.Credentials.ReadByAccessKeyAsync(signIn.UserName, token).ConfigureAwait(false);
+            if (credential == null) return Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, "unknown access key");
+            auth.Failed = new FailedTarget { TenantId = credential.TenantId, CredentialId = credential.Id, UserId = credential.UserId };
+            signIn.SecretFingerprint = credential.SecretKeyEncrypted;
+            if (credential.AuthMode != AuthModeEnum.SignedRequest && credential.AuthMode != AuthModeEnum.Hybrid) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "credential mode does not allow signatures");
+            string? secret = _Credentials.RevealSecret(credential);
+            if (secret == null) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "secret does not decrypt");
+            signIn.NtHash = OpenCifsServerCredential.ComputeNtHash(secret);
+            return await CredentialPrincipalAsync(credential, auth, token, false).ConfigureAwait(false);
+        }
+
+        private static List<string> SmbLimitKeys(SmbSignIn signIn)
+        {
+            List<string> keys = new List<string>();
+            AddLimitKeys(keys, signIn.Context.SourceIp, signIn.UserName);
+            return keys;
+        }
+
+        private async Task TouchQuietlyAsync(Credential credential)
+        {
+            DateTime now = _Clock();
+            if (credential.LastUsedUtc != null && now - credential.LastUsedUtc.Value < _Options.TouchInterval) return;
+            try
+            {
+                await _Database.Credentials.TouchAsync(credential.TenantId, credential.Id, now, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // The last-used time is informational; the next sign-in writes it.
+            }
+        }
+
+        // The end of a file-protocol authentication: the tenant, telemetry, and the audit record of a failure or a use.
+        private AuthenticationOutcome Finish(RequestContext context, AuthenticationOutcome outcome)
+        {
+            AuthenticationContext auth = context.Authentication;
+            WardenTelemetry.RecordAuthentication(auth.Scheme, outcome.Result);
+            if (!outcome.Continue)
+            {
+                Audit(AuditEventTypeEnum.AuthFailure, context, FailureDescription(auth), outcome.StatusCode);
+                return outcome;
+            }
+
+            auth.Result = AuthenticationResultEnum.Success;
+            context.TenantId = auth.Tenant?.Id;
+            AuditCredentialUse(context);
+            return new AuthenticationOutcome { Result = AuthenticationResultEnum.Success };
+        }
+
         private async Task<AuthenticationOutcome> AdministratorPrincipalAsync(Administrator? admin, AuthenticationContext auth, CancellationToken token)
         {
             if (admin == null) return Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, "administrator not found");
@@ -915,7 +1223,7 @@ namespace PepperX.Warden.Core.Services
             return tenant;
         }
 
-        private async Task<AuthenticationOutcome> CredentialPrincipalAsync(Credential? credential, AuthenticationContext auth, CancellationToken token)
+        private async Task<AuthenticationOutcome> CredentialPrincipalAsync(Credential? credential, AuthenticationContext auth, CancellationToken token, bool touch = true)
         {
             if (credential == null) return Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, "credential not found");
             DateTime now = _Clock();
@@ -929,7 +1237,7 @@ namespace PepperX.Warden.Core.Services
             auth.User = owner;
             auth.PrincipalType = PrincipalTypeEnum.Credential;
             auth.PrincipalId = credential.Id;
-            if (credential.LastUsedUtc == null || now - credential.LastUsedUtc.Value >= _Options.TouchInterval)
+            if (touch && (credential.LastUsedUtc == null || now - credential.LastUsedUtc.Value >= _Options.TouchInterval))
             {
                 await _Database.Credentials.TouchAsync(credential.TenantId, credential.Id, now, token).ConfigureAwait(false);
             }

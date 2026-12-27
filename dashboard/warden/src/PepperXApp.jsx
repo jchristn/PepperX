@@ -23,6 +23,7 @@ import ClusterView from '@views/ClusterView.jsx';
 import ConnectView from '@views/ConnectView.jsx';
 import ContainersView from '@views/ContainersView.jsx';
 import HomeView from '@views/HomeView.jsx';
+import JobsView from '@views/JobsView.jsx';
 import ObjectsView from '@views/ObjectsView.jsx';
 import PoliciesView from '@views/PoliciesView.jsx';
 import QueryView from '@views/QueryView.jsx';
@@ -84,6 +85,7 @@ export default function App() {
           </Route>
           <Route path="cluster" element={<ClusterView />} />
           <Route path="cluster/storage-nodes/:id" element={<StorageNodeView />} />
+          <Route path="jobs" element={<JobsView />} />
           <Route path="storage" element={<SectionLayout section={SECTIONS.storage} />}>
             <Route index element={<Navigate to={tabPath('storage', 'overview')} replace />} />
             <Route path="overview" element={<StorageOverviewView />} />

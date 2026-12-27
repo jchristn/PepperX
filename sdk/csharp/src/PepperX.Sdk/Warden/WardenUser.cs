@@ -55,6 +55,21 @@ namespace PepperX.Sdk.Warden
         public bool Active { get; set; } = false;
 
         /// <summary>
+        /// POSIX uid NFS clients see as the owner of what this user creates, or null until allocated.
+        /// </summary>
+        public long? PosixUid { get; set; } = null;
+
+        /// <summary>
+        /// POSIX gid (the user's own group, equal to its uid, unless an administrator set another), or null until allocated.
+        /// </summary>
+        public long? PosixGid { get; set; } = null;
+
+        /// <summary>
+        /// When the user's SMB password was last set, UTC, or null when it has none. The password is never returned.
+        /// </summary>
+        public DateTime? SmbPasswordSetUtc { get; set; } = null;
+
+        /// <summary>
         /// Creation time, UTC.
         /// </summary>
         public DateTime? CreatedUtc { get; set; } = null;

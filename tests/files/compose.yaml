@@ -1,0 +1,184 @@
+# PepperX nodes for the file protocol harnesses, built from this checkout. run.sh and run.bat start them, run a harness
+# on the same network, and remove them with their volumes. No port is published.
+#
+#   profile durable   node, in Durable mode with its storage node in process, and postgres
+#   profile memory    memory, one node in Memory mode
+#   profile cluster   node-a and node-b on one postgres and three storage nodes, a floating address for each (vip-a, vip-b)
+#                     that leads to the other node when its own does not answer, and two clients (failover/)
+#
+# Every node serves REST without credentials, anonymous S3, NFS, and SMB, so keep them off a shared network.
+
+x-node: &node
+  image: ${PX_FILES_SERVER_IMAGE:-px-files-server:local}
+  build:
+    context: ../..
+    dockerfile: docker/server/Dockerfile
+  healthcheck:
+    test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8000/v1.0/api/health"]
+    interval: 2s
+    timeout: 5s
+    start_period: 60s
+    retries: 5
+
+x-node-environment: &node-environment
+  PEPPERX_S3_ALLOW_ANONYMOUS: "true"
+  PEPPERX_NFS_ENABLED: "true"
+  PEPPERX_NFS_GRACE_PERIOD_SECONDS: "${PX_FILES_GRACE_SECONDS:-90}"
+  PEPPERX_FILES_LOCK_LEASE_SECONDS: "${PX_FILES_LEASE_SECONDS:-90}"
+  # smbtorture expects a server that waits as long as Windows does for a client to give up an oplock (smb2.oplock.batch22a).
+  PEPPERX_FILES_RECALL_TIMEOUT_SECONDS: "35"
+  PEPPERX_SMB_ENABLED: "true"
+  PEPPERX_SMB_ALLOW_GUEST: "true"
+
+x-durable: &durable
+  PEPPERX_DB_HOSTNAME: postgres
+  PEPPERX_DB_USERNAME: pepperx
+  PEPPERX_DB_PASSWORD: pepperx
+  PEPPERX_DB_DATABASE: pepperx
+
+x-cluster: &cluster
+  PEPPERX_STORAGE_SEEDS: storage-1,storage-2,storage-3
+  PEPPERX_STORAGE_CLUSTER_KEY: &cluster-key files-harness-key-not-for-production-use
+  PEPPERX_NFS_PROXY_PROTOCOL: "true"
+  PEPPERX_NFS_TRUSTED_PROXIES: "172.16.0.0/12,192.168.0.0/16,10.0.0.0/8"
+  # The names clients mount by: an NFSv3 client reclaims its locks when it is told that one of them restarted.
+  PEPPERX_NFS_SERVER_HOSTNAMES: "vip-a,vip-b,pin-a"
+
+x-storage: &storage
+  profiles: [cluster]
+  image: ${PX_FILES_STORAGE_IMAGE:-px-files-storage:local}
+  build:
+    context: ../..
+    dockerfile: docker/storage/Dockerfile
+  healthcheck:
+    test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8010/v1.0/api/health"]
+    interval: 2s
+    timeout: 5s
+    start_period: 60s
+    retries: 5
+
+x-proxy: &proxy
+  profiles: [cluster]
+  image: haproxy:3.2-alpine
+  # Ports below 1024 as the image's own user.
+  sysctls:
+    net.ipv4.ip_unprivileged_port_start: 0
+  depends_on:
+    node-a: { condition: service_healthy }
+    node-b: { condition: service_healthy }
+
+services:
+  postgres:
+    profiles: [durable, cluster]
+    image: postgres:17
+    command: ["postgres", "-c", "max_connections=400"]
+    environment:
+      POSTGRES_USER: pepperx
+      POSTGRES_PASSWORD: pepperx
+      POSTGRES_DB: pepperx
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pepperx -d pepperx"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  node:
+    <<: *node
+    profiles: [durable]
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      <<: [*node-environment, *durable]
+
+  memory:
+    <<: *node
+    profiles: [memory]
+    environment:
+      <<: *node-environment
+      PEPPERX_MODE: Memory
+
+  storage-1:
+    <<: *storage
+    environment:
+      PEPPERX_STORAGE_NODE_CLUSTER_KEY: *cluster-key
+      PEPPERX_STORAGE_NODE_VOLUMES: /data/volume1
+      PEPPERX_STORAGE_NODE_HOST: storage-1
+
+  storage-2:
+    <<: *storage
+    environment:
+      PEPPERX_STORAGE_NODE_CLUSTER_KEY: *cluster-key
+      PEPPERX_STORAGE_NODE_VOLUMES: /data/volume1
+      PEPPERX_STORAGE_NODE_HOST: storage-2
+
+  storage-3:
+    <<: *storage
+    environment:
+      PEPPERX_STORAGE_NODE_CLUSTER_KEY: *cluster-key
+      PEPPERX_STORAGE_NODE_VOLUMES: /data/volume1
+      PEPPERX_STORAGE_NODE_HOST: storage-3
+
+  node-a:
+    <<: *node
+    profiles: [cluster]
+    depends_on:
+      postgres: { condition: service_healthy }
+      storage-1: { condition: service_healthy }
+      storage-2: { condition: service_healthy }
+      storage-3: { condition: service_healthy }
+    environment:
+      <<: [*node-environment, *durable, *cluster]
+      PEPPERX_NODE_ID: node-a
+
+  node-b:
+    <<: *node
+    profiles: [cluster]
+    depends_on:
+      postgres: { condition: service_healthy }
+      storage-1: { condition: service_healthy }
+      storage-2: { condition: service_healthy }
+      storage-3: { condition: service_healthy }
+      node-a: { condition: service_healthy }
+    environment:
+      <<: [*node-environment, *durable, *cluster]
+      PEPPERX_NODE_ID: node-b
+
+  vip-a:
+    <<: *proxy
+    environment:
+      FIRST: node-a
+      SECOND: node-b
+      NFS_FALL: ${PX_FILES_NFS_FALL:-25}
+    volumes:
+      - ./failover/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+
+  vip-b:
+    <<: *proxy
+    environment:
+      FIRST: node-b
+      SECOND: node-a
+      NFS_FALL: ${PX_FILES_NFS_FALL:-25}
+    volumes:
+      - ./failover/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+
+  pin-a:
+    <<: *proxy
+    environment:
+      FIRST: node-a
+    volumes:
+      - ./failover/haproxy-pinned.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+
+  client-1: &client
+    profiles: [cluster]
+    image: ${PX_FILES_CLIENT_IMAGE:-px-files-failover-client:local}
+    build: ./failover
+    privileged: true
+    init: true
+    # NFS clients are told apart by host name.
+    hostname: client-1
+    volumes:
+      - ${PX_FILES_RESULTS:-./failover-results}:/results
+
+  client-2:
+    <<: *client
+    hostname: client-2

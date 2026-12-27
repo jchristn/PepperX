@@ -28,7 +28,7 @@ namespace PepperX.Core.Database.Memory.Implementations
     /// through disk storage in Durable mode. Copied bytes count against <c>MaxMemoryBytes</c>; a capture that does not fit fails
     /// instead of evicting. Everything here is lost when the process stops.
     /// </summary>
-    public sealed class MemorySnapshotMethods : ISnapshotMethods
+    public sealed partial class MemorySnapshotMethods : ISnapshotMethods
     {
         #region Public-Members
 
@@ -194,6 +194,9 @@ namespace PepperX.Core.Database.Memory.Implementations
             MemoryContainer container = _Store.GetContainer(snapshot.ContainerId) ?? throw new ContainerNotFoundException(snapshot.ContainerName);
             SnapshotCaptureResult result = new SnapshotCaptureResult();
             List<Copied> copies = new List<Copied>();
+            long rootObjectId = 0;
+            FsRootAttributes? root = null;
+            List<KeyValuePair<long, string>> implicitFolders;
 
             long started = Stopwatch.GetTimestamp();
             if (!await container.Gate.EnterWriteAsync(TimeSpan.FromMilliseconds(Math.Max(1, maxStallMs)), token).ConfigureAwait(false))
@@ -204,6 +207,9 @@ namespace PepperX.Core.Database.Memory.Implementations
             try
             {
                 result.AsOfUtc = DateTime.UtcNow;
+                rootObjectId = container.RootObjectId;
+                root = container.ReadRootAttributes();
+                implicitFolders = container.SnapshotFolders();
                 long nowMs = MemoryEntry.ToUnixMs(result.AsOfUtc);
                 Dictionary<string, MemoryEntry> live = new Dictionary<string, MemoryEntry>(StringComparer.Ordinal);
                 foreach (MemoryEntry entry in container.SnapshotEntries())
@@ -244,6 +250,18 @@ namespace PepperX.Core.Database.Memory.Implementations
                     {
                         Copied? copied = CopyEntry(snapshot, current, ExtentStateEnum.Active, seq + 1, result.Warnings);
                         if (copied == null) continue;
+                        if (container.HasLinks)
+                        {
+                            // FP4.9: each name of a linked file is an entry of its own; it records the others.
+                            List<string>? names;
+                            lock (container.SyncRoot) names = container.LinkedNamesLocked(key) is List<string> linked ? new List<string>(linked) : null;
+                            if (names != null)
+                            {
+                                names.Remove(key);
+                                names.Sort(StringComparer.Ordinal);
+                                copied.Record.Links = names;
+                            }
+                        }
                         copies.Add(copied);
                         result.ObjectCount++;
                         result.TotalBytes += copied.Record.SizeBytes;
@@ -263,11 +281,19 @@ namespace PepperX.Core.Database.Memory.Implementations
             {
                 if (c.Stored != null) bytes += c.Stored.AccountedBytes;
             }
-            if (bytes > 0 && !_Store.Accountant.TryReserve(bytes, _Store.MaxMemoryBytes))
+            // Inline content counts as a copy; pieces are shared with the files and count only once nobody else pays for them.
+            MemorySnapshotContent content = new MemorySnapshotContent();
+            foreach (Copied c in copies) content.Add(c.Record);
+            bytes += content.InlineBytes;
+            long unpaid = MemoryStore.UnchargedBytes(content.Payloads);
+            if (bytes + unpaid > 0 && !_Store.Accountant.TryReserve(bytes + unpaid, _Store.MaxMemoryBytes))
             {
                 throw new InsufficientStorageException("A snapshot of container '" + snapshot.ContainerName + "' needs " + bytes.ToString(CultureInfo.InvariantCulture)
                     + " bytes, more than MaxMemoryBytes leaves free; snapshots never evict. Delete snapshots or raise the limit.");
             }
+
+            _Store.Accountant.Release(unpaid);
+            content.Hold(_Store);
 
             List<BackupObjectRecord> entries = new List<BackupObjectRecord>(copies.Count);
             List<string> locations = new List<string>();
@@ -288,12 +314,18 @@ namespace PepperX.Core.Database.Memory.Implementations
                 if (_Snapshots.TryGetValue(snapshot.Id, out Held? held) && held.Model.State == SnapshotStateEnum.Capturing)
                 {
                     held.SetEntries(entries, locations, bytes);
+                    held.Folders = FoldersOf(rootObjectId, entries);
+                    // A folder that exists only through the names under it has no entry, but may have an ID by which it is asked for.
+                    foreach (KeyValuePair<long, string> folder in implicitFolders) held.Folders.TryAdd(folder.Key, folder.Value);
+                    held.Root = root;
+                    held.Content = content;
                     kept = true;
                 }
             }
             if (!kept)
             {
                 foreach (string location in locations) _Store.RemovePayloadRecord(location);
+                content.Release(_Store);
             }
             if (sink != null) await sink.OnProgressAsync(copies.Count, copies.Count, token).ConfigureAwait(false);
             return result;
@@ -353,6 +385,7 @@ namespace PepperX.Core.Database.Memory.Implementations
         public Task<IReadOnlyList<Extent>> FailAsync(string id, string error, CancellationToken token = default)
         {
             List<string> drop;
+            MemorySnapshotContent? kept;
             lock (_Sync)
             {
                 if (!_Snapshots.TryGetValue(id, out Held? held) || (held.Model.State != SnapshotStateEnum.Capturing && held.Model.State != SnapshotStateEnum.Failed))
@@ -361,9 +394,11 @@ namespace PepperX.Core.Database.Memory.Implementations
                 held.Model.Error = error;
                 held.Model.CompletedUtc = DateTime.UtcNow;
                 held.Model.LastUpdateUtc = DateTime.UtcNow;
+                kept = held.Content;
                 drop = held.ClearEntries();
             }
             foreach (string location in drop) _Store.RemovePayloadRecord(location);
+            kept?.Release(_Store);
             return Task.FromResult<IReadOnlyList<Extent>>(Array.Empty<Extent>());
         }
 
@@ -371,12 +406,15 @@ namespace PepperX.Core.Database.Memory.Implementations
         public Task<IReadOnlyList<Extent>?> DeleteAsync(string id, CancellationToken token = default)
         {
             List<string> drop;
+            MemorySnapshotContent? kept;
             lock (_Sync)
             {
                 if (!_Snapshots.Remove(id, out Held? held)) return Task.FromResult<IReadOnlyList<Extent>?>(null);
+                kept = held.Content;
                 drop = held.ClearEntries();
             }
             foreach (string location in drop) _Store.RemovePayloadRecord(location);
+            kept?.Release(_Store);
             return Task.FromResult<IReadOnlyList<Extent>?>(Array.Empty<Extent>());
         }
 
@@ -704,15 +742,15 @@ namespace PepperX.Core.Database.Memory.Implementations
         }
 
         /// <inheritdoc />
-        public Task<bool> ClaimScheduleRunAsync(string id, DateTime expectedNextRunUtc, DateTime? nextRunUtc, CancellationToken token = default)
+        public Task<ReleasedDelete?> ClaimScheduleRunAsync(string id, DateTime expectedNextRunUtc, DateTime? nextRunUtc, JobCreate job, CancellationToken token = default)
         {
             lock (_Sync)
             {
-                if (!_Schedules.TryGetValue(id, out SnapshotSchedule? s) || s.NextRunUtc != expectedNextRunUtc) return Task.FromResult(false);
+                if (!_Schedules.TryGetValue(id, out SnapshotSchedule? s) || s.NextRunUtc != expectedNextRunUtc) return Task.FromResult<ReleasedDelete?>(null);
                 s.NextRunUtc = nextRunUtc;
                 s.LastRunUtc = DateTime.UtcNow;
                 s.LastUpdateUtc = DateTime.UtcNow;
-                return Task.FromResult(true);
+                return Task.FromResult<ReleasedDelete?>(new ReleasedDelete(Array.Empty<Extent>(), null));
             }
         }
 
@@ -749,6 +787,21 @@ namespace PepperX.Core.Database.Memory.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<JobCreateResult?> CreateCloneAsync(CloneRecord clone, JobCreate job, CancellationToken token = default)
+        {
+            await CreateCloneAsync(clone, token).ConfigureAwait(false);
+            return null;
+        }
+
+        /// <inheritdoc />
+        public async Task<ReleasedDelete?> DeleteAsync(string id, JobCreate job, CancellationToken token = default)
+        {
+            // Memory mode keeps no manifest, and the payloads went with the entries: nothing is left for a job.
+            IReadOnlyList<Extent>? released = await DeleteAsync(id, token).ConfigureAwait(false);
+            return released == null ? null : new ReleasedDelete(released, null);
+        }
+
+        /// <inheritdoc />
         public Task<CloneRecord?> ReadCloneAsync(string containerId, CancellationToken token = default)
         {
             lock (_Sync)
@@ -763,7 +816,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             if (clone == null) throw new ArgumentNullException(nameof(clone));
             lock (_Sync)
             {
-                if (_Clones.TryGetValue(clone.ContainerId, out CloneRecord? c))
+                if (_Clones.TryGetValue(clone.ContainerId, out CloneRecord? c) && c.State == CloneStateEnum.Copying)
                 {
                     c.State = clone.State;
                     c.TotalObjects = clone.TotalObjects;
@@ -851,6 +904,17 @@ namespace PepperX.Core.Database.Memory.Implementations
             string md5;
             if (entry.Value is MemoryStringValue text)
             {
+                if (metadata.ContentForm == ContentFormEnum.Inline || metadata.ContentForm == ContentFormEnum.Pieces)
+                {
+                    // FP4.5: inline content and piece lists are captured as they are. An inline string carries its bytes; a
+                    // piece list's pieces each hold the immutable payload they read, which the snapshot shares, so neither
+                    // needs a file of its own.
+                    record.InlineContent = metadata.ContentForm == ContentFormEnum.Inline ? (metadata.InlineContent ?? Array.Empty<byte>()) : null;
+                    record.HeldPieces = metadata.ContentForm == ContentFormEnum.Pieces ? (metadata.StoredPieces ?? new List<ContentPiece>()) : null;
+                    record.FileExtentId = String.Empty;
+                    record.StorageLocation = String.Empty;
+                    return new Copied(record, null);
+                }
                 if (text.Payload == null)
                 {
                     warnings.Add("Key '" + RedisKeyCodec.Display(entry.Key) + "' has no payload in memory; it is not in the snapshot.");
@@ -1082,7 +1146,11 @@ namespace PepperX.Core.Database.Memory.Implementations
             internal IReadOnlyList<BackupObjectRecord> Listing = Array.Empty<BackupObjectRecord>();
             internal List<string> Locations = new List<string>();
             internal long ChargedBytes = 0;
+            internal MemorySnapshotContent? Content = null;
             internal string? SearchCatalog = null;
+            internal Dictionary<long, string> Folders = new Dictionary<long, string>();
+            internal FsRootAttributes? Root = null;
+            private List<KeyValuePair<UInt128, BackupObjectRecord>>? _ByHash = null;
 
             internal Held(Snapshot model)
             {
@@ -1105,6 +1173,13 @@ namespace PepperX.Core.Database.Memory.Implementations
                 Listing = listing;
                 Locations = locations;
                 ChargedBytes = chargedBytes;
+                _ByHash = null;
+            }
+
+            // Built when a file client first needs it; the entries of a snapshot never change once they are set.
+            internal List<KeyValuePair<UInt128, BackupObjectRecord>> ByHash()
+            {
+                return _ByHash ??= HashIndex(Entries);
             }
 
             internal List<string> ClearEntries()
@@ -1114,6 +1189,9 @@ namespace PepperX.Core.Database.Memory.Implementations
                 Listing = Array.Empty<BackupObjectRecord>();
                 Locations = new List<string>();
                 ChargedBytes = 0;
+                Folders = new Dictionary<long, string>();
+                _ByHash = null;
+                Content = null;
                 return drop;
             }
         }

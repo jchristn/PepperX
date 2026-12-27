@@ -45,7 +45,7 @@ namespace Test.Shared.Suites
         private static readonly TimeSpan _Wait = TimeSpan.FromSeconds(10);
 
         // "bk/" then 0xFF, NUL, "z": not valid UTF-8, and its standard base64 differs from the URL-safe form.
-        private static readonly byte[] _Key = new byte[] { 0x62, 0x6B, 0x2F, 0xFF, 0x00, 0x7A };
+        private static readonly byte[] _Key = new byte[] { 0x62, 0x6B, 0x2F, 0xFF, 0x01, 0x7A };
 
         // Bytes whose standard base64 has '+' and '/' (literal in a query string): "+/+/".
         private static readonly byte[] _PlusSlash = new byte[] { 0xFB, 0xFF, 0xBF };
@@ -65,7 +65,7 @@ namespace Test.Shared.Suites
         {
             List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
 
-            cases.Add(Case("T-BIN-76", "/command with KeyBase64 and ?keyBase64= writes and reads back the key bytes; \"KeyBase64\": \"\" is the empty key", null, CommandKeyBase64Async));
+            cases.Add(Case("T-BIN-76", "/command with KeyBase64 and ?keyBase64= writes and reads back the key bytes; \"KeyBase64\": \"\" is the empty key, refused at write (F15)", null, CommandKeyBase64Async));
             cases.Add(Case("T-BIN-77", "Disagreeing key sources and invalid base64 are 400 on REST, WebSocket, and MCP; agreeing sources are accepted", null, KeySourcesAsync));
             cases.Add(Case("T-BIN-78", "SCAN and KEYS replies holding binary keys come back with ReplyEncoding Base64", null, ScanReplyAsync));
             cases.Add(Case("T-BIN-79", "A transaction watching a KeyBase64 key commits when unchanged and aborts after another write", null, WatchAsync));
@@ -105,11 +105,14 @@ namespace Test.Shared.Suites
             Same("{\"Reply\":\"OK\"}", await PostAsync(path + "?keyBase64=" + plus, "{\"Command\":\"SET\",\"Arguments\":[\"p\"]}", 200, ct), "SET through a literal + and / in ?keyBase64=");
             Check.Equal("p", await EngineTextAsync(c, ct, "GET", _PlusSlash), "the literal + stayed +");
 
-            // "KeyBase64": "" and ?keyBase64= (empty) name the empty key on the command interface.
-            Same("{\"Reply\":\"OK\"}", await PostAsync(path, "{\"KeyBase64\":\"\",\"Command\":\"SET\",\"Arguments\":[\"e\"]}", 200, ct), "SET at the empty key through KeyBase64 \"\"");
-            Same("{\"Reply\":\"e\"}", await PostAsync(path + "?keyBase64=", "{\"Command\":\"GET\"}", 200, ct), "an empty ?keyBase64= is the empty key");
-            Same("{\"Reply\":\"e\"}", await PostAsync(path, "{\"Key\":\"\",\"KeyBase64\":\"\",\"Command\":\"GET\"}", 200, ct), "Key \"\" and KeyBase64 \"\" agree");
-            Same("{\"Reply\":3}", await PostAsync(path, "{\"Command\":\"DBSIZE\"}", 200, ct), "three keys");
+            // "KeyBase64": "" and ?keyBase64= (empty) name the empty key on the command interface, which since 0.7.0 cannot be
+            // written (F15) and reads as missing.
+            string emptySet = (await PostAsync(path, "{\"KeyBase64\":\"\",\"Command\":\"SET\",\"Arguments\":[\"e\"]}", 400, ct)).GetRawText();
+            // The same command error in both modes.
+            Check.True(emptySet.Contains("\"CommandError\"", StringComparison.Ordinal) && emptySet.Contains("ERR invalid key ''", StringComparison.Ordinal), "SET at the empty key through KeyBase64 \"\": " + emptySet);
+            Same("{\"Reply\":null}", await PostAsync(path + "?keyBase64=", "{\"Command\":\"GET\"}", 200, ct), "an empty ?keyBase64= is the empty key");
+            Same("{\"Reply\":null}", await PostAsync(path, "{\"Key\":\"\",\"KeyBase64\":\"\",\"Command\":\"GET\"}", 200, ct), "Key \"\" and KeyBase64 \"\" agree");
+            Same("{\"Reply\":2}", await PostAsync(path, "{\"Command\":\"DBSIZE\"}", 200, ct), "two keys (the empty key was refused)");
         }
 
         private static async Task KeySourcesAsync(string c, CancellationToken ct)
@@ -286,7 +289,6 @@ namespace Test.Shared.Suites
         {
             await EngineAsync(c, ct, "SET", _Key, "b");
             await EngineAsync(c, ct, "SET", "plain", "p");
-            await EngineAsync(c, ct, "SET", "", "e");
 
             JsonElement list = await SendAsync(HttpMethod.Get, "/v1.0/containers/" + c + "/objects?maxResults=100", null, null, 200, ct);
             CheckListing(list, "/objects");
@@ -458,13 +460,11 @@ namespace Test.Shared.Suites
             byte[][] hidden = new byte[][]
             {
                 _Key,
-                new byte[] { 0x62, 0x2F, 0x00 },
                 new byte[] { 0x62, 0x2F, 0x01 },
                 new byte[] { 0x62, 0x2F, 0x1F },
                 new byte[] { 0x62, 0x2F, 0x0B },
                 new byte[] { 0x62, 0x2F, 0xEF, 0xBF, 0xBE },
-                new byte[] { 0x62, 0x2F, 0xEF, 0xBF, 0xBF },
-                Array.Empty<byte>()
+                new byte[] { 0x62, 0x2F, 0xEF, 0xBF, 0xBF }
             };
             foreach (byte[] key in hidden) await EngineAsync(c, ct, "SET", key, "h");
 
@@ -653,13 +653,12 @@ namespace Test.Shared.Suites
         private static void CheckListing(JsonElement listing, string what)
         {
             List<JsonElement> objects = listing.GetProperty("Objects").EnumerateArray().ToList();
-            Check.Equal(3, objects.Count, what + ": three keys: " + listing.GetRawText());
+            // The empty key cannot be written since 0.7.0 (F15), so two keys.
+            Check.Equal(2, objects.Count, what + ": two keys: " + listing.GetRawText());
             JsonElement binary = objects.First(o => o.TryGetProperty("KeyBase64", out JsonElement b) && b.GetString() == B64(_Key));
             Check.Equal(JsonValueKind.Null, binary.GetProperty("Key").ValueKind, what + ": the binary key has Key null");
             JsonElement plain = objects.First(o => o.GetProperty("Key").ValueKind == JsonValueKind.String && o.GetProperty("Key").GetString() == "plain");
             Check.False(plain.TryGetProperty("KeyBase64", out _), what + ": a text key has no KeyBase64");
-            JsonElement empty = objects.First(o => o.GetProperty("Key").ValueKind == JsonValueKind.String && o.GetProperty("Key").GetString() == "");
-            Check.False(empty.TryGetProperty("KeyBase64", out _), what + ": the empty key is \"Key\": \"\" without KeyBase64");
         }
 
         private static void BadRequest(JsonElement body, string messagePart, string what)

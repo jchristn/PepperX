@@ -79,6 +79,17 @@ namespace PepperX.Core.Database.Interfaces
         Task MarkForBackupsOnlyAsync(IReadOnlyCollection<string> extentIds, Func<Extent, CancellationToken, Task> markFile, CancellationToken token = default);
 
         /// <summary>
+        /// End the waits of a container's replaced extents whose replacement has its manifest records in storage now.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The extents that waited and are still kept.</returns>
+        Task<List<string>> EndManifestWaitsAsync(string containerId, CancellationToken token = default)
+        {
+            return Task.FromResult(new List<string>());
+        }
+
+        /// <summary>
         /// Whether an object that is restored may share the file of an extent, so that a rebuild from storage alone finds the object in
         /// that file: at the same key, with no row of another key on the file, and in a versioned container with no version that was
         /// written later or is that extent itself.
@@ -107,6 +118,17 @@ namespace PepperX.Core.Database.Interfaces
         /// <param name="token">Cancellation token.</param>
         /// <returns>Released rows.</returns>
         Task<IReadOnlyList<Extent>> ReleaseUnreferencedRetainedAsync(int limit, CancellationToken token = default);
+
+        /// <summary>
+        /// Move those of the given retained extents that nothing references to Deleting, and return them for reclaiming.
+        /// </summary>
+        /// <param name="extentIds">Extent identifiers.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Released rows.</returns>
+        Task<IReadOnlyList<Extent>> ReleaseRetainedAsync(IReadOnlyCollection<string> extentIds, CancellationToken token = default)
+        {
+            return Task.FromResult<IReadOnlyList<Extent>>(Array.Empty<Extent>());
+        }
 
         /// <summary>
         /// Counts of retained extents, intents, snapshots, and backups.
@@ -159,6 +181,34 @@ namespace PepperX.Core.Database.Interfaces
         Task<Backup> CreateAsync(Backup backup, CancellationToken token = default);
 
         /// <summary>
+        /// Insert a backup and the job that takes it, in one transaction: neither exists without the other.
+        /// </summary>
+        /// <param name="backup">Backup, in state Creating.</param>
+        /// <param name="job">Its job.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The job.</returns>
+        Task<JobCreateResult> CreateAsync(Backup backup, JobCreate job, CancellationToken token = default);
+
+        /// <summary>
+        /// Start (or, after a takeover or a retry, start over) the capture of a backup: put it back to Creating and let go of what
+        /// an earlier attempt referenced. A completed backup is left as it is. Fenced by the running job.
+        /// </summary>
+        /// <param name="id">Backup identifier.</param>
+        /// <param name="released">Extents the earlier attempt alone kept, to reclaim.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The backup as it is now, or null when it was deleted.</returns>
+        Task<Backup?> RestartAsync(string id, List<Extent> released, CancellationToken token = default);
+
+        /// <summary>
+        /// Delete a backup and enqueue the job that frees what it held, in one transaction.
+        /// </summary>
+        /// <param name="id">Backup identifier.</param>
+        /// <param name="job">The clean-up job.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The extents released and the job, or null when there is no such backup.</returns>
+        Task<ReleasedDelete?> DeleteAsync(string id, JobCreate job, CancellationToken token = default);
+
+        /// <summary>
         /// Read a backup, or null.
         /// </summary>
         /// <param name="id">Backup identifier.</param>
@@ -186,16 +236,6 @@ namespace PepperX.Core.Database.Interfaces
         /// <param name="token">Cancellation token.</param>
         /// <returns>Page.</returns>
         Task<EnumerationResult<Backup>> EnumerateAsync(int maxResults, string? continuationToken, string? containerName, IReadOnlyCollection<string>? containerNames, CancellationToken token = default);
-
-        /// <summary>
-        /// Record progress of a backup being taken.
-        /// </summary>
-        /// <param name="id">Backup identifier.</param>
-        /// <param name="planned">Objects found at the start.</param>
-        /// <param name="processed">Objects recorded so far.</param>
-        /// <param name="token">Cancellation token.</param>
-        /// <returns>Task.</returns>
-        Task UpdateProgressAsync(string id, long planned, long processed, CancellationToken token = default);
 
         /// <summary>
         /// Mark a backup completed with its export location and counts; the extent count is computed from its

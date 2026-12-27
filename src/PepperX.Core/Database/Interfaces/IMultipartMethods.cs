@@ -50,13 +50,41 @@ namespace PepperX.Core.Database.Interfaces
         Task<bool> DeleteUploadAsync(string uploadId, CancellationToken token = default);
 
         /// <summary>
+        /// FP2.6: whether parts can be stored as data extents (<see cref="MultipartPart.ExtentId"/>), which completion makes
+        /// pieces of the object without copying them. False by default (blobs only).
+        /// </summary>
+        bool StoresPartExtents
+        {
+            get
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Claim an upload for completion: delete it and its part rows, as <see cref="DeleteUploadAsync"/> does, and hand its
+        /// parts' data extents to the completing write as intents (state <c>Pending</c>, so a crash before the write commits
+        /// leaves them to the stale-intent sweep, and the sweep of unreferenced data extents does not take them meanwhile).
+        /// The default only deletes.
+        /// </summary>
+        /// <param name="uploadId">Upload identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True if the upload was claimed.</returns>
+        Task<bool> ClaimUploadAsync(string uploadId, CancellationToken token = default)
+        {
+            return DeleteUploadAsync(uploadId, token);
+        }
+
+        /// <summary>
         /// Insert or replace a staged part (keyed on upload id and part number). Re-uploading a part
         /// number replaces the prior row (S3 last-write-wins).
         /// </summary>
         /// <param name="part">Part to upsert.</param>
         /// <param name="token">Cancellation token.</param>
-        /// <returns>The prior storage location if the part number already existed, else null. The caller
-        /// deletes the superseded staged blob.</returns>
+        /// <returns>The prior storage location if the part number already existed as a staged blob, else null. The caller
+        /// deletes the superseded staged blob; a superseded data extent is left to the sweep of unreferenced data extents.
+        /// A part with <see cref="MultipartPart.ExtentId"/> promotes that extent's intent row to a data extent in the same
+        /// transaction.</returns>
         Task<string?> UpsertPartAsync(MultipartPart part, CancellationToken token = default);
 
         /// <summary>

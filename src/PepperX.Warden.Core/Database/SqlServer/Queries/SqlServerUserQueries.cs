@@ -8,22 +8,22 @@ namespace PepperX.Warden.Core.Database.SqlServer.Queries
         /// <summary>
         /// Every column, in model order.
         /// </summary>
-        public const string Columns = "guid, tenantguid, firstname, lastname, email, passwordsha256, passwordsalt, passwordalgorithm, isadmin, istenantadmin, isprotected, active, createdutc, lastupdateutc";
+        public const string Columns = "guid, tenantguid, firstname, lastname, email, passwordsha256, passwordsalt, passwordalgorithm, isadmin, istenantadmin, isprotected, active, createdutc, lastupdateutc, posixuid, posixgid, smbpasswordencrypted, smbpasswordsetutc";
 
         /// <summary>
         /// Insert.
         /// </summary>
-        public const string Insert = "INSERT INTO users (guid, tenantguid, firstname, lastname, email, passwordsha256, passwordsalt, passwordalgorithm, isadmin, istenantadmin, isprotected, active, createdutc, lastupdateutc) VALUES (@guid, @tenantguid, @firstname, @lastname, @email, @passwordsha256, @passwordsalt, @passwordalgorithm, @isadmin, @istenantadmin, @isprotected, @active, @createdutc, @lastupdateutc)";
+        public const string Insert = "INSERT INTO users (guid, tenantguid, firstname, lastname, email, passwordsha256, passwordsalt, passwordalgorithm, isadmin, istenantadmin, isprotected, active, createdutc, lastupdateutc, posixuid, posixgid, smbpasswordencrypted, smbpasswordsetutc) VALUES (@guid, @tenantguid, @firstname, @lastname, @email, @passwordsha256, @passwordsalt, @passwordalgorithm, @isadmin, @istenantadmin, @isprotected, @active, @createdutc, @lastupdateutc, @posixuid, @posixgid, @smbpasswordencrypted, @smbpasswordsetutc)";
 
         /// <summary>
         /// Update.
         /// </summary>
-        public const string Update = "UPDATE users SET firstname = @firstname, lastname = @lastname, email = @email, passwordsha256 = @passwordsha256, passwordsalt = @passwordsalt, passwordalgorithm = @passwordalgorithm, isadmin = @isadmin, istenantadmin = @istenantadmin, isprotected = @isprotected, active = @active, lastupdateutc = @lastupdateutc WHERE tenantguid = @tenantguid AND guid = @guid";
+        public const string Update = "UPDATE users SET firstname = @firstname, lastname = @lastname, email = @email, passwordsha256 = @passwordsha256, passwordsalt = @passwordsalt, passwordalgorithm = @passwordalgorithm, isadmin = @isadmin, istenantadmin = @istenantadmin, isprotected = @isprotected, active = @active, lastupdateutc = @lastupdateutc, posixuid = @posixuid, posixgid = @posixgid, smbpasswordencrypted = @smbpasswordencrypted, smbpasswordsetutc = @smbpasswordsetutc WHERE tenantguid = @tenantguid AND guid = @guid";
 
         /// <summary>
         /// Select.
         /// </summary>
-        public const string Select = "SELECT guid, tenantguid, firstname, lastname, email, passwordsha256, passwordsalt, passwordalgorithm, isadmin, istenantadmin, isprotected, active, createdutc, lastupdateutc FROM users WHERE tenantguid = @tenantguid AND guid = @guid";
+        public const string Select = "SELECT guid, tenantguid, firstname, lastname, email, passwordsha256, passwordsalt, passwordalgorithm, isadmin, istenantadmin, isprotected, active, createdutc, lastupdateutc, posixuid, posixgid, smbpasswordencrypted, smbpasswordsetutc FROM users WHERE tenantguid = @tenantguid AND guid = @guid";
 
         /// <summary>
         /// Delete.
@@ -31,9 +31,14 @@ namespace PepperX.Warden.Core.Database.SqlServer.Queries
         public const string Delete = "DELETE FROM users WHERE tenantguid = @tenantguid AND guid = @guid";
 
         /// <summary>
+        /// Select by ID alone, for a sign-in that names no tenant.
+        /// </summary>
+        public const string SelectById = "SELECT guid, tenantguid, firstname, lastname, email, passwordsha256, passwordsalt, passwordalgorithm, isadmin, istenantadmin, isprotected, active, createdutc, lastupdateutc, posixuid, posixgid, smbpasswordencrypted, smbpasswordsetutc FROM users WHERE guid = @guid";
+
+        /// <summary>
         /// ReadByEmail.
         /// </summary>
-        public const string ReadByEmail = "SELECT guid, tenantguid, firstname, lastname, email, passwordsha256, passwordsalt, passwordalgorithm, isadmin, istenantadmin, isprotected, active, createdutc, lastupdateutc FROM users WHERE tenantguid = @tenantguid AND email = @email";
+        public const string ReadByEmail = "SELECT guid, tenantguid, firstname, lastname, email, passwordsha256, passwordsalt, passwordalgorithm, isadmin, istenantadmin, isprotected, active, createdutc, lastupdateutc, posixuid, posixgid, smbpasswordencrypted, smbpasswordsetutc FROM users WHERE tenantguid = @tenantguid AND email = @email";
 
         /// <summary>
         /// Cascade step 0 of a delete (children before parents).
@@ -74,6 +79,16 @@ namespace PepperX.Warden.Core.Database.SqlServer.Queries
         /// Cascade step 7 of a delete (children before parents).
         /// </summary>
         public const string Cascade7 = "DELETE FROM authsessions WHERE tenantguid = @tenantguid AND userguid = @guid";
+
+        /// <summary>
+        /// Cascade step 8 of a delete: client certificates of the user's credentials.
+        /// </summary>
+        public const string Cascade8 = "DELETE FROM clientcertificates WHERE tenantguid = @tenantguid AND userguid = @guid";
+
+        /// <summary>
+        /// Cascade step 9 of a delete: Kerberos principals mapped to the user.
+        /// </summary>
+        public const string Cascade9 = "DELETE FROM kerberosprincipalmaps WHERE tenantguid = @tenantguid AND userguid = @guid";
 
         /// <summary>
         /// Paging clause for enumerations.

@@ -548,7 +548,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 RespContainerTarget? snapshot = _SnapshotTarget;
                 if (snapshot != null && scope.IsMapped && (scope.ResourceType == ResourceTypeEnum.Object || scope.ResourceType == ResourceTypeEnum.SearchIndex))
                 {
-                    // In a snapshot session (PEPPERX.SNAPSHOT.SELECT) reads come from the snapshot's container: Snapshot:Read
+                    // In a snapshot session (PEPPERX.SNAPSHOT.SELECT) reads come from the snapshot's container: SnapshotContent:Read
                     // there. Writes are refused, as the node refuses them.
                     if (scope.OperationType != OperationTypeEnum.Read)
                     {

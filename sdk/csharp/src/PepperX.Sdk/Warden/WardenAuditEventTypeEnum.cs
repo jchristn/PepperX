@@ -314,6 +314,88 @@ namespace PepperX.Sdk.Warden
         /// <summary>
         /// A system administrator drained, undrained, or retired a storage node or a volume.
         /// </summary>
-        StorageNodeStateChanged
+        StorageNodeStateChanged,
+
+        /// <summary>
+        /// A tenant's file-protocol settings changed (whether it offers NFS, and its methods). The record's resource is the
+        /// tenant.
+        /// </summary>
+        FileProtocolsUpdated,
+
+        /// <summary>
+        /// An administrator released open files or locks of NFS or SMB clients in the tenant's containers. The record's
+        /// resource is the tenant.
+        /// </summary>
+        FileHoldsReleased,
+
+        /// <summary>
+        /// A TLS client certificate was registered on a credential. The record's resource is the credential.
+        /// </summary>
+        ClientCertificateRegistered,
+
+        /// <summary>
+        /// A client certificate was changed (renamed, enabled, or disabled). The record's resource is the credential.
+        /// </summary>
+        ClientCertificateUpdated,
+
+        /// <summary>
+        /// A client certificate was removed from its credential. The record's resource is the credential.
+        /// </summary>
+        ClientCertificateRemoved,
+
+        /// <summary>
+        /// A tenant registered a Kerberos realm. The record's resource is the tenant.
+        /// </summary>
+        KerberosRealmCreated,
+
+        /// <summary>
+        /// A Kerberos realm's KDCs, mapping rule, or state changed.
+        /// </summary>
+        KerberosRealmUpdated,
+
+        /// <summary>
+        /// A Kerberos realm was removed with its keytab and principal mappings.
+        /// </summary>
+        KerberosRealmDeleted,
+
+        /// <summary>
+        /// A service keytab was uploaded for a realm; the description lists its principals, never its keys.
+        /// </summary>
+        KerberosKeytabUploaded,
+
+        /// <summary>
+        /// A realm's service keytab was removed.
+        /// </summary>
+        KerberosKeytabRemoved,
+
+        /// <summary>
+        /// A Kerberos principal was mapped to a user. The record's resource is the user.
+        /// </summary>
+        KerberosPrincipalMapped,
+
+        /// <summary>
+        /// A principal mapping was removed. The record's resource is the user it named.
+        /// </summary>
+        KerberosPrincipalUnmapped,
+
+        /// <summary>
+        /// The POSIX uid or gid of a user or credential was set. The record's resource is the user or credential.
+        /// </summary>
+        PosixIdsChanged,
+
+        /// <summary>
+        /// A user's SMB password was set or replaced. The record's resource is the user.
+        /// </summary>
+        SmbPasswordSet,
+
+        /// <summary>
+        /// A user's SMB password was removed. The record's resource is the user.
+        /// </summary>
+        SmbPasswordRemoved,
+
+        /// <summary>
+        /// Whether NFS or SMB clients may use a container, or only read it, changed. The record's resource is the container.
+        /// </summary>
+        ContainerFileAccessUpdated
     }
 }

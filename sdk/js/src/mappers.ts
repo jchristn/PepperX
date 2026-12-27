@@ -3,6 +3,9 @@
  */
 
 import { analyticsSettingsUpdateNames, toAnalyticsSettings } from './analytics.js';
+import { filesSettingsUpdateNames, toFilesSettings } from './files-settings.js';
+import { nfsSettingsUpdateNames, toNfsSettings } from './nfs-settings.js';
+import { smbSettingsUpdateNames, toSmbSettings } from './smb-settings.js';
 import { readKey } from './keys.js';
 import type {
   Backup,
@@ -30,6 +33,13 @@ import type {
   Container,
   EnumerationQuery,
   EnumerationResult,
+  FileAttributes,
+  FileAttributesUpdate,
+  KeyRename,
+  KeyRenameQuery,
+  NfsExport,
+  NfsExportQuery,
+  NfsExportRequest,
   MemoryContainerUsage,
   MemoryStatistics,
   MemoryUpdateRequest,
@@ -54,6 +64,7 @@ import type {
   TopKeysResponse,
   VersionListQuery,
   VersioningState,
+  UpdateMetadataOptions,
 } from './types.js';
 import type { ValueType } from './values.js';
 
@@ -420,7 +431,52 @@ export function toObjectMetadata(data: Record<string, any>): ObjectMetadata {
     checksumValue: optionalString(data.ChecksumValue),
     checksumType: optionalString(data.ChecksumType),
     partCount: typeof data.PartCount === 'number' ? data.PartCount : null,
+    fileAttributes: toFileAttributes(data.FileAttributes),
   };
+}
+
+/** Map a `FileAttributes` block, or null when it is absent. */
+export function toFileAttributes(data: Record<string, any> | null | undefined): FileAttributes | null {
+  if (data == null || typeof data !== 'object') return null;
+  return {
+    objectId: data.ObjectId ?? 0,
+    kind: data.Kind ?? 'File',
+    mode: data.Mode ?? '',
+    uid: data.Uid ?? 0,
+    gid: data.Gid ?? 0,
+    linkCount: data.LinkCount ?? 0,
+    accessedUtc: toOptionalDate(data.AccessedUtc),
+    modifiedUtc: toOptionalDate(data.ModifiedUtc),
+    changedUtc: toOptionalDate(data.ChangedUtc),
+    birthUtc: toOptionalDate(data.BirthUtc),
+    changeCounter: data.ChangeCounter ?? 0,
+    dosAttributes: Array.isArray(data.DosAttributes) ? data.DosAttributes : [],
+  };
+}
+
+/** The wire (PascalCase) body of a file attributes change, with only the fields set. */
+export function fileAttributesToWire(update: FileAttributesUpdate): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  if (update.mode !== undefined) body.Mode = update.mode;
+  if (update.uid !== undefined) body.Uid = update.uid;
+  if (update.gid !== undefined) body.Gid = update.gid;
+  if (update.accessedUtc !== undefined) body.AccessedUtc = toWireTime(update.accessedUtc);
+  if (update.modifiedUtc !== undefined) body.ModifiedUtc = toWireTime(update.modifiedUtc);
+  if (update.dosAttributes !== undefined) body.DosAttributes = update.dosAttributes;
+  return body;
+}
+
+/**
+ * The wire (PascalCase) body of a metadata update, shared by the REST `PUT .../object/metadata` and the WebSocket
+ * `ObjectUpdateMetadata` operation. Omitted fields are left unchanged; `versionId` is addressed outside the body.
+ */
+export function updateMetadataToWire(options: UpdateMetadataOptions): Record<string, unknown> {
+  const body: Record<string, unknown> = { ClearObject: options.clearObject ?? false };
+  if (options.labels !== undefined) body.Labels = options.labels;
+  if (options.tags !== undefined) body.Tags = options.tags;
+  if (options.metadataObject !== undefined) body.Object = options.metadataObject;
+  if (options.fileAttributes !== undefined) body.FileAttributes = fileAttributesToWire(options.fileAttributes);
+  return body;
 }
 
 /** Map a write result. */
@@ -440,6 +496,7 @@ export function toWriteResult(data: Record<string, any>): ObjectWriteResult {
     deleted: data.Deleted ?? false,
     md5: data.Md5 ?? null,
     versionId: data.VersionId ?? NULL_VERSION_ID,
+    fileAttributes: toFileAttributes(data.FileAttributes),
   };
 }
 
@@ -464,6 +521,7 @@ export function toObjectEvent(data: Record<string, any>): ObjectEvent {
     containerName: data.ContainerName ?? '',
     ...readKey(data),
     extentId: data.ExtentId ?? null,
+    objectId: data.ObjectId ?? null,
     sizeBytes: data.SizeBytes ?? null,
     expiresUtc: toOptionalDate(data.ExpiresUtc),
     nodeId: data.NodeId ?? '',
@@ -473,7 +531,13 @@ export function toObjectEvent(data: Record<string, any>): ObjectEvent {
     version: data.Version ?? null,
     reason: data.Reason ?? null,
     snapshotId: data.SnapshotId ?? null,
+    ...previousKey(data),
   };
+}
+
+function previousKey(data: Record<string, any>): { previousKey: string | null; previousKeyBytes: Uint8Array | null } {
+  const fields = readKey(data, 'PreviousKey');
+  return { previousKey: fields.key, previousKeyBytes: fields.keyBytes };
 }
 
 /** Map a node. */
@@ -616,9 +680,11 @@ export function toServerSettings(d: Record<string, any>): ServerSettings {
     protocols: (d.Protocols ?? []).map((p: Record<string, any>) => ({
       name: p.Name ?? '',
       enabled: p.Enabled ?? false,
+      running: p.Running,
       hostname: p.Hostname ?? '',
       port: p.Port ?? 0,
       scheme: p.Scheme ?? '',
+      publicPort: p.PublicPort ?? 0,
     })),
     storageDriver: d.StorageDriver ?? '',
     storageDirectory: d.StorageDirectory ?? null,
@@ -697,6 +763,9 @@ export function toServerSettings(d: Record<string, any>): ServerSettings {
       inProcessVolumes: dist.InProcessVolumes ?? [],
     },
     analytics: toAnalyticsSettings(d.Analytics),
+    smb: toSmbSettings(d.Smb),
+    nfs: toNfsSettings(d.Nfs),
+    files: toFilesSettings(d.Files),
     appliedLive: d.AppliedLive ?? [],
     restartRequired: d.RestartRequired ?? [],
     warnings: d.Warnings ?? [],
@@ -786,6 +855,9 @@ const settingsUpdateNames: Record<keyof SettingsUpdateRequest, string> = {
   distributedScrubIntervalHours: 'DistributedScrubIntervalHours',
   distributedScrubBytesPerSecond: 'DistributedScrubBytesPerSecond',
   ...analyticsSettingsUpdateNames,
+  ...smbSettingsUpdateNames,
+  ...filesSettingsUpdateNames,
+  ...nfsSettingsUpdateNames,
 };
 
 /** The server's name of a setting, from that name or from the field of a {@link SettingsUpdateRequest}. */
@@ -1169,5 +1241,123 @@ export function snapshotScheduleToWire(request: SnapshotScheduleRequest): Record
   if (request.keepDaily != null) body.KeepDaily = request.keepDaily;
   if (request.keepWeekly != null) body.KeepWeekly = request.keepWeekly;
   if (request.createOnly) body.CreateOnly = true;
+  return body;
+}
+
+// --------------------------------------------------------------- key renames
+
+/** Map a {@link KeyRename}. */
+export function toKeyRename(data: Record<string, any>): KeyRename {
+  return {
+    id: data.Id ?? '',
+    containerId: data.ContainerId ?? '',
+    containerName: data.ContainerName ?? '',
+    objectId: data.ObjectId ?? null,
+    oldKey: data.OldKey ?? null,
+    oldKeyBase64: data.OldKeyBase64 ?? null,
+    newKey: data.NewKey ?? '',
+    rule: data.Rule ?? 'EmptySegment',
+    renamedUtc: toDate(data.RenamedUtc),
+  };
+}
+
+/** Wire form of a {@link KeyRenameQuery}: the body of `POST /v1.0/admin/key-renames/enumerate`. */
+export function keyRenameQueryToWire(query: KeyRenameQuery = {}): Record<string, unknown> {
+  const body = toWireQuery(query);
+  if (query.container != null) body.Container = query.container;
+  if (query.rule != null) body.Rule = query.rule;
+  return body;
+}
+
+/**
+ * The filters of a {@link KeyRenameQuery} as the query string of `GET /v1.0/admin/key-renames`, without paging: empty, or
+ * starting with `?`.
+ */
+export function keyRenameQueryToString(query: KeyRenameQuery = {}): string {
+  const parts: string[] = [];
+  if (query.container) parts.push(`container=${encodeURIComponent(query.container)}`);
+  if (query.rule != null) parts.push(`rule=${encodeURIComponent(query.rule)}`);
+  if (query.createdAfterUtc) parts.push(`createdAfterUtc=${encodeURIComponent(query.createdAfterUtc.toISOString())}`);
+  if (query.createdBeforeUtc) parts.push(`createdBeforeUtc=${encodeURIComponent(query.createdBeforeUtc.toISOString())}`);
+  return parts.length ? `?${parts.join('&')}` : '';
+}
+
+// ---------------------------------------------------------------- NFS exports
+
+/** Largest user or group ID an NFS export accepts. */
+export const NFS_MAX_ID = 4294967294;
+
+/** Map an {@link NfsExport}. */
+export function toNfsExport(data: Record<string, any>): NfsExport {
+  return {
+    id: data.Id ?? '',
+    name: data.Name ?? '',
+    containerName: data.ContainerName ?? '',
+    containerId: data.ContainerId ?? '',
+    path: data.Path ?? '',
+    objectId: data.ObjectId ?? 0,
+    clientNetworks: Array.isArray(data.ClientNetworks) ? [...data.ClientNetworks] : [],
+    readOnly: data.ReadOnly ?? false,
+    squash: data.Squash ?? 'Root',
+    anonymousUid: data.AnonymousUid ?? 65534,
+    anonymousGid: data.AnonymousGid ?? 65534,
+    requireTls: data.RequireTls ?? false,
+    lastClientAddress: data.LastClientAddress ?? null,
+    lastClientUtc: toOptionalDate(data.LastClientUtc),
+    createdUtc: toDate(data.CreatedUtc),
+    lastUpdateUtc: toDate(data.LastUpdateUtc),
+    warnings: Array.isArray(data.Warnings) ? [...data.Warnings] : null,
+  };
+}
+
+function checkNfsId(value: number, field: string): number {
+  if (!Number.isInteger(value) || value < 0 || value > NFS_MAX_ID) {
+    throw new RangeError(`${field} must be an integer from 0 to ${NFS_MAX_ID}.`);
+  }
+  return value;
+}
+
+/**
+ * Wire form of an {@link NfsExportRequest}: the body of create and replace, with every field (the defaults filled in),
+ * since replace saves the whole export. Throws `RangeError` for a user or group ID outside 0 to 4294967294.
+ */
+export function nfsExportRequestToWire(request: NfsExportRequest): Record<string, unknown> {
+  return {
+    Name: request.name,
+    ContainerName: request.containerName,
+    Path: request.path ?? '',
+    ClientNetworks: [...(request.clientNetworks ?? [])],
+    ReadOnly: request.readOnly ?? false,
+    Squash: request.squash ?? 'Root',
+    AnonymousUid: checkNfsId(request.anonymousUid ?? 65534, 'anonymousUid'),
+    AnonymousGid: checkNfsId(request.anonymousGid ?? 65534, 'anonymousGid'),
+    RequireTls: request.requireTls ?? false,
+  };
+}
+
+/** The request that replaces an export with its own current state, to change a few fields and send back. */
+export function nfsExportToRequest(entry: NfsExport): NfsExportRequest {
+  return {
+    name: entry.name,
+    containerName: entry.containerName,
+    path: entry.path,
+    clientNetworks: [...entry.clientNetworks],
+    readOnly: entry.readOnly,
+    squash: entry.squash,
+    anonymousUid: entry.anonymousUid,
+    anonymousGid: entry.anonymousGid,
+    requireTls: entry.requireTls,
+  };
+}
+
+/** Wire form of an {@link NfsExportQuery}: the body of `POST /v1.0/admin/nfs/exports/enumerate`. */
+export function nfsExportQueryToWire(query: NfsExportQuery = {}): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    MaxResults: Math.max(1, Math.min(query.maxResults ?? 100, 1000)),
+    Skip: query.skip ?? 0,
+  };
+  if (query.continuationToken != null) body.ContinuationToken = query.continuationToken;
+  if (query.containerName != null) body.ContainerName = query.containerName;
+  if (query.prefix != null) body.Prefix = query.prefix;
   return body;
 }

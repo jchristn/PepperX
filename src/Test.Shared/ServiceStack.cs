@@ -10,6 +10,8 @@ namespace Test.Shared
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Jobs;
+    using PepperX.Core.Jobs.Handlers;
     using PepperX.Core.Memory;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
@@ -81,6 +83,58 @@ namespace Test.Shared
         public ExpirySweeperService Sweeper { get; }
 
         /// <summary>
+        /// The file data path (archive/FILE_PROTOCOLS_PLAN.md FP2) of this node.
+        /// </summary>
+        public FileDataService FileData { get; private set; }
+
+        /// <summary>
+        /// Namespace operations by path (archive/FILE_PROTOCOLS_PLAN.md FP3.5 to FP3.8).
+        /// </summary>
+        public FsNamespaceService Namespace { get; private set; }
+
+        /// <summary>
+        /// The filesystem API's service, without file protocol state (opens and locks).
+        /// </summary>
+        public FileSystemApiService Files { get; private set; }
+
+        /// <summary>
+        /// This stack's job host (F27), with the Rename (Durable), DeferredDelete, and ExpirySweep (Durable) kinds registered. Not
+        /// started: a test runs jobs with <see cref="JobHostService.RunPendingAsync"/> or <see cref="JobHostService.RunOneStepAsync"/>,
+        /// so until then every reader sees a rename mid-job.
+        /// </summary>
+        public JobHostService Jobs { get; private set; }
+
+        /// <summary>
+        /// Jobs of every kind and their schedules, as the admin API sees them (F27).
+        /// </summary>
+        public JobService JobAdmin { get; private set; }
+
+        /// <summary>
+        /// The in-process liveness registry of this stack's loops.
+        /// </summary>
+        public LivenessRegistry Liveness { get; private set; } = new LivenessRegistry();
+
+        /// <summary>
+        /// Open handles by object ID and unlink while open (F26), on this stack's node, with the system clock.
+        /// </summary>
+        public FsHandleService Handles { get; private set; }
+
+        /// <summary>
+        /// The compactor (FP2.5). Not started: tests compact explicitly.
+        /// </summary>
+        public FileCompactionService Compactor { get; private set; }
+
+        /// <summary>
+        /// Manifest writer (Durable mode), or null. Not started: cases run its passes themselves.
+        /// </summary>
+        public ManifestWriterService? ManifestWriter { get; private set; } = null;
+
+        /// <summary>
+        /// Mixed-version gate for inline and multi-piece content (FP1.7).
+        /// </summary>
+        public ClusterFeatureService Features { get; private set; }
+
+        /// <summary>
         /// The target this stack runs on.
         /// </summary>
         public TestTargetEnum Target { get; private set; } = TestTargetEnum.Durable;
@@ -123,6 +177,28 @@ namespace Test.Shared
             Rehydration = rehydration;
             Janitor = janitor;
             Multipart = multipart;
+            Features = new ClusterFeatureService(db, settings, nodeId, storage is PepperX.Core.Storage.Distributed.DistributedExtentStorageDriver distributed ? () => distributed.Cluster.Topology : null);
+            writes.MultiPieceGate = Features.RequireContentFormsAsync;
+            ManifestWriter = ManifestWriterService.For(db, storage, settings);
+            if (ManifestWriter != null) writes.ManifestFlush = ManifestWriter.FlushObjectAsync;
+            FileData = new FileDataService(db, storage, writes, settings, null, nodeId);
+            Jobs = new JobHostService(db, settings, nodeId, Liveness);
+            containers.UseJobs(Jobs);
+            (storage as PepperX.Core.Storage.Distributed.DistributedExtentStorageDriver)?.UseJobs(Jobs);
+            Namespace = new FsNamespaceService(db, writes, deletes, settings) { Events = events, Jobs = Jobs, Reclaimer = deletes };
+            Handles = new FsHandleService(db, deletes, settings, nodeId, FileData);
+            if (db.RenameJobs != null) Jobs.Register(new RenameJobHandler(db, settings));
+            if (Handles.Available) Jobs.Register(new DeferredDeleteJobHandler(Handles, settings));
+            if (db.RenameJobs != null) Jobs.Register(new ExpirySweepJobHandler(sweeper));
+            JobAdmin = new JobService(db, settings, Jobs, null, Liveness);
+            Files = new FileSystemApiService(db, Namespace, FileData, settings, null, nodeId) { Reads = reads };
+            Files.UseJobs(JobAdmin);
+            Compactor = new FileCompactionService(db, storage, writes, settings);
+            Compactor.UseJobs(Jobs);
+            janitor.RegisterJobs(Jobs);
+            ManifestWriter?.RegisterJobs(Jobs);
+            new VersionRetentionService(db, deletes, settings).RegisterJobs(Jobs);
+            writes.PieceListCommitted = Compactor.Enqueue;
         }
 
         #endregion
@@ -167,7 +243,7 @@ namespace Test.Shared
             ObjectWriteService writes = new ObjectWriteService(db, storage, settings, reads, deletes, cache, null, events);
             ObjectExpiryService expiry = new ObjectExpiryService(db, storage, events);
             ExpirySweeperService sweeper = new ExpirySweeperService(db, deletes, settings, events);
-            ContainerService containers = new ContainerService(db, storage, deletes, cache);
+            ContainerService containers = new ContainerService(db, storage, deletes, cache) { Files = settings.Files };
             SearchService search = new SearchService(db);
             StatisticsService statistics = new StatisticsService(db, storage, settings);
             RehydrationService rehydration = new RehydrationService(db, storage);
@@ -240,7 +316,7 @@ namespace Test.Shared
             ObjectWriteService writes = new ObjectWriteService(db, storage, settings, reads, deletes, cache, null, events);
             ObjectExpiryService expiry = new ObjectExpiryService(db, storage, events);
             ExpirySweeperService sweeper = new ExpirySweeperService(db, deletes, settings, events);
-            ContainerService containers = new ContainerService(db, storage, deletes, cache);
+            ContainerService containers = new ContainerService(db, storage, deletes, cache) { Files = settings.Files };
             SearchService search = new SearchService(db);
             StatisticsService statistics = new StatisticsService(db, storage, settings, resolvedStore);
             RehydrationService rehydration = new RehydrationService(db, storage);
@@ -252,11 +328,16 @@ namespace Test.Shared
             stack.Target = TestTargetEnum.Memory;
             stack.MemoryStore = resolvedStore;
             stack.DataTypes = new MemoryDataTypeEngine(resolvedStore, events) { MaxJsonDocumentBytes = settings.Storage.MaxJsonDocumentBytes, RespSettings = settings.Resp };
+            stack.Namespace.KeyEngine = stack.DataTypes;
             return stack;
         }
 
         public void Dispose()
         {
+            Jobs.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            Compactor.Dispose();
+            Handles.Dispose();
+            FileData.Dispose();
             Sweeper.Dispose();
             Events.Dispose();
             if (Storage is IAsyncDisposable storage) storage.DisposeAsync().AsTask().GetAwaiter().GetResult();

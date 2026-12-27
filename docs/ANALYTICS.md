@@ -20,7 +20,7 @@ Analytics is on by default (`Analytics.Enabled`), and keys are captured by defau
 (`Analytics.CaptureKeys`); both can be turned off. Request history keeps its own routes and storage
 and is the first tab of the Analytics page.
 
-This document describes PepperX 0.6.0, which is alpha software.
+This document describes PepperX 0.7.0, which is alpha software.
 
 ---
 
@@ -53,7 +53,7 @@ added to per-minute accumulators keyed by protocol, operation, and status class,
 byte totals, and histograms of time to first byte, total time, request size, and response size. A
 second, smaller accumulator per container and protocol holds counts, errors, bytes, and total time.
 
-**Protocols:** `Rest`, `S3`, `Resp`, `Websocket`, `McpHttp`, `McpTcp`.
+**Protocols:** `Rest`, `S3`, `Resp`, `Websocket`, `McpHttp`, `McpTcp`, `Nfs`, `Smb`.
 
 **Operations** come from fixed tables, so their number stays small:
 
@@ -64,8 +64,16 @@ second, smaller accumulator per container and protocol holds counts, errors, byt
 | RESP | Command name, with subcommands as Redis's `commandstats` writes them; `(unknown)` for anything not in the command table | `HGET`, `CONFIG\|GET` |
 | WebSockets | Operation name | `ObjectWrite`, `Command` |
 | MCP | Tool name | `pepperx_object_read` |
+| NFS | Procedure or operation, the same for every version: `GETATTR`, `LOOKUP`, `READ`, `WRITE`, `COMMIT`, `CREATE`, `REMOVE`, `RENAME`, `READDIR`, `SETATTR`, `OPEN`, `CLOSE`, `LOCK`, `LOCKT`, `LOCKU`, ... | `READ` |
+| SMB | Command: `TREE_CONNECT`, `CREATE`, `CLOSE`, `READ`, `WRITE`, `FLUSH`, `QUERY_INFO`, `SET_INFO`, `QUERY_DIRECTORY`, `LOCK`, `IOCTL`; `DELETE` for a file or folder removed on close | `CREATE` |
 
-**Status classes:**
+NFS and SMB record what reaches PepperX: OpenNFS and OpenCIFS answer some requests themselves (session setup, NFSv4
+`SEQUENCE`, SMB `NEGOTIATE`), and an SMB lock refused because another SMB client holds the range never leaves OpenCIFS. The
+libraries' own metrics have those; see [`TELEMETRY.md`](TELEMETRY.md#nfs-and-smb). An SMB `LOCK` is timed as its write to
+the shared state store.
+
+**Status classes** (NFS and SMB map their errors to the HTTP column: a missing file is 404, a refused caller 403, a lock or
+share conflict 409, an unexpected error 500; an NFS `LOOKUP` that finds no name is an answer, so it is a success):
 
 | Class | HTTP (REST, S3) | RESP | WebSockets, MCP |
 |---|---|---|---|
@@ -265,7 +273,7 @@ when usage is flat or shrinking.
 | Counted against `MaxMemoryBytes` | No. Analytics can never cause an eviction or an `OOM` refusal | Not applicable |
 | Reported as | `AnalyticsBytes` and `AnalyticsMaxBytes` in `GET /v1.0/admin/memory`, beside the request-history counts; `StoredBytes` and `MaxBytes` in the catalog | `StoredBytes` in the catalog |
 | Restart | Lost, like the data | Kept. A controller reads back its own open buckets on start, so a restart mid-hour neither drops nor double counts |
-| Pruning | By the bound and by retention | The janitor deletes each tier's buckets past its retention, and slow requests past `SlowRequestRetentionDays` |
+| Pruning | By the bound and by retention | The `analytics-retention` schedule deletes each tier's buckets past its retention, and slow requests past `SlowRequestRetentionDays` |
 
 Sizing in Memory mode: 50 active series at about 350 bytes a row is about 27 MB for 26 hours of
 1-minute buckets, and the coarser tiers add under 10 MB. The default 64 MiB covers a typical controller.
@@ -402,7 +410,7 @@ everything else in PepperX, there is no authentication.
 | `range` | `hour`, `day`, `week`, `month` | Default `day`. Picks the tier |
 | `fromUtc`, `toUtc` | ISO-8601 | A custom window instead of `range`; both together with `range` is `400` |
 | `bucketMinutes` | `1`, `15`, `60`, `360` | Override the bucket, checked against the window and retention |
-| `protocol` | `Rest`, `S3`, `Resp`, `Websocket`, `McpHttp`, `McpTcp` | Comma-separated |
+| `protocol` | `Rest`, `S3`, `Resp`, `Websocket`, `McpHttp`, `McpTcp`, `Nfs`, `Smb` | Comma-separated |
 | `operation` | Operation names | Comma-separated; case-insensitive for RESP commands |
 | `container` | Container name | |
 | `containers` | Container names, comma-separated, at most 1000 | Only these containers; see [Restricting to a set of containers](#restricting-to-a-set-of-containers) |
@@ -725,7 +733,7 @@ curl 'http://127.0.0.1:8000/v1.0/admin/analytics/catalog?range=day'
 {
   "Enabled": true,
   "CaptureKeys": true,
-  "Protocols": [ "Rest", "S3", "Resp", "Websocket", "McpHttp", "McpTcp" ],
+  "Protocols": [ "Rest", "S3", "Resp", "Websocket", "McpHttp", "McpTcp", "Nfs", "Smb" ],
   "Operations": [ { "Protocol": "Resp", "Operation": "GET", "Count": 8000, "Blocking": false, "CommandFamily": "@string" } ],
   "Containers": [ { "Id": "ctr_2", "Name": "cache" }, { "Id": "ctr_1", "Name": "media" } ],
   "Tiers": [

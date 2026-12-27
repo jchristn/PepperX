@@ -355,6 +355,7 @@ namespace PepperX.Core.Memory.Engine
             MemoryGateAudit.Begin();
             MemoryGateAudit.AssertNotHeld(container.Gate);
             if (!container.Gate.TryEnterRead()) return LockKeySlowAsync(context, container, key, create, token);
+            if (container.HasLinks && Store.IsLinkedName(container, key)) return LockLinkedAsync(container, key, token);
 
             int stripe = Store.Locks.GetStripe(container.Id, key);
             Task wait;
@@ -400,6 +401,7 @@ namespace PepperX.Core.Memory.Engine
 
             MemoryGateAudit.AssertNotHeld(container.Gate);
             if (!container.Gate.TryEnterRead()) return RunKeyWriteSlowAsync(context, container, key, state, body, token);
+            if (container.HasLinks && Store.IsLinkedName(container, key)) return RunLinkedWriteAsync(container, key, state, body, token);
 
             int stripe = Store.Locks.GetStripe(container.Id, key);
             if (!Store.Locks.TryWait(stripe)) return RunKeyWriteWaitAsync(container, stripe, state, body, token);
@@ -1066,12 +1068,22 @@ namespace PepperX.Core.Memory.Engine
                     metadata.Etag = labelsAndTagsFrom.Etag;
                 }
             }
+            // A string over a string is a new version of the same object, as in Durable mode: its ID, mode, owner, and links stay. A
+            // value of another type keeps the ID, unless the key is one of several names: then it is an object of its own.
+            bool replaces = old != null && !old.Removed;
+            List<string>? names = replaces ? Store.LinkedNames(container, key) : null;
+            bool same = replaces && value.ValueType == ValueTypeEnum.String && old!.ValueType == ValueTypeEnum.String;
+            if (same) metadata.InheritFrom(old!.Metadata);
+            else if (names != null) metadata.ObjectId = Store.NextObjectId();
+            else if (replaces) metadata.ObjectId = old!.Metadata.ObjectId;
             MemoryEntry entry = Store.PrepareEntry(metadata, value, 0, reservedBytes, Scope);
             if (value.ValueType != ValueTypeEnum.String) entry.Metadata.MemberBytes = value.ValueBytes;
             entry.PendingNew = old == null || old.Removed;
             // In a versioned container the old string stays as a noncurrent version (V2).
-            if (old != null && !old.Removed) Store.SupersedeEntry(container, old);
+            if (replaces) Store.SupersedeEntry(container, old!, true);
             Store.CommitEntry(container, entry);
+            if (names != null && same) Store.MirrorLinks(container, entry);
+            else if (names != null) Store.RecountLinks(container, names, key);
             return entry;
         }
 
@@ -1094,15 +1106,19 @@ namespace PepperX.Core.Memory.Engine
             Extent prior = old.Metadata;
             if (prior.LabelsIfAny != null) metadata.Labels = new List<string>(prior.LabelsIfAny);
             if (prior.TagsIfAny != null) metadata.Tags = new Dictionary<string, string>(prior.TagsIfAny);
-            metadata.ContentType = prior.ContentType;
+            // FP3.12: content written to a symbolic link makes it an ordinary file, so the link's content type does not carry over.
+            if (!IsSymlink(prior)) metadata.ContentType = prior.ContentType;
             metadata.Attributes = ObjectAttributes.ForChangedPayload(prior.Attributes);
             metadata.HasMetadataObject = prior.HasMetadataObject;
+            // The change is a new version of the same object: its ID, mode, owner, and links stay.
+            metadata.InheritFrom(prior);
             object? metadataObject = old.MetadataObject;
 
             MemoryEntry entry = Store.PrepareEntry(metadata, value, old.MetadataObjectBytes, 0, Scope);
             entry.MetadataObject = metadataObject;
-            Store.SupersedeEntry(container, old);
+            Store.SupersedeEntry(container, old, true);
             Store.CommitEntry(container, entry);
+            if (container.HasLinks) Store.MirrorLinks(container, entry);
             return entry;
         }
 
@@ -1122,7 +1138,11 @@ namespace PepperX.Core.Memory.Engine
             long reserved = growth > 0 ? Store.ReserveBytes(growth, Scope) : 0;
             long oldSize = entry.Metadata.SizeBytes;
             ValueTypeEnum oldType = entry.ValueType;
+            MemoryStringValue? before = entry.Value as MemoryStringValue;
+            Store.AddNative((value as MemoryStringValue)?.NativePayload);
             entry.SetValue(value);
+            Store.RemoveNative(before?.NativePayload);
+            Store.Unshare(entry, before?.SharedPayloads);
             // S06: the bytes changed in place, so a stored checksum, part layout, and multipart ETag no longer describe
             // them; the user metadata and content headers stay, as labels and tags do. (The entry's base bytes keep the
             // dropped fields' small charge until the entry is replaced.)
@@ -1131,6 +1151,11 @@ namespace PepperX.Core.Memory.Engine
                 entry.Metadata.Attributes = ObjectAttributes.ForChangedPayload(entry.Metadata.Attributes);
                 entry.Metadata.Etag = null;
             }
+            // A write moves the times a file client set, as a new version does.
+            if (entry.Metadata.Posix != null && (entry.Metadata.Posix.ModifiedUtc.HasValue || entry.Metadata.Posix.ChangedUtc.HasValue || entry.Metadata.Posix.AccessedUtc.HasValue))
+                entry.Metadata.InheritFrom(entry.Metadata);
+            // FP3.12: content written to a symbolic link makes it an ordinary file.
+            if (value.ValueType == ValueTypeEnum.String && IsSymlink(entry.Metadata)) entry.Metadata.ContentType = Constants.OctetStreamContentType;
             if (oldType != value.ValueType)
             {
                 container.AdjustTypeCount(oldType, -1);
@@ -1144,13 +1169,25 @@ namespace PepperX.Core.Memory.Engine
         }
 
         /// <summary>
-        /// Whether a string entry's value can be swapped in place (it owns no payload record written by the
-        /// storage driver).
+        /// Whether metadata is that of a symbolic link (archive/FILE_PROTOCOLS_PLAN.md FP3.5): a string with the link content type.
+        /// </summary>
+        /// <param name="metadata">Metadata.</param>
+        /// <returns>True for a link.</returns>
+        internal static bool IsSymlink(Extent metadata)
+        {
+            return String.Equals(metadata.ContentType, PepperX.Core.Database.Memory.MemoryNamespaceMethods.SymlinkContentType, StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// Whether a string entry's value can be swapped in place: it owns no payload record written by the storage driver, and its
+        /// row does not describe the content itself, as a file's inline bytes or piece list do (what reads the file by its row would
+        /// see the old bytes).
         /// </summary>
         /// <param name="entry">Entry.</param>
         /// <returns>True when <see cref="SwapValue"/> may be used.</returns>
         internal static bool CanSwap(MemoryEntry entry)
         {
+            if (entry.Metadata.ContentForm == ContentFormEnum.Inline || entry.Metadata.ContentForm == ContentFormEnum.Pieces) return false;
             MemoryStringValue? text = entry.Value as MemoryStringValue;
             return text == null ? !entry.OwnsRecord : text.Record == null && !entry.OwnsRecord;
         }
@@ -1251,6 +1288,8 @@ namespace PepperX.Core.Memory.Engine
         {
             CommandBudget.BeginChange();
             // A delete without a version ID: in a versioned container it leaves a delete marker (D2).
+            // One of several names of an object: only the name goes, and the others count one less.
+            if (container.HasLinks && !entry.Removed && Store.IsLinkedName(container, entry.Key)) return Store.RemoveName(container, entry.Key);
             return Store.DeleteEntry(container, entry, MemoryRemovalReasonEnum.Deleted);
         }
 
@@ -1263,6 +1302,7 @@ namespace PepperX.Core.Memory.Engine
         {
             CommandBudget.BeginChange();
             Store.SetEntryExpiry(entry, expiresUtc);
+            Store.MirrorExpiry(entry, expiresUtc);
         }
 
         /// <summary>
@@ -1324,7 +1364,7 @@ namespace PepperX.Core.Memory.Engine
         {
             bool created = TakeNew(entry);
             if (!EventsEnabled) return;
-            Publish(ObjectEventTypeEnum.Written, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, command, entry.Version, entry.ExpiresUtc, null, created);
+            Publish(ObjectEventTypeEnum.Written, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, command, entry.Version, entry.ExpiresUtc, null, created, objectId: entry.Metadata.ObjectId);
         }
 
         /// <summary>
@@ -1339,7 +1379,7 @@ namespace PepperX.Core.Memory.Engine
             MemoryEncodings.Observe(entry.Value, "set");
             bool created = TakeNew(entry);
             if (!EventsEnabled) return;
-            Publish(ObjectEventTypeEnum.Written, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, null, entry.Version, entry.ExpiresUtc, null, created);
+            Publish(ObjectEventTypeEnum.Written, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, null, entry.Version, entry.ExpiresUtc, null, created, objectId: entry.Metadata.ObjectId);
         }
 
         /// <summary>
@@ -1365,7 +1405,7 @@ namespace PepperX.Core.Memory.Engine
             ObjectEventTypeEnum type = entry.ValueType == ValueTypeEnum.String ? ObjectEventTypeEnum.Written : ObjectEventTypeEnum.Modified;
             // GEOADD runs ZADD in Redis and is announced as zadd (the geo hint above still marks the key).
             string name = String.Equals(command, "geoadd", StringComparison.Ordinal) ? "zadd" : command;
-            Publish(type, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, name, entry.Version, entry.ExpiresUtc, null, created);
+            Publish(type, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, name, entry.Version, entry.ExpiresUtc, null, created, objectId: entry.Metadata.ObjectId);
         }
 
         /// <summary>
@@ -1377,7 +1417,7 @@ namespace PepperX.Core.Memory.Engine
         internal void PublishDeleted(MemoryContainer container, MemoryEntry entry, string command)
         {
             if (!EventsEnabled) return;
-            Publish(ObjectEventTypeEnum.Deleted, container, entry.Key, entry.ExtentId, null, entry.ValueType, command, null, null, null);
+            Publish(ObjectEventTypeEnum.Deleted, container, entry.Key, entry.ExtentId, null, entry.ValueType, command, null, null, null, objectId: entry.Metadata.ObjectId);
         }
 
         /// <summary>
@@ -1389,7 +1429,7 @@ namespace PepperX.Core.Memory.Engine
         internal void PublishExpiryChanged(MemoryContainer container, MemoryEntry entry, string command)
         {
             if (!EventsEnabled) return;
-            Publish(ObjectEventTypeEnum.ExpiryChanged, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, command, entry.Version, entry.ExpiresUtc, null);
+            Publish(ObjectEventTypeEnum.ExpiryChanged, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, command, entry.Version, entry.ExpiresUtc, null, objectId: entry.Metadata.ObjectId);
         }
 
         /// <summary>
@@ -1407,7 +1447,8 @@ namespace PepperX.Core.Memory.Engine
         /// <param name="expiresUtc">Expiry, or null.</param>
         /// <param name="reason">Reason (eviction), or null.</param>
         /// <param name="created">Whether the change created the key.</param>
-        internal void Publish(ObjectEventTypeEnum type, string containerId, string containerName, string key, string? extentId, long? sizeBytes, ValueTypeEnum valueType, string? command, long? version, DateTime? expiresUtc, string? reason, bool created = false)
+        /// <param name="objectId">Object ID; 0 when unknown.</param>
+        internal void Publish(ObjectEventTypeEnum type, string containerId, string containerName, string key, string? extentId, long? sizeBytes, ValueTypeEnum valueType, string? command, long? version, DateTime? expiresUtc, string? reason, bool created = false, long objectId = 0)
         {
             if (!EventsEnabled) return;
             Events!.Publish(new ObjectEvent
@@ -1424,6 +1465,7 @@ namespace PepperX.Core.Memory.Engine
                 ExpiresUtc = expiresUtc,
                 Reason = reason,
                 Created = created,
+                ObjectId = objectId > 0 ? objectId : null,
                 TimestampUtc = DateTime.UtcNow
             });
         }
@@ -1432,9 +1474,9 @@ namespace PepperX.Core.Memory.Engine
 
         #region Private-Methods
 
-        private void Publish(ObjectEventTypeEnum type, MemoryContainer container, string key, string? extentId, long? sizeBytes, ValueTypeEnum valueType, string? command, long? version, DateTime? expiresUtc, string? reason, bool created = false)
+        private void Publish(ObjectEventTypeEnum type, MemoryContainer container, string key, string? extentId, long? sizeBytes, ValueTypeEnum valueType, string? command, long? version, DateTime? expiresUtc, string? reason, bool created = false, long objectId = 0)
         {
-            Publish(type, container.Id, container.GetName(), key, extentId, sizeBytes, valueType, command, version, expiresUtc, reason, created);
+            Publish(type, container.Id, container.GetName(), key, extentId, sizeBytes, valueType, command, version, expiresUtc, reason, created, objectId);
         }
 
         private MemoryEntry? LiveEntry(MemoryContainer container, string key)
@@ -1493,12 +1535,13 @@ namespace PepperX.Core.Memory.Engine
 
         private async Task<MemoryMultiLock> LockKeysCoreAsync(MemoryContainer container, IReadOnlyList<string> keys, CancellationToken token)
         {
-            int[] stripes = Store.Locks.GetOrderedStripes(container.Id, keys);
             MemoryMultiLock held = new MemoryMultiLock(Store, Array.Empty<int>());
             await EnterReadAsync(container, token).ConfigureAwait(false);
             held.AddReadGate(container);
+            int[] stripes;
             try
             {
+                stripes = Store.Locks.GetOrderedStripes(container.Id, Store.WithLinkedNames(container, keys));
                 await Store.Locks.WaitAllUnlessBusyAsync(stripes, false, container.Id, token).ConfigureAwait(false);
             }
             catch (Exception)
@@ -1565,6 +1608,22 @@ namespace PepperX.Core.Memory.Engine
                     }
                 }
 
+                // Hard links: the stripes of every name of a linked key. The gates are held, so the names stay as they are.
+                bool linked = false;
+                for (int i = 0; i < keys.Count; i++)
+                {
+                    MemoryContainer? container = Store.GetContainer(keys[i].ContainerId);
+                    List<string>? names = container != null ? Store.LinkedNames(container, keys[i].Key) : null;
+                    if (names == null) continue;
+                    linked = true;
+                    foreach (string name in names) stripeSet.Add(Store.Locks.GetStripe(container!.Id, name));
+                }
+                if (linked)
+                {
+                    stripes = new int[stripeSet.Count];
+                    stripeSet.CopyTo(stripes);
+                }
+
                 // After every gate and before any stripe
                 for (int i = 0; rooms != null && i < rooms.Count; i++)
                 {
@@ -1593,6 +1652,39 @@ namespace PepperX.Core.Memory.Engine
             return held;
         }
 
+        // A key that is one of several names of an object: the stripes of every name, as a write through one changes them all. The
+        // caller holds the gate's read side, which keeps the set of names as it is; the lock releases it.
+        private async Task<MemoryMultiLock> LockNamesAsync(MemoryContainer container, string key, CancellationToken token)
+        {
+            MemoryMultiLock held = new MemoryMultiLock(Store, Array.Empty<int>());
+            held.AddReadGate(container);
+            try
+            {
+                int[] stripes = Store.Locks.GetOrderedStripes(container.Id, Store.WithLinkedNames(container, new string[] { key }));
+                await Store.Locks.WaitAllUnlessBusyAsync(stripes, false, container.Id, token).ConfigureAwait(false);
+                held.SetStripes(stripes);
+                return held;
+            }
+            catch (Exception)
+            {
+                held.Dispose();
+                throw;
+            }
+        }
+
+        private async ValueTask<MemoryKeyLock> LockLinkedAsync(MemoryContainer container, string key, CancellationToken token)
+        {
+            return new MemoryKeyLock(container, await LockNamesAsync(container, key, token).ConfigureAwait(false));
+        }
+
+        private async ValueTask<TResult> RunLinkedWriteAsync<TState, TResult>(MemoryContainer container, string key, TState state, Func<MemoryContainer, TState, TResult> body, CancellationToken token)
+        {
+            using (MemoryMultiLock held = await LockNamesAsync(container, key, token).ConfigureAwait(false))
+            {
+                return body(container, state);
+            }
+        }
+
         private async ValueTask<MemoryKeyLock> LockKeySlowAsync(DataTypeContext context, MemoryContainer container, string key, bool create, CancellationToken token)
         {
             await EnterReadAsync(container, token).ConfigureAwait(false);
@@ -1602,6 +1694,7 @@ namespace PepperX.Core.Memory.Engine
                 container.Gate.ExitRead();
                 return await LockKeyAsync(context, key, create, token).ConfigureAwait(false);
             }
+            if (container.HasLinks && Store.IsLinkedName(container, key)) return await LockLinkedAsync(container, key, token).ConfigureAwait(false);
 
             int stripe = Store.Locks.GetStripe(container.Id, key);
             try
@@ -1698,6 +1791,7 @@ namespace PepperX.Core.Memory.Engine
                 container.Gate.ExitRead();
                 return await RunKeyWriteAsync(context, key, state, body, token).ConfigureAwait(false);
             }
+            if (container.HasLinks && Store.IsLinkedName(container, key)) return await RunLinkedWriteAsync(container, key, state, body, token).ConfigureAwait(false);
 
             int stripe = Store.Locks.GetStripe(container.Id, key);
             if (!Store.Locks.TryWait(stripe)) return await RunKeyWriteWaitAsync(container, stripe, state, body, token).ConfigureAwait(false);

@@ -12,7 +12,7 @@ namespace PepperX.Core.Database.Interfaces
     /// Container snapshots, their schedules, and clone lineage in the metadata database (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN2).
     /// A snapshot's entries hold its extents by reference, as a backup's do, so the reclaimer keeps them.
     /// </summary>
-    public interface ISnapshotMethods
+    public interface ISnapshotMethods : ISnapshotTreeMethods
     {
         /// <summary>
         /// Insert a snapshot (state <see cref="SnapshotStateEnum.Capturing"/>).
@@ -216,6 +216,69 @@ namespace PepperX.Core.Database.Interfaces
         Task<int> RegisterAsync(Snapshot snapshot, IReadOnlyList<Extent> extents, IReadOnlyList<BackupObjectRecord> entries, CancellationToken token = default);
 
         /// <summary>
+        /// Add entries to a snapshot that an earlier rebuild registered without them, and the extent rows they need. Entries the
+        /// snapshot has are kept as they are. The default does nothing (Memory mode registers no snapshots).
+        /// </summary>
+        /// <param name="snapshot">The registered snapshot.</param>
+        /// <param name="extents">Extent rows to insert when missing.</param>
+        /// <param name="entries">Entries.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True, or false when the snapshot is gone.</returns>
+        Task<bool> AddEntriesAsync(Snapshot snapshot, IReadOnlyList<Extent> extents, IReadOnlyList<BackupObjectRecord> entries, CancellationToken token = default)
+        {
+            return Task.FromResult(false);
+        }
+
+        /// <summary>
+        /// Put the pieces and the inline content of versions in their records, read from the version rows the records name. A record
+        /// whose content is one extent, or whose row is gone, stays as it is. The default does nothing.
+        /// </summary>
+        /// <param name="records">Records.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        Task AddContentAsync(IReadOnlyList<BackupObjectRecord> records, CancellationToken token = default)
+        {
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// Ready snapshots whose manifest in storage is missing or does not have the pieces of piece-list objects, in the order of
+        /// their identifiers. The default finds none.
+        /// </summary>
+        /// <param name="after">Only identifiers after this one, or null.</param>
+        /// <param name="limit">Most to return.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Identifiers.</returns>
+        Task<IReadOnlyList<string>> ListOldManifestsAsync(string? after, int limit, CancellationToken token = default)
+        {
+            return Task.FromResult<IReadOnlyList<string>>(new List<string>());
+        }
+
+        /// <summary>
+        /// Whether a manifest of the first format already says everything about a snapshot: it was written, and no entry is a piece
+        /// list or inline content. The default says yes.
+        /// </summary>
+        /// <param name="id">Snapshot.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when the manifest needs no rewrite.</returns>
+        Task<bool> IsOldManifestCompleteAsync(string id, CancellationToken token = default)
+        {
+            return Task.FromResult(true);
+        }
+
+        /// <summary>
+        /// Record that a snapshot's manifest in storage has the current format. The default does nothing.
+        /// </summary>
+        /// <param name="id">Snapshot.</param>
+        /// <param name="location">Where the manifest is, or null to keep what is recorded.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        Task MarkManifestAsync(string id, string? location, CancellationToken token = default)
+        {
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
         /// Ready snapshots past their expiry.
         /// </summary>
         /// <param name="token">Cancellation token.</param>
@@ -330,9 +393,11 @@ namespace PepperX.Core.Database.Interfaces
         /// <param name="id">Schedule.</param>
         /// <param name="expectedNextRunUtc">The next run that was read.</param>
         /// <param name="nextRunUtc">The run after it.</param>
+        /// <param name="job">The job that does the run. PostgreSQL creates it in the transaction that moves the next run on, so a
+        /// run is never lost; in Memory mode the caller creates it.</param>
         /// <param name="token">Cancellation token.</param>
-        /// <returns>True when this caller claimed the run.</returns>
-        Task<bool> ClaimScheduleRunAsync(string id, DateTime expectedNextRunUtc, DateTime? nextRunUtc, CancellationToken token = default);
+        /// <returns>Null when another node claimed the run, otherwise the claim, with the job where this call created it.</returns>
+        Task<ReleasedDelete?> ClaimScheduleRunAsync(string id, DateTime expectedNextRunUtc, DateTime? nextRunUtc, JobCreate job, CancellationToken token = default);
 
         /// <summary>
         /// Record a run's outcome.
@@ -351,6 +416,25 @@ namespace PepperX.Core.Database.Interfaces
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
         Task CreateCloneAsync(CloneRecord clone, CancellationToken token = default);
+
+        /// <summary>
+        /// Insert a clone's record and the job that fills it, in one transaction.
+        /// </summary>
+        /// <param name="clone">Clone.</param>
+        /// <param name="job">Its job.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The job, or null when the store cannot create it (Memory mode: the caller creates it).</returns>
+        Task<JobCreateResult?> CreateCloneAsync(CloneRecord clone, JobCreate job, CancellationToken token = default);
+
+        /// <summary>
+        /// Delete a snapshot and enqueue the job that frees what it held, in one transaction. A snapshot that an open clone still
+        /// reads is refused, whichever controller copies it and even while none does.
+        /// </summary>
+        /// <param name="id">Snapshot identifier.</param>
+        /// <param name="job">The clean-up job.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The extents released and the job (null in Memory mode), or null when there is no such snapshot.</returns>
+        Task<ReleasedDelete?> DeleteAsync(string id, JobCreate job, CancellationToken token = default);
 
         /// <summary>
         /// Read a clone's record by the clone's container identifier, or null.

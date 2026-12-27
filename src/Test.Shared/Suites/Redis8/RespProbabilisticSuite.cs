@@ -340,8 +340,8 @@ TDIGEST.MERGE {p}m 1 {p}s
         private static TestCaseDescriptor Keyspace(string suite, string family, ref int n, string typeName, string[] create, string[] read, string[] write)
         {
             string id = Id(family, n++);
-            RedisScript script = Redis8ParityKit.Keyspace(id + " keyspace", create, read, write);
-            return Redis8ParityKit.KeyspaceCase(suite, id, "TYPE, OBJECT, MEMORY USAGE, COPY refused, RENAME, DEL, expiry, WRONGTYPE, and SCAN TYPE " + typeName, script, typeName);
+            RedisScript script = Redis8ParityKit.Keyspace(id + " keyspace", create, read, write, redisCopies: false);
+            return Redis8ParityKit.KeyspaceCase(suite, id, "TYPE, OBJECT, MEMORY USAGE, COPY where Redis refuses it, RENAME, DEL, expiry, WRONGTYPE, and SCAN TYPE " + typeName, script, typeName);
         }
 
         private static TestCaseDescriptor Table(string suite, string family, ref int n, string module, DataTypeFamilyEnum f)

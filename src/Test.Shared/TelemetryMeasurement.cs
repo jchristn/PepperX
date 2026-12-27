@@ -58,7 +58,7 @@ namespace Test.Shared
         /// </summary>
         /// <param name="pairs">Key, value, key, value, ...</param>
         /// <returns>True when all match.</returns>
-        public bool Matches(string[] pairs)
+        public bool Matches(params string[] pairs)
         {
             for (int i = 0; i + 1 < pairs.Length; i += 2)
             {

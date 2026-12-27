@@ -8,42 +8,47 @@ namespace PepperX.Warden.Core.Database.Mysql.Queries
         /// <summary>
         /// Every column, in model order.
         /// </summary>
-        public const string Columns = "guid, tenantguid, name, backendname, createdbyguid, state, active, createdutc, lastupdateutc";
+        public const string Columns = "guid, tenantguid, name, backendname, createdbyguid, state, active, filenfs, filesmb, filereadonly, createdutc, lastupdateutc";
 
         /// <summary>
         /// Insert.
         /// </summary>
-        public const string Insert = "INSERT INTO containers (guid, tenantguid, name, backendname, createdbyguid, state, active, createdutc, lastupdateutc) VALUES (@guid, @tenantguid, @name, @backendname, @createdbyguid, @state, @active, @createdutc, @lastupdateutc)";
+        public const string Insert = "INSERT INTO containers (guid, tenantguid, name, backendname, createdbyguid, state, active, filenfs, filesmb, filereadonly, createdutc, lastupdateutc) VALUES (@guid, @tenantguid, @name, @backendname, @createdbyguid, @state, @active, @filenfs, @filesmb, @filereadonly, @createdutc, @lastupdateutc)";
 
         /// <summary>
         /// Read by ID within a tenant.
         /// </summary>
-        public const string Select = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, createdutc, lastupdateutc FROM containers WHERE tenantguid = @tenantguid AND guid = @guid";
+        public const string Select = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, filenfs, filesmb, filereadonly, createdutc, lastupdateutc FROM containers WHERE tenantguid = @tenantguid AND guid = @guid";
 
         /// <summary>
         /// Read by frontend name within a tenant.
         /// </summary>
-        public const string SelectByName = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, createdutc, lastupdateutc FROM containers WHERE tenantguid = @tenantguid AND name = @name";
+        public const string SelectByName = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, filenfs, filesmb, filereadonly, createdutc, lastupdateutc FROM containers WHERE tenantguid = @tenantguid AND name = @name";
 
         /// <summary>
         /// Read by backend name in any tenant.
         /// </summary>
-        public const string SelectByBackendName = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, createdutc, lastupdateutc FROM containers WHERE backendname = @backendname";
+        public const string SelectByBackendName = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, filenfs, filesmb, filereadonly, createdutc, lastupdateutc FROM containers WHERE backendname = @backendname";
 
         /// <summary>
         /// Read by several backend names; <c>{0}</c> is the parameter list.
         /// </summary>
-        public const string SelectByBackendNames = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, createdutc, lastupdateutc FROM containers WHERE backendname IN ({0})";
+        public const string SelectByBackendNames = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, filenfs, filesmb, filereadonly, createdutc, lastupdateutc FROM containers WHERE backendname IN ({0})";
 
         /// <summary>
         /// Select a tenant's records by several frontend names; <c>{0}</c> is the parameter list.
         /// </summary>
-        public const string SelectByNames = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, createdutc, lastupdateutc FROM containers WHERE tenantguid = @tenantguid AND name IN ({0})";
+        public const string SelectByNames = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, filenfs, filesmb, filereadonly, createdutc, lastupdateutc FROM containers WHERE tenantguid = @tenantguid AND name IN ({0})";
 
         /// <summary>
         /// Compare-and-set the state; reports the row it changed.
         /// </summary>
         public const string Transition = "UPDATE containers SET state = @tostate, lastupdateutc = @now WHERE tenantguid = @tenantguid AND guid = @guid AND state = @fromstate";
+
+        /// <summary>
+        /// Change how NFS and SMB clients may use a container; a null keeps the value.
+        /// </summary>
+        public const string ChangeFileAccess = "UPDATE containers SET filenfs = COALESCE(@nfs, filenfs), filesmb = COALESCE(@smb, filesmb), filereadonly = COALESCE(@readonly, filereadonly), lastupdateutc = @now WHERE tenantguid = @tenantguid AND guid = @guid";
 
         /// <summary>
         /// Replace the backend name of a provisioning record; reports the row it changed.
@@ -73,17 +78,17 @@ namespace PepperX.Warden.Core.Database.Mysql.Queries
         /// <summary>
         /// Records not active, last updated before a time, oldest first.
         /// </summary>
-        public const string ListPending = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, createdutc, lastupdateutc FROM containers WHERE state <> @active AND lastupdateutc < @before ORDER BY lastupdateutc, id LIMIT @take OFFSET @skip";
+        public const string ListPending = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, filenfs, filesmb, filereadonly, createdutc, lastupdateutc FROM containers WHERE state <> @active AND lastupdateutc < @before ORDER BY lastupdateutc, id LIMIT @take OFFSET @skip";
 
         /// <summary>
         /// First page of every record by ID.
         /// </summary>
-        public const string ListFirstPage = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, createdutc, lastupdateutc FROM containers ORDER BY guid LIMIT @take OFFSET @skip";
+        public const string ListFirstPage = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, filenfs, filesmb, filereadonly, createdutc, lastupdateutc FROM containers ORDER BY guid LIMIT @take OFFSET @skip";
 
         /// <summary>
         /// Next page of every record by ID.
         /// </summary>
-        public const string ListPageAfter = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, createdutc, lastupdateutc FROM containers WHERE guid > @after ORDER BY guid LIMIT @take OFFSET @skip";
+        public const string ListPageAfter = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, filenfs, filesmb, filereadonly, createdutc, lastupdateutc FROM containers WHERE guid > @after ORDER BY guid LIMIT @take OFFSET @skip";
 
         /// <summary>
         /// Count records by state.

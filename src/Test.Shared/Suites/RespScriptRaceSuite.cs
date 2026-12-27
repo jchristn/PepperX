@@ -734,7 +734,7 @@ namespace Test.Shared.Suites
             foreach (string step in new string[] { "'set', k .. i, 'v'", "'hset', k, 'f', i", "'pexpire', 'd' .. i, 100000", "'rename', 'd' .. i, 'e' .. i" })
             {
                 for (int i = 0; i < 6; i++) await OkAsync(writer, "EVAL", "for i = 1, 500 do redis.call('set', 'd' .. " + (i * 500) + " + i, 'v') end", "0").ConfigureAwait(false);
-                string reply = await writer.CommandAsync("EVAL", "local k = string.rep('k', 1000) for i = 1, 3000 do redis.pcall(" + step + ") end return 'ok'", "0").ConfigureAwait(false);
+                string reply = await writer.CommandAsync("EVAL", "local k = string.rep(string.rep('k', 199) .. '/', 4) .. string.rep('k', 200) for i = 1, 3000 do redis.pcall(" + step + ") end return 'ok'", "0").ConfigureAwait(false);
                 Check.True(reply.Contains("bytes of memory", StringComparison.Ordinal), step + ", reply " + reply);
                 Check.Equal(":3000\r\n", await writer.CommandAsync("DBSIZE").ConfigureAwait(false), step + ", keys");
             }

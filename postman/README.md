@@ -1,6 +1,6 @@
 # Postman collection
 
-549 requests covering the PepperX REST API (407, in the **REST** folder) and its S3 surface (142, in
+687 requests covering the PepperX REST API (545, in the **REST** folder) and its S3 surface (142, in
 **S3**), grouped by concern.
 Every request has `pm.test` assertions, so the whole collection runs clean in
 [Newman](https://github.com/postmanlabs/newman), and every request carries a description of the
@@ -37,7 +37,11 @@ behavior it shows: why object keys are a query parameter, why deletes wait, why 
 | `requestId` | *(captured)* | A request-history record id, captured by **Request history > List requests** |
 | `analyticsFrom`, `analyticsTo`, `analyticsMonthAgo` | *(set)* | Window bounds the Analytics custom-window and too-many-points requests set before they run |
 | `analyticsCaptureKeys` | *(captured)* | `Analytics.CaptureKeys`, captured by **Analytics > Catalog** for the top-keys check |
+| `smbAccountName` | *(set by File sharing)* | The SMB account **File sharing** creates and deletes: `{{container}}-smb` (its last 32 characters) unless the environment sets it |
+| `smbShareId` | *(captured)* | The SMB share ID (`shr_...`), captured by **File sharing > Create an SMB share** |
+| `fileHoldObjectId`, `fileHoldId` | *(captured)* | The file **File sharing > Create a file to hold** creates, and the ID of the open on it from **List open files and locks** |
 | `analyticsCapacityGauge` | *(set)* | `MemoryUsedBytes` or `DatabaseBytes`, set from `serverMode` by **Analytics > Gauges: capacity** |
+| `nfsExportId` | *(captured)* | The NFS export **File sharing > Create NFS export** creates; the later requests in that folder read, replace, and delete it. In the environment as well as the collection; the create request sets both |
 
 Upload ids (`partsUploadId` for the two-part upload), part ETags, the conditional-write ETag (`s3CasEtag`),
 the `ListBuckets` continuation token (`s3BucketsToken`), backup ids, snapshot names, ids, and tokens (`snapshot`,
@@ -49,7 +53,7 @@ variables by the requests that produce them, so nothing needs pasting by hand.
 
 **REST** runs in this order: Health, Containers, Objects, Search, Data types, Redis 8 types and
 search, Backups, Snapshots, Admin, Storage, Request history, Analytics, Multipart, Binary and empty keys, Versioning,
-Memory mode, Cleanup. The destructive deletes live in **Cleanup** at the end (which also empties the container
+Memory mode, Files, File sharing, Cleanup. The destructive deletes live in **Cleanup** at the end (which also empties the container
 with `FLUSHDB` through the command interface), so running straight through does not delete what
 later folders depend on.
 
@@ -85,8 +89,8 @@ later folders depend on.
   and `KeyBase64` naming different bytes and invalid base64 refused with `400` (the same bytes in both
   are accepted), the empty key with `"Key": ""` and a null `Key` running keyless, a transaction watching a binary key (committed and aborted), object
   write, read, and metadata with `?keyBase64=` (standard and URL-safe) and with `?key=` octets
-  (`bo%2F%FF`), the object routes refusing the empty key with `400` ("The empty key is reachable only
-  over RESP and the command interface."), and a listing showing `Key` null plus `KeyBase64` and
+  (`bo%2F%FF`), the object routes refusing the empty key with `400` ("Keys must be file paths, so the empty
+  key is refused on every protocol."), and a listing showing `Key` null plus `KeyBase64` and
   `"Key": ""`. The folder deletes the keys it writes. It needs a server with binary key support
   (0.2.0, Phase M24); an older build fails these requests.
 - **Versioning**: object versioning in its own container, `{{container}}-versions` (see
@@ -116,13 +120,22 @@ later folders depend on.
   whole cluster: one set with `?scope=cluster` to the value that it has, the settings of the cluster and the state of each
   controller, the same setting refused on one controller (`409 Conflict`), its release, and a second release (`404`). If you
   stop it halfway, run **Release a setting of the cluster**. A setting that the cluster had before stays set. On a Memory
-  controller the first two are `409 NotSupportedInMode` and the others are skipped.
+  controller the first two are `409 NotSupportedInMode` and the others are skipped. Last, the keys the 0.7.0 migration
+  renamed because they could not be file paths ([REST_API.md](../docs/REST_API.md#key-renames)): the GET list, the same
+  list as CSV (`Accept: text/csv`), and the POST enumerate form. A Memory controller lists none.
 - **Storage**: storage administration ([REST_API.md](../docs/REST_API.md#storage)): health and cluster members, storage nodes, volumes,
-  protection policies, the protection of a container, jobs, unreadable objects, orphan shards, and rebalance plans. Every list has a request for the first page, one
+  protection policies, the protection of a container, storage jobs, unreadable objects, orphan shards, and rebalance plans. Every list has a request for the first page, one
   for the next page (with the captured `ContinuationToken`, skipped when there is none), and the `POST .../enumerate` form;
   volumes also page with `skip`, fullest first. It shows `409 PolicyUnsatisfiable` with its `Context`, a purge and a delete of the default
   policy refused, and queries that are `400`. It works in its own container, `{{container}}-storage`, and deletes it and its policy
   again. On a Memory controller the reads run, and the changes are `409 NotSupportedInMode` or skipped.
+- **Jobs**: background jobs of every kind under `/v1.0/admin/jobs` ([REST_API.md](../docs/REST_API.md#jobs)): the GET list
+  (with the filters `kind`, `state`, `container`, `tenantId`, `parentJobId`, `scheduleId`, and the dates as disabled query
+  parameters) and its next page, the `POST .../enumerate` form and an unknown member refused with `400`, the summary, the kind
+  registry, a job read (skipped when there is none) and an unknown one (`404`), the schedules (list and read of
+  `{{jobSchedule}}`, default `expiry-sweep`), a change of its interval, a reset to its defaults, a change with both an interval and
+  a cron expression refused with `400`, a run of the schedule (`202`), a cancel of that run (`200`, or `409` when it already
+  ended), a retry of it (`409` unless it failed), and the liveness loops. It works in Durable and Memory mode.
 
 - **Analytics**: the built-in analytics routes under `/v1.0/admin/analytics` (see
   [ANALYTICS.md](../docs/ANALYTICS.md)): the catalog, a series for each metric over each preset range
@@ -134,6 +147,20 @@ later folders depend on.
   1,000 points, an unknown metric), and reset without and then with `confirm=true`. The reset is
   last in the folder because it clears what the other requests read. Every request has a saved
   example written from the M25 contract; until a controller serves these routes they answer `404`.
+- **File sharing**: NFS exports first ([docs/NFS.md](../docs/NFS.md)): in `{{container}}-sharing`, create, list, enumerate,
+  read, replace, an invalid CIDR (`400`), delete, and read the deleted export (`404`); captures `nfsExportId`. Then SMB shares
+  and accounts ([docs/SMB.md](../docs/SMB.md)). Reads the `Smb` settings block and the `SMB`
+  protocol entry, then in its own container, `{{container}}-smb`, creates an account, lists and enumerates accounts, reads,
+  replaces, sets a password, and generates one (the only answer that carries a password); creates a share on a folder, lists
+  and enumerates shares by container, reads, replaces (leaving `Accounts` out lets every account in), and deletes it twice
+  (`204`, then `404`); deletes the account and reads it (`404`). The refusals are provoked on purpose: a taken name ignoring case
+  (`409 Conflict`), a short password and an update that carries one (`400 BadRequest`, `Context.Field`), a missing folder
+  (`404`), a file as the folder (`409 NotADirectory`), and no client networks (`400`). Shares and accounts work whether or not
+  `Smb.Enabled` is set, in either mode; `Warnings` on a created or replaced share says why clients cannot connect yet. No
+  SMB client connects. Captures `smbShareId`. Last, the open files and locks of NFS and SMB clients: opens a file through the
+  internal state routes, lists it, releases it by ID and again (`404`), releases everything a client holds, and the `400`
+  answers for a release without `Id` and `ClientId` and for the client ID of 32 zeros. Captures `fileHoldObjectId` and
+  `fileHoldId`.
 
 The **S3** folder mirrors the S3-compatible surface (`{{s3BaseUrl}}`): Buckets, Objects, Multipart,
 Versioning, then its own Cleanup. Requests are signed with Postman's `awsv4` auth; presigned URLs and POST policies are
@@ -252,7 +279,7 @@ Write query values URL-encoded: the script signs the query exactly as it is writ
 
 ## PepperX.Warden collection
 
-`PepperX.Warden.postman_collection.json` (294 requests in 24 folders) and
+`PepperX.Warden.postman_collection.json` (335 requests in 27 folders) and
 `PepperX.Warden.postman_environment.json` cover the
 Warden management API ([docs/WARDEN_REST_API.md](../docs/WARDEN_REST_API.md)), the token routes on
 both ports, controller status and drain refusals, and one container create through Warden's REST data
@@ -318,6 +345,9 @@ that one, and an `x-tenant-guid` naming the other tenant (`400`); and the audit 
 `requestType=ObjectWrite`, `statusCode=403` find the `Viewer`'s denial; `501` finds the refused requests; an unknown
 protocol or a non-numeric status code is `400`) and request history by protocol. **Cleanup** deletes the folder's
 buckets, credential, and user and restores the settings.
+
+Run it against one Warden. Settings apply to the Warden that answers, so behind a load balancer with two (`compose.warden.yaml`) the requests
+after a change of settings can reach the other one, and six assertions on POST uploads and virtual-hosted addressing fail.
 
 The POST upload through Warden needs the controller behind it to list Warden in `S3.TrustedProxies`
 (`PEPPERX_S3_TRUSTED_PROXIES`), since the controller honors Warden's `x-pepperx-post-policy-verified` only from a trusted

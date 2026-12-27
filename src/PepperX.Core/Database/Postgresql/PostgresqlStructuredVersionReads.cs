@@ -22,7 +22,7 @@ namespace PepperX.Core.Database.Postgresql
         #region Private-Members
 
         private const string _FindVersion =
-            " FROM extents WHERE container_id = @cid AND object_key = @key AND version_id = @vid AND state IN ('Active', 'Noncurrent', 'DeleteMarker') " +
+            " FROM extents WHERE " + NamespaceSql.HistoryKey + " AND version_id = @vid AND state IN ('Active', 'Noncurrent', 'DeleteMarker') " +
             "ORDER BY version_seq DESC LIMIT 1;";
 
         // A set's members still live at the command clock, with their expiries, and the count and bytes copied (the
@@ -49,7 +49,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <returns>The row (without labels and tags), or null.</returns>
         internal static async Task<Extent?> FindVersionAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, string key, string versionId, CancellationToken token)
         {
-            await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT " + PostgresqlExtentMethods.Columns + _FindVersion, connection, tx))
+            await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT " + PostgresqlExtentMethods.KeyedColumns + _FindVersion, connection, tx))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", key));

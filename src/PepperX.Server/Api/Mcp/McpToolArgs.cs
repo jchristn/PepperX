@@ -41,6 +41,9 @@ namespace PepperX.Server.Api.Mcp
         /// <summary>Freeform metadata object (for write).</summary>
         public object? Object { get; set; } = null;
 
+        /// <summary>File attributes to change (for update metadata, FP1.6): mode, uid, gid, accessedUtc, modifiedUtc, dosAttributes.</summary>
+        public PepperX.Core.Models.FileAttributes? FileAttributes { get; set; } = null;
+
         /// <summary>Whether to fail if the key exists (for write).</summary>
         public bool NoOverwrite { get; set; } = false;
 
@@ -67,6 +70,12 @@ namespace PepperX.Server.Api.Mcp
 
         /// <summary>Container names to enumerate (container enumeration), at most 1000.</summary>
         public List<string>? Names { get; set; } = null;
+
+        /// <summary>pepperx_file_delete: paths of the files and folders to delete.</summary>
+        public List<string>? Paths { get; set; } = null;
+
+        /// <summary>pepperx_file_delete_read and pepperx_file_delete_cancel: the delete's job ID.</summary>
+        public string? JobId { get; set; } = null;
 
         /// <summary>Time-to-live in whole seconds (greater than zero) for a write or an expiry change.</summary>
         public long? TtlSeconds { get; set; } = null;
@@ -127,7 +136,7 @@ namespace PepperX.Server.Api.Mcp
         /// <summary>Replace keys that exist in the target, or null for the default, true (pepperx_snapshot_restore).</summary>
         public bool? Overwrite { get; set; } = null;
 
-        /// <summary>Schedule name or identifier (pepperx_snapshot_schedule_read).</summary>
+        /// <summary>Schedule name or identifier (pepperx_snapshot_schedule_read, pepperx_job_schedule_update, pepperx_job_schedule_run).</summary>
         public string? Schedule { get; set; } = null;
 
         /// <summary>Keep the implicit snapshot of a clone of the live container (pepperx_clone_create).</summary>
@@ -177,7 +186,7 @@ namespace PepperX.Server.Api.Mcp
         public string? Role { get; set; } = null;
 
         /// <summary>
-        /// Storage jobs: only those of this kind.
+        /// Storage jobs and jobs: only those of this kind.
         /// </summary>
         public string? Kind { get; set; } = null;
 
@@ -251,6 +260,91 @@ namespace PepperX.Server.Api.Mcp
         /// null.
         /// </summary>
         public string? ExpiresHeader { get; set; } = null;
+
+        /// <summary>
+        /// Jobs: the job identifier (pepperx_job_get, pepperx_job_cancel, pepperx_job_retry).
+        /// </summary>
+        public string? Id { get; set; } = null;
+
+        /// <summary>
+        /// Jobs: only the jobs that this job started (pepperx_job_list).
+        /// </summary>
+        public string? ParentJobId { get; set; } = null;
+
+        /// <summary>
+        /// Jobs: only the jobs that this schedule enqueued (pepperx_job_list).
+        /// </summary>
+        public string? ScheduleId { get; set; } = null;
+
+        /// <summary>
+        /// Job schedules: turn the schedule on or off, or null to leave it (pepperx_job_schedule_update).
+        /// </summary>
+        public bool? Enabled { get; set; } = null;
+
+        /// <summary>
+        /// Job schedules: the new interval in seconds, or null (pepperx_job_schedule_update).
+        /// </summary>
+        public int? IntervalSeconds { get; set; } = null;
+
+        /// <summary>
+        /// Job schedules: the new cron expression, or null (pepperx_job_schedule_update).
+        /// </summary>
+        public string? Cron { get; set; } = null;
+
+        /// <summary>
+        /// Job schedules: return the schedule to its defaults (pepperx_job_schedule_update).
+        /// </summary>
+        public bool Reset { get; set; } = false;
+
+        /// <summary>
+        /// pepperx_file_hold_list: Nfs or Smb.
+        /// </summary>
+        public string? Protocol { get; set; } = null;
+
+        /// <summary>
+        /// pepperx_file_hold_list, pepperx_file_hold_release: the client that holds.
+        /// </summary>
+        public string? ClientId { get; set; } = null;
+
+        /// <summary>
+        /// pepperx_file_hold_release: why, for the log.
+        /// </summary>
+        public string? Reason { get; set; } = null;
+
+        /// <summary>
+        /// File tools (FP6.5): a path relative to the container root.
+        /// </summary>
+        public string? Path { get; set; } = null;
+
+        /// <summary>
+        /// pepperx_file_list: add attributes to each entry (default true).
+        /// </summary>
+        public bool? IncludeAttributes { get; set; } = null;
+
+        /// <summary>
+        /// pepperx_file_stat: follow links in the path.
+        /// </summary>
+        public bool FollowSymlinks { get; set; } = false;
+
+        /// <summary>
+        /// pepperx_file_read: auto, text, or base64.
+        /// </summary>
+        public string? Encoding { get; set; } = null;
+
+        /// <summary>
+        /// pepperx_file_write: content as UTF-8 text.
+        /// </summary>
+        public string? Text { get; set; } = null;
+
+        /// <summary>
+        /// pepperx_file_write: create missing folders.
+        /// </summary>
+        public bool CreateParents { get; set; } = false;
+
+        /// <summary>
+        /// pepperx_file_write: permissions for a new file, an octal string such as 0644.
+        /// </summary>
+        public string? Mode { get; set; } = null;
 
         #endregion
 

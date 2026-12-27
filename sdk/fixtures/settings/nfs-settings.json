@@ -1,0 +1,81 @@
+{
+  "Description": "The Nfs block and NFS protocol entry of the settings response, and the flat Nfs fields of a settings update. The C#, JavaScript, and Python unit tests all run it.",
+  "Settings": {
+    "Protocols": [
+      {
+        "Name": "NFS",
+        "Enabled": true,
+        "Hostname": "10.0.4.2",
+        "Port": 12049,
+        "Scheme": "nfs"
+      }
+    ],
+    "Nfs": {
+      "Enabled": true,
+      "Hostname": "10.0.4.2",
+      "Port": 12049,
+      "MountPort": 12048,
+      "LockManagerPort": 12803,
+      "RpcBindPort": 0,
+      "NsmPort": 12662,
+      "EnableNsmUdp": true,
+      "ServerHostnames": [
+        "files.example",
+        "10.0.4.2"
+      ],
+      "EnableV3": false,
+      "EnableV40": false,
+      "EnableV41": true,
+      "EnableV42": true,
+      "Tls": {
+        "PemCertificateFile": "/etc/pepperx/nfs.pem",
+        "PemPrivateKeyFile": "/etc/pepperx/nfs.key",
+        "Required": true,
+        "Configured": true
+      },
+      "GracePeriodSeconds": 120,
+      "SnapshotDirectory": false,
+      "MaxConnections": 2048,
+      "MaxIoBytes": 262144,
+      "ProxyProtocol": {
+        "Enabled": true,
+        "TrustedProxies": [
+          "10.0.0.5",
+          "fd00::/8"
+        ],
+        "HeaderTimeoutMs": 2500
+      }
+    }
+  },
+  "SettingsUpdate": {
+    "NfsEnabled": false,
+    "NfsHostname": "10.0.4.2",
+    "NfsPort": 12049,
+    "NfsMountPort": 12048,
+    "NfsLockManagerPort": 12803,
+    "NfsRpcBindPort": 0,
+    "NfsNsmPort": 12662,
+    "NfsEnableNsmUdp": true,
+    "NfsServerHostnames": [
+      "files.example",
+      "10.0.4.2"
+    ],
+    "NfsEnableV3": false,
+    "NfsEnableV40": false,
+    "NfsEnableV41": true,
+    "NfsEnableV42": true,
+    "NfsTlsPemCertificateFile": "/etc/pepperx/nfs.pem",
+    "NfsTlsPemPrivateKeyFile": "",
+    "NfsTlsRequired": true,
+    "NfsGracePeriodSeconds": 120,
+    "NfsSnapshotDirectory": false,
+    "NfsProxyProtocolEnabled": true,
+    "NfsTrustedProxies": [
+      "10.0.0.5",
+      "fd00::/8"
+    ],
+    "NfsProxyProtocolHeaderTimeoutMs": 2500,
+    "NfsMaxConnections": 2048,
+    "NfsMaxIoBytes": 262144
+  }
+}

@@ -1,0 +1,20 @@
+# pynfs NFSv4.0 tests that fail against a PepperX node, one per line:  <code>  <both|Durable|Memory>  <reason>
+# The run fails when a test that is not listed fails, and when a listed test passes: remove its line then.
+# A reason names a gap of OpenNFS 0.4.0 with the RFC section, or a deliberate behavior with the document that states it.
+
+# Special files
+SATT16   both  Not built: PepperX refuses special files over NFS, which OpenNFS offers for v4 and not for v3; RFC 7530 16.4.4 allows NFS4ERR_BADTYPE (docs/NFS.md, Known gaps)
+SATT17   both  Not built: PepperX refuses special files over NFS, which OpenNFS offers for v4 and not for v3; RFC 7530 16.4.4 allows NFS4ERR_BADTYPE (docs/NFS.md, Known gaps)
+LOOKSOCK both  Not built: needs the special file --maketree could not create, see SATT16
+LOOKFIFO both  Not built: needs the special file --maketree could not create, see SATT16
+LOOKCHAR both  Not built: needs the special file --maketree could not create, see SATT16
+LOOKBLK  both  Not built: needs the special file --maketree could not create, see SATT16
+
+# Locks
+LOCK24   both  OpenNFS, deliberate: LOCK with new_lock_owner for a lock-owner that already has lock state for the file is NFS4ERR_BAD_SEQID, as RFC 7530 16.10.5 says
+
+# Links
+LINK1a   both  Deliberate: a symbolic link has one name, so LINK of it is NFS4ERR_NOTSUPP (docs/NFS.md, Known gaps)
+
+# Opens
+OPEN20   both  OpenNFS gap: a v4.0 OPEN looks at share reservations before it asks the host whether the caller may open the file, so a caller without permission gets NFS4ERR_SHARE_DENIED for a file another client denies, where RFC 7530 16.16.6 wants NFS4ERR_ACCESS; it is refused either way

@@ -65,6 +65,7 @@ namespace PepperX.Core.Database.Postgresql
                 if (plan.AlreadyExpired)
                 {
                     // Redis deletes the key REPLACE named (reported as del) and stores nothing.
+                    if (existing != null) await s.RequireShareAsync(existing, FileShareAccessEnum.Write, token).ConfigureAwait(false);
                     if (existing != null) await s.DeleteAsync(context.Container, existing, true, "del", token).ConfigureAwait(false);
                     return new OkResult();
                 }

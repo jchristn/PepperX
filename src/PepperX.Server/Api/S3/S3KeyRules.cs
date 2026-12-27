@@ -2,6 +2,9 @@ namespace PepperX.Server.Api.S3
 {
     using System;
     using PepperX.Core.DataTypes;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
     using S3ServerLibrary;
     using S3ServerLibrary.S3Objects;
 
@@ -33,13 +36,16 @@ namespace PepperX.Server.Api.S3
         }
 
         /// <summary>
-        /// Refuse a key S3 must not write: one containing NUL (400 <c>InvalidArgument</c>).
+        /// Refuse a key S3 must not write: one containing NUL (400 <c>InvalidArgument</c>), or one that cannot be a file path
+        /// (400 <c>InvalidObjectName</c>, archive/FILE_PROTOCOLS_PLAN.md F15).
         /// </summary>
         /// <param name="key">Key string from the request.</param>
-        /// <exception cref="S3Exception">The key contains NUL.</exception>
+        /// <exception cref="S3Exception">The key contains NUL or cannot be a file path.</exception>
         public static void RequireWritable(string? key)
         {
             if (key != null && key.IndexOf('\0') >= 0) throw new S3Exception(new Error(ErrorCode.InvalidArgument, XmlSafe(key)));
+            // F15: a key that cannot be a file path is refused before the body is read.
+            if (key != null && KeyRules.Check(key, out string? part) is InvalidKeyReasonEnum reason) throw S3ErrorMapper.Map(new InvalidKeyException(key, reason, part), key);
         }
 
         /// <summary>

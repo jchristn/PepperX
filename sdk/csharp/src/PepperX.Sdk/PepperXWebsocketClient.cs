@@ -415,6 +415,8 @@ namespace PepperX.Sdk
                 ? new ObjectReadResult()
                 : JsonSerializer.Deserialize<ObjectReadResult>(response.Result.Value.GetRawText(), SdkJson.Options) ?? new ObjectReadResult();
             result.Data = String.IsNullOrEmpty(response.DataBase64) ? Array.Empty<byte>() : Convert.FromBase64String(response.DataBase64);
+            // The server sends the ETag bare; quote it as REST does, so one value compares on both surfaces.
+            if (!String.IsNullOrEmpty(result.ETag) && !result.ETag.StartsWith("\"", StringComparison.Ordinal)) result.ETag = "\"" + result.ETag + "\"";
             return result;
         }
 
@@ -450,6 +452,46 @@ namespace PepperX.Sdk
             WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectReadMetadata, container, keyText, keyBase64, versionId, null, token).ConfigureAwait(false);
             if (IsAbsent(response)) return null;
             return Require<ObjectMetadata>(response);
+        }
+
+        /// <summary>
+        /// Update an object's metadata (<c>ObjectUpdateMetadata</c>). The payload is preserved; a null collection in
+        /// <paramref name="update"/> leaves that field unchanged.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="update">Metadata changes: labels, tags, the metadata object, <see cref="UpdateMetadataRequest.ClearObject"/>, and file attributes.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The write result for the rewritten object.</returns>
+        /// <exception cref="PepperXException">The object does not exist, or the change is invalid.</exception>
+        public Task<ObjectWriteResponse> UpdateObjectMetadataAsync(string container, string key, UpdateMetadataRequest update, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return UpdateObjectMetadataCoreAsync(container, key, null, update, null, token);
+        }
+
+        /// <summary>
+        /// Update an object's metadata (<c>ObjectUpdateMetadata</c>). The payload is preserved; a null collection in
+        /// <paramref name="update"/> leaves that field unchanged.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes; bytes that are not valid UTF-8 travel as the envelope <c>KeyBase64</c>. The empty array is the empty key, which the server refuses on object operations.</param>
+        /// <param name="update">Metadata changes: labels, tags, the metadata object, <see cref="UpdateMetadataRequest.ClearObject"/>, and file attributes.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The write result for the rewritten object.</returns>
+        /// <exception cref="PepperXException">The object does not exist, or the change is invalid.</exception>
+        public Task<ObjectWriteResponse> UpdateObjectMetadataAsync(string container, byte[] key, UpdateMetadataRequest update, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            PepperXKey.ToWire(key, out string? keyText, out string? keyBase64);
+            return UpdateObjectMetadataCoreAsync(container, keyText, keyBase64, update, null, token);
+        }
+
+        private async Task<ObjectWriteResponse> UpdateObjectMetadataCoreAsync(string container, string? keyText, string? keyBase64, UpdateMetadataRequest update, string? versionId, CancellationToken token)
+        {
+            UpdateMetadataRequest body = update ?? new UpdateMetadataRequest();
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectUpdateMetadata, container, keyText, keyBase64, versionId, body, token).ConfigureAwait(false);
+            return Require<ObjectWriteResponse>(response);
         }
 
         /// <summary>
@@ -950,7 +992,12 @@ namespace PepperX.Sdk
             return SendAsync(operation, container, null, key, keyBase64, versionId, body, token);
         }
 
-        private async Task<WsResponseEnvelope> SendAsync(WsOperationEnum operation, string? container, string? snapshot, string? key, string? keyBase64, string? versionId, object? body, CancellationToken token)
+        private Task<WsResponseEnvelope> SendAsync(WsOperationEnum operation, string? container, string? snapshot, string? key, string? keyBase64, string? versionId, object? body, CancellationToken token)
+        {
+            return SendAsync(operation, container, snapshot, key, keyBase64, versionId, body, null, token);
+        }
+
+        private async Task<WsResponseEnvelope> SendAsync(WsOperationEnum operation, string? container, string? snapshot, string? key, string? keyBase64, string? versionId, object? body, string? dataBase64, CancellationToken token)
         {
             if (!IsConnected) throw new InvalidOperationException("The client is not connected; call ConnectAsync first.");
 
@@ -967,7 +1014,8 @@ namespace PepperX.Sdk
                 Key = key,
                 KeyBase64 = keyBase64,
                 VersionId = versionId,
-                Body = body
+                Body = body,
+                DataBase64 = dataBase64
             };
 
             byte[] payload = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(envelope, SdkJson.Options));

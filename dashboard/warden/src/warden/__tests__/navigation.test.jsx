@@ -102,11 +102,11 @@ afterEach(() => {
 });
 
 describe('navigation table', () => {
-  it('keeps the sidebar to twelve entries over thirty-eight pages', () => {
-    expect(NAV_ENTRIES).toHaveLength(12);
-    expect(NAV_ITEMS).toHaveLength(38);
-    expect(new Set(NAV_ITEMS.map((item) => item.id)).size).toBe(38);
-    expect(new Set(NAV_ITEMS.map((item) => item.path)).size).toBe(38);
+  it('keeps the sidebar to thirteen entries over forty-two pages', () => {
+    expect(NAV_ENTRIES).toHaveLength(13);
+    expect(NAV_ITEMS).toHaveLength(42);
+    expect(new Set(NAV_ITEMS.map((item) => item.id)).size).toBe(42);
+    expect(new Set(NAV_ITEMS.map((item) => item.path)).size).toBe(42);
   });
 
   it('maps every old page URL to its tab', () => {
@@ -170,7 +170,7 @@ describe('role filtering', () => {
   it('shows a system administrator every tab', async () => {
     renderAs(ADMIN, '/dashboard/access');
     await waitFor(() => expect(location()).toBe('/dashboard/access/users'));
-    expect(tabLabels('Access')).toEqual(['Users', 'Credentials', 'Roles', 'Permissions', 'Role permissions', 'Assignments', 'Effective permissions']);
+    expect(tabLabels('Access')).toEqual(['Users', 'Credentials', 'Roles', 'Permissions', 'Role permissions', 'Assignments', 'Effective permissions', 'File protocols']);
   });
 
   it('hides the tenant and node pages from a tenant administrator', async () => {

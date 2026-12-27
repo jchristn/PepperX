@@ -166,10 +166,89 @@ namespace PepperX.Server.Api.Rest
             Add(s, typeof(StorageVolumeQuery), "A query of volumes.", new { MinFillPercent = 80, FullestFirst = true });
             Add(s, typeof(UnreadableObjectQuery), "A query of objects that cannot be read.", new { IsLost = true });
             Add(s, typeof(OrphanShardQuery), "A query of files without a database row.", new { MaxResults = 100 });
+            Add(s, typeof(KeyRename), "A key the 0.7.0 migration renamed because it could not be a file path.", null);
+            Add(s, typeof(EnumerationResult<KeyRename>), "A page of key renames, ordered by container then old key.", null, "KeyRenameList");
+            Add(s, typeof(KeyRenameQuery), "A query of key renames.", new { MaxResults = 100 });
+            Add(s, typeof(NfsExport), "An NFS export: a folder of a container that NFS clients mount as host:/{Name}, with the client networks allowed, read-only, and squash (FP7).", new
+            {
+                Id = "nfx_mz9k2a1b_T4qLw8ZpX2c",
+                Name = "shop",
+                ContainerName = "shop",
+                ContainerId = "ctr_mry4fbo6_4XrvQxXgOey",
+                Path = "",
+                ObjectId = 0,
+                ClientNetworks = new[] { "10.0.4.0/24" },
+                ReadOnly = false,
+                Squash = "Root",
+                AnonymousUid = 65534,
+                AnonymousGid = 65534,
+                RequireTls = false,
+                CreatedUtc = "2026-12-23T10:20:00.0000000Z",
+                LastUpdateUtc = "2026-12-23T10:20:00.0000000Z"
+            });
+            Add(s, typeof(EnumerationResult<NfsExport>), "A page of NFS exports, ordered by name.", null, "NfsExportList");
+            Add(s, typeof(NfsExportQuery), "A query of NFS exports.", new { ContainerName = "shop", MaxResults = 100 });
+            Add(s, typeof(NfsExportRequest), "An NFS export to create, or the full replacement of one.", new
+            {
+                Name = "shop",
+                ContainerName = "shop",
+                Path = "",
+                ClientNetworks = new[] { "10.0.4.0/24" },
+                ReadOnly = false,
+                Squash = "Root"
+            });
+            Add(s, typeof(SmbShare), "An SMB share: a container, or a folder in it, offered to SMB clients on given networks. Warnings appears on create and update only.", new
+            {
+                Id = "shr_mz9k3c4d_Hq2Lm9XvB7e",
+                Name = "shop",
+                ContainerName = "shop",
+                ContainerId = "ctr_mry4fbo6_4XrvQxXgOey",
+                Path = "",
+                FolderObjectId = 4096,
+                ClientNetworks = new string[] { "10.0.4.0/24" },
+                ReadOnly = false,
+                Accounts = new string[] { "alice", "bob" },
+                GuestAccess = "ReadWrite",
+                Encryption = "Preferred",
+                WriteThroughAlways = false,
+                LastClientAddress = "10.0.4.17",
+                LastClientUtc = "2026-12-23T10:40:00.0000000Z",
+                CreatedUtc = "2026-12-23T10:21:00.0000000Z",
+                LastUpdateUtc = "2026-12-23T10:21:00.0000000Z"
+            });
+            Add(s, typeof(EnumerationResult<SmbShare>), "A page of SMB shares, ordered by name ignoring case.", null, "SmbShareList");
+            Add(s, typeof(SmbShareRequest), "Create or replace an SMB share. A field left out takes its default.", new { Name = "shop", ContainerName = "shop", Path = "", ClientNetworks = new string[] { "10.0.4.0/24" }, ReadOnly = false, Accounts = new string[] { "alice", "bob" }, GuestAccess = "None", Encryption = "Preferred", WriteThroughAlways = false });
+            Add(s, typeof(SmbShareQuery), "A query of SMB shares.", new { Container = "shop", MaxResults = 100 });
+            Add(s, typeof(SmbAccount), "An SMB account. Neither the password nor its NT one-way function value is returned.", new { Name = "alice", Uid = 1000, Gid = 1000, Groups = new long[] { 2000 }, HasPassword = true, PasswordSetUtc = "2026-12-23T10:22:00.0000000Z", Source = "Api", CreatedUtc = "2026-12-23T10:22:00.0000000Z", LastUpdateUtc = "2026-12-23T10:22:00.0000000Z" });
+            Add(s, typeof(EnumerationResult<SmbAccount>), "A page of SMB accounts, ordered by name ignoring case.", null, "SmbAccountList");
+            Add(s, typeof(SmbAccountRequest), "Create or replace an SMB account. Password is taken on create only.", new { Name = "alice", Uid = 1000, Gid = 1000, Groups = new long[] { 2000 }, Password = "correct horse battery" });
+            Add(s, typeof(SmbAccountQuery), "A query of SMB accounts.", new { Source = "Api", MaxResults = 100 });
+            Add(s, typeof(SmbAccountPasswordRequest), "Set an SMB account's password: Password, or Generate true.", new { Generate = true });
+            Add(s, typeof(SmbAccountPasswordResult), "When the password was set; Password only when it was generated.", new { Name = "alice", Password = "q7Vt-mN4c-Zr8w-Kd2p", PasswordSetUtc = "2026-12-23T10:23:00.0000000Z" });
+            Add(s, typeof(FileHold), "A file an NFS or SMB client has open, or the byte ranges a lock owner has locked in a file.", new
+            {
+                Id = "5b1f0c7a9d3e42668c0a4f7be2d19c35", Kind = "Lock", Protocol = "Nfs", ClientProtocol = "nfs3", ClientId = "node-1|build07", ClientName = "build07", Container = "shop", ObjectId = 4711, Path = "reports/2026.csv", Owner = "4182",
+                Access = "None", Deny = "None", Ranges = new object[] { new { Offset = 0, Length = 0, Exclusive = true } }, InstanceId = "node-1", NodeId = "node-1", InstanceLive = true, SinceUtc = "2026-12-25T07:02:00.0000000Z", AgeSeconds = 9300, Detached = false
+            });
+            Add(s, typeof(EnumerationResult<FileHold>), "A page of open files and locks, the oldest first.", null, "FileHoldList");
+            Add(s, typeof(FileHoldQuery), "A query of open files and locks.", new { Kind = "Lock", Protocol = "Nfs", Containers = new string[] { "shop" }, MaxResults = 100 });
+            Add(s, typeof(FileHoldReleaseRequest), "Release one open file or lock (Id), or everything a client holds (ClientId).", new { ClientId = "node-1|build07", Reason = "build07 was decommissioned" });
+            Add(s, typeof(FileHoldReleaseResult), "The outcome of each open and lock: Released, Pending, or Failed.", null);
+            Add(s, typeof(FileHoldOrderList), "What an instance is to release (internal).", null);
+            Add(s, typeof(FileHoldOrderAnswer), "The answer to an order to release (internal).", null);
             Add(s, typeof(ProtectionPolicyQuery), "A query of protection policies.", new { Scheme = "ErasureCoding" });
             Add(s, typeof(StorageJobQuery), "A query of storage jobs.", new { Kind = "Repair", State = "Running" });
             Add(s, typeof(RebalancePlanQuery), "A query of rebalance plans.", new { State = "Ready" });
             Add(s, typeof(RebalanceMoveQuery), "A query of rebalance moves.", new { State = "Failed" });
+            Add(s, typeof(Job), "A background job of any kind (F27). Progress counts UnitsDone of UnitsTotal in Unit, and bytes where the kind knows them; Progress is the fraction done, from 0 to 1 (0 while the total is not known). OwnerNodeId holds the lease until LeaseExpiresUtc, and LeaseEpoch grows with each claim. Cancellable says whether a cancel applies now.", new { Id = "job_mz1kj7u1_Rn4Mv5Fo6Ld", Kind = "Rename", State = "Running", Priority = 0, ParentJobId = (string?)null, ScheduleId = (string?)null, PurposeKey = "rename:ctr_mz1kj7u0_Ab3Cd4Ef5Gh:4211", TenantId = (string?)null, ContainerId = "ctr_mz1kj7u0_Ab3Cd4Ef5Gh", ContainerName = "projects", ObjectId = 4211L, NodeId = (string?)null, Payload = new { OldPrefix = "drafts/", NewPrefix = "final/" }, Cursor = "chapter-07.md", Unit = "keys", UnitsDone = 7012L, UnitsTotal = 0L, BytesDone = 0L, BytesTotal = 0L, Progress = 0.0, OwnerNodeId = "node_1", LeaseExpiresUtc = "2026-12-25T10:00:30Z", LeaseEpoch = 1L, Attempts = 0, NextAttemptUtc = "2026-12-25T09:59:58Z", Error = (string?)null, ErrorCode = (string?)null, CancelRequested = false, Cancellable = false, CreatedUtc = "2026-12-25T09:59:58Z", StartedUtc = "2026-12-25T09:59:58Z", LastUpdateUtc = "2026-12-25T10:00:00Z", CompletedUtc = (string?)null });
+            Add(s, typeof(EnumerationResult<Job>), "A page of background jobs.", null, "JobList");
+            Add(s, typeof(JobQuery), "A query of background jobs. Container is a container name.", new { Kind = "Rename", State = "Failed", Container = "projects", MaxResults = 100 });
+            Add(s, typeof(JobKindSummary), "Open jobs of one kind. LagSeconds is the age of the oldest open job (0 when there is none); UnitsPerSecond is measured on this controller.", new { Kind = "Rename", Queued = 1L, Running = 2L, Failed = 0L, LagSeconds = 3.4, UnitsPerSecond = 1850.5 });
+            Add(s, typeof(JobSummary), "Open jobs at a glance. Pending counts Queued, Running, and Failed jobs; LagSeconds is the largest lag of any kind.", new { Pending = 3L, Failed = 0L, LagSeconds = 3.4, Kinds = new object[] { new { Kind = "ExpirySweep", Queued = 0L, Running = 0L, Failed = 0L, LagSeconds = 0.0, UnitsPerSecond = 0.0 }, new { Kind = "Rename", Queued = 1L, Running = 2L, Failed = 0L, LagSeconds = 3.4, UnitsPerSecond = 1850.5 } }, TimestampUtc = "2026-12-25T10:00:00Z" });
+            Add(s, typeof(JobKindInfo), "A job kind: what it does, the unit its progress counts, whether its jobs can be cancelled or retried, and how many run at once on a controller. Storage is true for the data protection kinds, which also have routes under /v1.0/admin/storage/jobs.", new { Kind = "Rename", Description = "Rewrites the stored keys under a renamed folder, so that readers of stored keys need no catch-up (F25).", Unit = "keys", Cancellable = false, Retryable = true, Concurrency = 2, Storage = false });
+            Add(s, typeof(JobSchedule), "Recurring work: it enqueues an ordinary job once for the cluster, on an interval or a cron expression (one of the two). Overridden is true when it differs from its defaults.", new { Id = "jsc_mz1kj7u1_Sc7Hd8Ul9Ex", Name = "expiry-sweep", Kind = "ExpirySweep", Description = "Removes expired objects, hash fields, set members, and time series samples outside retention.", Enabled = true, IntervalSeconds = 60, Cron = (string?)null, Overridden = false, Payload = (object?)null, NextRunUtc = "2026-12-25T10:01:00Z", LastRunUtc = "2026-12-25T10:00:00Z", LastJobId = "job_mz1kj7u1_Ex2Sw3Ep4Jb", LastResult = "Completed", LastError = (string?)null, LastCompletedUtc = "2026-12-25T10:00:01Z", Runs = 1440L, Failures = 0L, Skipped = 2L, CreatedUtc = "2026-12-24T10:00:00Z", LastUpdateUtc = "2026-12-25T10:00:01Z" });
+            Add(s, typeof(JobScheduleUpdateRequest), "A change to a schedule. Give Enabled, IntervalSeconds (1 to 2592000) or Cron (five fields: minute, hour, day of month, month, day of week; not both), or Reset alone to return the schedule to its defaults.", new { Enabled = true, IntervalSeconds = 300 });
+            Add(s, typeof(LivenessLoop), "An in-process loop of this controller and its health. State is Healthy, Degraded (its last tick failed, or no tick for more than two expected intervals), Stalled (no tick for three expected intervals or more), or Stopped. A loop whose ExpectedIntervalMs is 0 waits for events and never stalls.", new { Name = "jobs.scheduler", Description = "Fires due job schedules (once for the cluster).", State = "Healthy", ExpectedIntervalMs = 1000L, RegisteredUtc = "2026-12-25T09:00:00Z", LastTickUtc = "2026-12-25T10:00:00Z", SecondsSinceTick = 0.4, Ticks = 3600L, Failures = 0L, LastError = (string?)null });
             Add(s, typeof(OrphanPurgeRequest), "Which files without a database row to delete. OlderThanHours is required; without Confirm true nothing is deleted.", new { OlderThanHours = 48, Confirm = true });
             Add(s, typeof(ProtectionPolicyRequest), "A protection policy to create, or the fields to change.", new { Name = "archive", Scheme = "ErasureCoding", DataShards = 4, ParityShards = 2, FailureDomainLevel = "Host" });
             Add(s, typeof(ContainerProtectionRequest), "What replaces the protection of a container.", new { PolicyId = "pol_default", Volatile = false, Reprotect = true });

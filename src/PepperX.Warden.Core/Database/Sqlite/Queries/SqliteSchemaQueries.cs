@@ -24,7 +24,75 @@ namespace PepperX.Warden.Core.Database.Sqlite.Queries
                 new SchemaMigration(1, "Initial schema: identity, RBAC, audit, request history, containers, sessions, leases", Version1()),
                 new SchemaMigration(2, "Audit details: the source of loaded function libraries", Version2()),
                 new SchemaMigration(3, "Protection policies published to tenants", Version3()),
-                new SchemaMigration(4, "Snapshot ownership, and backup ownership with the container's names (S10)", Version4())
+                new SchemaMigration(4, "Snapshot ownership, and backup ownership with the container's names (S10)", Version4()),
+                new SchemaMigration(5, "File protocols through Warden: tenant file-protocol settings, client certificates, Kerberos realms and principal maps, POSIX ids (FP9)", Version5()),
+                new SchemaMigration(6, "SMB through Warden: tenant SMB settings and SMB passwords of users (FP10)", Version6()),
+                new SchemaMigration(7, "Names of Warden's NFS servers on the nodes, with their secrets (FP9.8)", Version7()),
+                new SchemaMigration(8, "Whether NFS and SMB clients may use a container (FP29.2)", Version8())
+            };
+        }
+
+        private static List<string> Version8()
+        {
+            return new List<string>
+            {
+                "ALTER TABLE containers ADD COLUMN filenfs INTEGER NOT NULL DEFAULT 1",
+                "ALTER TABLE containers ADD COLUMN filesmb INTEGER NOT NULL DEFAULT 1",
+                "ALTER TABLE containers ADD COLUMN filereadonly INTEGER NOT NULL DEFAULT 0"
+            };
+        }
+
+        private static List<string> Version7()
+        {
+            return new List<string>
+            {
+                "CREATE TABLE IF NOT EXISTS fileinstances (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    guid TEXT NOT NULL,\n    hostkey TEXT NULL,\n    secretencrypted TEXT NOT NULL,\n    createdutc TEXT NOT NULL,\n    lastupdateutc TEXT NOT NULL\n)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_fileinstances_guid ON fileinstances (guid)"
+            };
+        }
+
+        private static List<string> Version6()
+        {
+            return new List<string>
+            {
+                "ALTER TABLE tenantfileprotocols ADD COLUMN smbenabled INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE tenantfileprotocols ADD COLUMN smbaccesskey INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE tenantfileprotocols ADD COLUMN smbpassword INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE tenantfileprotocols ADD COLUMN smbkerberos INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE tenantfileprotocols ADD COLUMN smbencryption TEXT NOT NULL DEFAULT 'Preferred'",
+                "ALTER TABLE users ADD COLUMN smbpasswordencrypted TEXT NULL",
+                "ALTER TABLE users ADD COLUMN smbpasswordsetutc TEXT NULL"
+            };
+        }
+
+        private static List<string> Version5()
+        {
+            return new List<string>
+            {
+                "CREATE TABLE IF NOT EXISTS tenantfileprotocols (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    tenantguid TEXT NOT NULL,\n    nfsenabled INTEGER NOT NULL DEFAULT 0,\n    nfstls TEXT NOT NULL,\n    nfskerberos TEXT NOT NULL,\n    nfskerberosminimum TEXT NOT NULL,\n    createdutc TEXT NOT NULL,\n    lastupdateutc TEXT NOT NULL\n)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_tenantfileprotocols_tenant ON tenantfileprotocols (tenantguid)",
+                "CREATE TABLE IF NOT EXISTS posixidcounters (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    tenantguid TEXT NOT NULL,\n    nextid INTEGER NOT NULL,\n    createdutc TEXT NOT NULL,\n    lastupdateutc TEXT NOT NULL\n)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_posixidcounters_tenant ON posixidcounters (tenantguid)",
+                "CREATE TABLE IF NOT EXISTS clientcertificates (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    guid TEXT NOT NULL,\n    tenantguid TEXT NOT NULL,\n    credentialguid TEXT NOT NULL,\n    userguid TEXT NOT NULL,\n    name TEXT NOT NULL,\n    thumbprint TEXT NOT NULL,\n    subject TEXT NULL,\n    issuer TEXT NULL,\n    serialnumber TEXT NULL,\n    notbeforeutc TEXT NOT NULL,\n    notafterutc TEXT NOT NULL,\n    certificatepem TEXT NULL,\n    active INTEGER NOT NULL DEFAULT 1,\n    lastusedutc TEXT NULL,\n    createdutc TEXT NOT NULL,\n    lastupdateutc TEXT NOT NULL\n)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_clientcertificates_guid ON clientcertificates (guid)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_clientcertificates_thumbprint ON clientcertificates (thumbprint)",
+                "CREATE INDEX IF NOT EXISTS ix_clientcertificates_tenant_created ON clientcertificates (tenantguid, createdutc, id)",
+                "CREATE INDEX IF NOT EXISTS ix_clientcertificates_credential ON clientcertificates (tenantguid, credentialguid, createdutc, id)",
+                "CREATE TABLE IF NOT EXISTS kerberosrealms (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    guid TEXT NOT NULL,\n    tenantguid TEXT NOT NULL,\n    realm TEXT NOT NULL,\n    kdcs TEXT NULL,\n    mappingrule TEXT NOT NULL,\n    mappingdomain TEXT NULL,\n    keytabencrypted TEXT NULL,\n    keytabentries TEXT NULL,\n    keytabuploadedutc TEXT NULL,\n    active INTEGER NOT NULL DEFAULT 1,\n    createdutc TEXT NOT NULL,\n    lastupdateutc TEXT NOT NULL\n)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_kerberosrealms_guid ON kerberosrealms (guid)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_kerberosrealms_realm ON kerberosrealms (realm)",
+                "CREATE INDEX IF NOT EXISTS ix_kerberosrealms_tenant_created ON kerberosrealms (tenantguid, createdutc, id)",
+                "CREATE TABLE IF NOT EXISTS kerberosprincipalmaps (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    guid TEXT NOT NULL,\n    tenantguid TEXT NOT NULL,\n    realmguid TEXT NOT NULL,\n    principal TEXT NOT NULL,\n    userguid TEXT NOT NULL,\n    createdutc TEXT NOT NULL,\n    lastupdateutc TEXT NOT NULL\n)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_kerberosprincipalmaps_guid ON kerberosprincipalmaps (guid)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_kerberosprincipalmaps_principal ON kerberosprincipalmaps (realmguid, principal)",
+                "CREATE INDEX IF NOT EXISTS ix_kerberosprincipalmaps_realm_created ON kerberosprincipalmaps (tenantguid, realmguid, createdutc, id)",
+                "CREATE INDEX IF NOT EXISTS ix_kerberosprincipalmaps_user ON kerberosprincipalmaps (tenantguid, userguid)",
+                "ALTER TABLE users ADD COLUMN posixuid INTEGER NULL",
+                "ALTER TABLE users ADD COLUMN posixgid INTEGER NULL",
+                "CREATE INDEX IF NOT EXISTS ix_users_tenant_posixuid ON users (tenantguid, posixuid)",
+                "ALTER TABLE credentials ADD COLUMN posixuid INTEGER NULL",
+                "ALTER TABLE credentials ADD COLUMN posixgid INTEGER NULL",
+                "CREATE INDEX IF NOT EXISTS ix_credentials_tenant_posixuid ON credentials (tenantguid, posixuid)"
             };
         }
 

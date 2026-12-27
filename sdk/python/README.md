@@ -270,13 +270,27 @@ The WebSocket client also offers `update_expiry`, `read_object_result` (payload 
 any value survives. WebSockets take no write conditions: `if_match` or `if_none_match` raises `ValueError` before
 anything is sent.
 
+`update_object_metadata` changes labels, tags, the metadata object (or clears it with `clear_object=True`), and file
+attributes through the `ObjectUpdateMetadata` operation, with the same arguments and `ObjectWriteResult` as the REST
+clients; the payload is kept. The key may be `str` or `bytes` (bytes that are not valid UTF-8 travel as
+`KeyBase64`), and `version_id` addresses one version: a noncurrent version takes labels and tags only, and
+`file_attributes` cannot be combined with `version_id`.
+
+```python
+updated = await ws.update_object_metadata("events", "e-1", labels=["processed"], tags={"stage": "done"})
+```
+
 ### Change notifications
 
 A WebSocket connection can subscribe to object events across the whole cluster: `Written`,
 `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`, and `Modified`. A command that changes a
 structured value in place raises `Modified`, with `event.command` naming it and `event.value_type`
 and `event.version` set. Snapshots and clones raise `SnapshotCreated`, `SnapshotDeleted`,
-`SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed` for their container. Every filter is optional. Delivery is at-most-once with no replay, and
+`SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed` for their container. A rename raises one
+`Renamed` event, also for a folder with everything under it: `event.key` is the new key and `event.previous_key` the old
+one (a folder's keys end in `/`; `event.previous_key_bytes` holds the bytes, also when the old key is not valid UTF-8). A
+rename that replaced a target also raises `Deleted` for the target. `event.object_id` is the object's ID, which a rename does not
+change (None when it is not known). Every filter is optional. Delivery is at-most-once with no replay, and
 subscriptions end when the connection closes.
 
 ```python
@@ -483,9 +497,10 @@ A key is a byte string, as in Redis. Every method that takes a key accepts `str`
 - `""` is the empty key on the command interface (REST `/command` and `/transaction`, WebSocket
   `Command` and `Transaction`), sent as `"Key": ""`. `None` means a keyless command. The SDK never
   turns one into the other.
-- The REST, S3, WebSocket, and MCP object operations cannot address the empty key. The server
-  refuses it with a 400 error whose message is `pepperx.EMPTY_KEY_MESSAGE` ("The empty key is
-  reachable only over RESP and the command interface."). Use `execute_command` for it.
+- Keys must be file paths (F15), so the server refuses the empty key on every protocol. The REST,
+  S3, WebSocket, and MCP object operations answer a 400 error whose message is
+  `pepperx.EMPTY_KEY_MESSAGE` ("Keys must be file paths, so the empty key is refused on every
+  protocol."); a command that writes it fails with `InvalidKey`.
 
 Models that carry a key (`ObjectMetadata`, `ObjectWriteResult`, `ObjectExpiryResult`, `ObjectEvent`,
 `TopKeyEntry`, `ValueReadResult`) have `key` and `key_bytes`. For a text key `key` is the text and
@@ -639,6 +654,12 @@ objects = client.list_snapshot_objects("app", "before-migration", SnapshotObject
 old = client.read_snapshot_object("app", "before-migration", "2026/a.txt")   # ObjectReadResult, or None
 record = client.read_snapshot_object_metadata("app", "before-migration", "2026/a.txt")
 
+# The same as folders and files, as NFS shows them in .snapshot and SMB as previous versions.
+holding = client.list_folder_snapshots("app", "root")                        # or a folder's object ID; newest first
+folder = client.list_snapshot_files("app", "before-migration", "2026", max_results=100)
+file = client.read_snapshot_file("app", "before-migration", "2026/a.txt")    # by path, or node_id=...; None if missing
+data = client.read_snapshot_file_data("app", "before-migration", "2026/a.txt", offset=0, count=4096)
+
 # See what a rollback would change first. Nothing is written.
 look = client.preview_snapshot_rollback("app", "before-migration")
 print(look.keys_restored, "to restore,", look.keys_deleted, "to delete:", [change.key for change in look.changes or []])
@@ -727,7 +748,28 @@ print("drained" if done.state is StorageJobState.COMPLETED else f"stopped: {done
 state, so check `state`. It raises `TimeoutError` after `timeout` seconds, when you give one.
 
 `enumerate_...` methods return one page and take a query. `iterate_storage_nodes`, `iterate_storage_volumes`,
-`iterate_storage_jobs`, `iterate_rebalance_moves`, `iterate_unreadable_objects`, and `iterate_orphan_shards` read every page; on the async clients use `async for`.
+`iterate_storage_jobs`, `iterate_jobs`, `iterate_rebalance_moves`, `iterate_unreadable_objects`, and `iterate_orphan_shards` read every page; on the async clients use `async for`.
+
+Every background job, whatever its kind (`Backup`, `Clone`, `ContainerDelete`, `Rename`, and the others of `GET /v1.0/admin/jobs/kinds`), is read through the jobs routes under `/v1.0/admin/jobs` (global administrators only).
+`list_jobs` sends a `JobQuery` (`kind`, `state`, `container`, `tenant_id`, `parent_job_id`, `schedule_id`, and the paging fields) in
+the query string, `enumerate_jobs` sends it as a body, and `iterate_jobs` reads every page. `read_job` reads one (None when there is
+none), `cancel_job` cancels one (409 `Conflict` when its kind cannot be cancelled or it has ended), and `retry_job` queues a `FAILED`
+one again (409 `Conflict` for any other state). `read_job_summary` returns `pending`, `failed`, `lag_seconds`, and the same for each
+kind; `list_job_kinds` lists the kind registry. `list_job_schedules`, `read_job_schedule`, `update_job_schedule` (a
+`JobScheduleUpdateRequest`: `enabled`, `interval_seconds` or `cron`, or `reset` alone), and `run_job_schedule` manage the schedules
+by identifier or name; `list_liveness_loops` lists the liveness loops of the controller. The async and WebSocket clients have the
+same methods.
+
+```python
+from pepperx import JobQuery, JobScheduleUpdateRequest, JobState
+
+summary = client.read_job_summary()
+if summary.failed:
+    for job in client.iterate_jobs(JobQuery(state=JobState.FAILED)):
+        client.retry_job(job.id)
+client.update_job_schedule("expiry-sweep", JobScheduleUpdateRequest(interval_seconds=600))
+run = client.run_job_schedule("expiry-sweep")
+```
 
 ```python
 from pepperx.models import StorageVolumeQuery
@@ -776,6 +818,250 @@ shards on them were not rebuilt elsewhere, and `purge_orphan_shards(OrphanPurgeR
 `DataLossConfirmationRequiredError`. After a database restore, rehydrate before you purge.
 
 `read_...` methods return `None` and `delete_protection_policy` returns `False` for an ID that does not exist; the others raise.
+
+## Files
+
+Every container is also a folder tree. The filesystem API ([FILESYSTEM_API.md](../../docs/FILESYSTEM_API.md)) addresses
+it by path and by object ID, which stays the same across renames; `"root"` (`FILE_ROOT`) names the root folder. Objects
+written over S3 or REST appear here, and files written here read back over every other protocol.
+
+```python
+from pepperx import FileAttributesUpdate, FileEntryCreateRequest, FileEntryQuery, FileKind
+
+folder = client.create_directories("shop", "reports/2026")                     # mkdir -p; returns a FileObject
+file = client.create_entry("shop", folder.object_id, FileEntryCreateRequest(name="q1.csv", kind=FileKind.FILE))
+
+client.write_file("shop", file.object_id, 0, b"id,sku,qty\n")                  # stable=True: committed on return
+client.write_file("shop", file.object_id, 11, b"1,A-100,3\n")
+part = client.read_file("shop", file.object_id, offset=11, count=9)
+print(part.data, part.eof, part.etag)                                          # b'1,A-100,3' False "c-2"
+
+found = client.resolve_path("shop", "reports/2026/q1.csv")                    # None when a part is missing
+client.update_file_attributes("shop", found.object.object_id, FileAttributesUpdate(mode="0600"), if_match=found.object.etag)
+
+for entry in client.iterate_entries("shop", folder.object_id, FileEntryQuery(max_results=100, include_attributes=True)):
+    print(entry.name, entry.kind, entry.attributes.size_bytes)                 # follows ContinuationToken
+
+client.rename_path("shop", "reports", "archive")                               # moves the whole folder
+with client.open_file("shop", file.object_id) as f:                            # read-only, seekable file-like object
+    f.seek(11)
+    print(f.read())
+client.remove_entry("shop", folder.object_id, "q1.csv", FileKind.FILE)        # False when the name does not exist
+
+with open("archive.zip", "wb") as out:
+    for chunk in client.iterate_zip("shop", ["archive"]):                     # raises when the server could not finish it
+        out.write(chunk)
+status = client.delete_files("shop", ["archive"])                              # a folder with everything in it
+status = client.wait_for_file_delete("shop", status.job_id)
+print(status.deleted, [(left.path, left.error) for left in status.failures])
+
+client.write_file_by_path("shop", "logs/today.txt", b"hello\n")              # create (with parents) and replace
+print(client.read_file_by_path("shop", "logs/today.txt").data)
+```
+
+| Method | Does |
+|---|---|
+| `resolve_path(container, path, follow_symlinks=False)` | A path to its `FileResolution` (`path`, `parent_id`, `name`, `object`), or None |
+| `read_file_object`, `update_file_attributes` | Read an object's `FileObject` (None when the ID is stale); change mode, owner, times, or size (truncate or extend), optionally with `if_match` |
+| `enumerate_entries`, `iterate_entries` | One page of a folder's `FileEntry` names, or every name across pages |
+| `create_entry`, `create_directories` | Create a file, folder, or link (`FileEntryCreateRequest`, `exclusive=False` to accept an existing one); `mkdir -p` |
+| `remove_entry(container, parent_id, name, expect_kind=None)` | Remove a name; False when it does not exist. A folder must be empty |
+| `delete_files(container, entries)`, `read_file_delete`, `cancel_file_delete`, `wait_for_file_delete` | Delete up to 1000 paths or `FileEntryReference` objects, folders with everything in them. A large delete goes on after the call: wait for it by its `job_id`. `failures` says what was left |
+| `iterate_zip(container, entries)` | Files and folders as one zip archive, in chunks (REST only) |
+| `rename`, `rename_path`, `link` | Rename or move inside the container (`replace=True` to rename over a name); give a file another name |
+| `read_file(container, object_id, offset, count)` | A `FileReadResult` with `data`, `eof`, and `etag`; past the end it is empty with `eof` True; None when the ID is stale |
+| `open_file(container, object_id)` | A seekable, read-only file-like object (`FileReader`; `AsyncFileReader` with `await read()` on the async clients) |
+| `write_file(container, object_id, offset, data, stable=True)`, `commit_file` | Write up to 64 MiB at an offset; `stable=False` buffers the write on that controller until `commit_file` on the same controller |
+| `write_file_by_path`, `read_file_by_path` | The same by path: create the file and its folders, cut it, and write; resolve (following links) and read |
+
+`stable` defaults to True because a buffered write lives on the controller that took it: behind a balancer, a buffered
+write and its commit can reach different controllers. Use `stable=False` only when every request reaches one controller.
+Names and paths may be `str` or `bytes`; bytes that are not UTF-8 travel as base64. `mode` is a string of octal digits
+(`"0644"`) or an int (`0o644`).
+
+`AsyncPepperXClient` and `AsyncPepperXWebsocketClient` have the same methods (`async for` over `iterate_entries`); over
+WebSockets they are the `File*` operations, with bytes in `DataBase64`.
+
+The filesystem errors raise subclasses of `PepperXError`: `StaleObjectError` (404; the ID names nothing now, resolve the path
+again; `object_id`), `LockConflictError` (409; `holder` is a `FileLockHolder` with `client_id`, `owner`, `offset`, and
+`length`), `ShareModeConflictError` and `TooManyLinksError` (409), and `WriteBufferFullError` (503; `retry_after` in
+seconds), as well as the file-path errors below.
+
+## Key renames and file-path errors
+
+From 0.7.0 every key must also be a file path. The 0.7.0 migration renames the keys that cannot be (an empty part, a leading `/`, a
+`.` or `..` part, a NUL byte, a part over 255 bytes, a file and folder clash, or a taken target) and records each rename. The REST
+clients list the records ([Key renames](../../docs/REST_API.md#key-renames)); a Memory-mode node lists none:
+
+```python
+from pepperx import KeyRenameQuery, KeyRenameRule
+
+page = client.enumerate_key_renames(KeyRenameQuery(container="shop", rule=KeyRenameRule.NUL_BYTE))
+for rename in client.iterate_key_renames(KeyRenameQuery(container="shop")):
+    print(rename.old_key or "base64:" + rename.old_key_base64, "->", rename.new_key, rename.rule)
+csv = client.export_key_renames_csv(KeyRenameQuery(container="shop"))  # header row first (KEY_RENAMES_CSV_HEADER), unpaged
+```
+
+`export_key_renames_csv` applies `container`, `rule`, `created_after_utc`, and `created_before_utc` and ignores paging.
+`AsyncPepperXClient` has the same three methods.
+
+The file-path errors raise subclasses of `PepperXError`: `InvalidKeyError` (400; `key`, `reason` as `InvalidKeyReason`, and
+`part` from the error's `Context`), `AlreadyExistsError`, `NotADirectoryError`, `IsADirectoryError`, `NotAFileError`,
+`RenameCycleError`, and `NameCaseConflictError` (409 each). `IsADirectoryError` and `NotADirectoryError` also subclass the
+built-in exceptions of the same names, so `except IsADirectoryError` catches them either way.
+
+## NFS exports
+
+Both REST clients manage the controller's NFS exports (`/v1.0/admin/nfs/exports`, see the NFS exports section of
+[docs/REST_API.md](../../docs/REST_API.md)). An export publishes a folder of a container, the root by default, to clients in
+the given networks, which mount `host:/{name}`. The export holds the folder's object ID, so it follows a later rename.
+
+```python
+from pepperx import NfsExportQuery, NfsExportRequest, NfsSquash
+
+export = client.create_nfs_export(
+    NfsExportRequest(
+        name="shop",
+        container_name="shop",
+        path="",  # the container root
+        client_networks=["10.0.4.0/24"],
+        squash=NfsSquash.ROOT,  # the default; NONE and ALL are the others
+    )
+)
+for warning in export.warnings or []:
+    print(warning)  # for example, NFS is off
+
+page = client.enumerate_nfs_exports(NfsExportQuery(container_name="shop"))
+for each in client.iterate_nfs_exports(NfsExportQuery(prefix="shop")):
+    print(each.name)
+
+change = NfsExportRequest.from_export(client.read_nfs_export(export.id))  # read is None when missing
+change.read_only = True
+export = client.update_nfs_export(export.id, change)  # full replace
+deleted = client.delete_nfs_export(export.id)  # False when it did not exist
+```
+
+| Method | Route |
+|---|---|
+| `create_nfs_export(request)` | `POST /v1.0/admin/nfs/exports`; the answer carries `warnings` |
+| `enumerate_nfs_exports(query)`, `iterate_nfs_exports(query)` | `POST .../enumerate` (`max_results`, `skip`, `continuation_token`, `container_name`, `prefix`); ordered by name |
+| `read_nfs_export(id)` | `GET .../{id}`; None on 404 |
+| `update_nfs_export(id, request)` | `PUT .../{id}`, a full replace; start from `NfsExportRequest.from_export` |
+| `delete_nfs_export(id)` | `DELETE .../{id}`; False on 404 |
+
+`AsyncPepperXClient` has the same methods as coroutines (`iterate_nfs_exports` is an async iterator). Every field of
+`NfsExportRequest` is sent: `path` `""`, `read_only` False, `squash` `NfsSquash.ROOT`, `anonymous_uid` and `anonymous_gid`
+65534 (0 to 4294967294, `NFS_MAX_ID`; outside that the call raises `ValueError`), `require_tls` False by default. `warnings`
+(create and update only, otherwise None) says when NFS is off on the controller, when `0.0.0.0/0` or `::/0` lets any address
+mount, and when `squash` is `NONE`. `last_client_address` and `last_client_utc` are the last client that mounted. Errors: an
+empty or invalid field is a `PepperXError` with `ApiError.BAD_REQUEST` (400; the body's `Context.Field` names it), a missing
+container or folder `NOT_FOUND` (404), a taken name or `require_tls` without an `Nfs.Tls` certificate `CONFLICT` (409), and a
+`path` that names a file `NotADirectoryError` (409).
+
+### NFS settings
+
+`ServerSettings.nfs` is the `Nfs` block of the settings: hostname, ports, versions, `tls`, grace period, limits, and
+`proxy_protocol`. It never holds the file handle secret, which is set only in the controller's environment
+(`PEPPERX_NFS_FILE_HANDLE_SECRET`). `protocols` lists `NFS` with scheme `nfs`. `SettingsUpdateRequest` takes the fields below.
+`nfs_grace_period_seconds`, `nfs_snapshot_directory`, and `nfs_server_hostnames` apply at once, the others at the next start; an empty string clears a TLS file.
+
+`nfs_enabled`, `nfs_hostname`, `nfs_port`, `nfs_mount_port`, `nfs_lock_manager_port`, `nfs_rpc_bind_port`,
+`nfs_nsm_port`, `nfs_enable_nsm_udp`, `nfs_server_hostnames`, `nfs_enable_v3`, `nfs_enable_v40`, `nfs_enable_v41`,
+`nfs_enable_v42`, `nfs_tls_pem_certificate_file`, `nfs_tls_pem_private_key_file`, `nfs_tls_required`,
+`nfs_grace_period_seconds`, `nfs_snapshot_directory`, `nfs_proxy_protocol_enabled`, `nfs_trusted_proxies`,
+`nfs_proxy_protocol_header_timeout_ms`, `nfs_max_connections`, `nfs_max_io_bytes`.
+
+`ServerSettings.files` is the `Files` block ([docs/STORAGE.md](../../docs/STORAGE.md#files-settings)), changed with the fields below.
+`files_rename_workers` and `files_deferred_delete_workers` apply at the next start, the others at once. The two modes are numbers, not octal strings:
+0644 is `0o644`.
+
+`files_piece_bytes`, `files_inline_max_bytes`, `files_manifest_checkpoint_every`, `files_default_file_mode`,
+`files_default_directory_mode`, `files_default_uid`, `files_default_gid`, `files_feature_check_interval_seconds`,
+`files_entry_cache_entries`, `files_write_back_max_bytes`, `files_write_back_max_age_ms`,
+`files_compaction_max_bytes_per_second`, `files_lock_lease_seconds`, `files_rename_batch_keys`,
+`files_rename_workers`, `files_deferred_delete_interval_seconds`, `files_deferred_delete_batch_size`,
+`files_deferred_delete_workers`, `files_max_symlink_depth`, `files_max_link_count`, `files_enforce_mode_bits`.
+
+## File sharing
+
+SMB shares and SMB accounts of the controller (`/v1.0/admin/smb/shares` and `/v1.0/admin/smb/accounts`, see
+[docs/SMB.md](../../docs/SMB.md)). They work whether or not `Smb.Enabled` is set; a change reaches this controller's listener
+at once. Shares are addressed by ID (`shr_...`), accounts by name, ignoring case.
+
+```python
+from pepperx import SmbAccountRequest, SmbEncryption, SmbShareQuery, SmbShareRequest
+
+alice = client.create_smb_account(
+    SmbAccountRequest(name="alice", uid=1000, gid=1000, groups=[2000], password="correct horse battery")
+)
+share = client.create_smb_share(
+    SmbShareRequest(
+        name="shop",
+        container_name="shop",
+        path="",                                    # the container root; a folder follows renames
+        client_networks=["10.0.4.0/24"],
+        accounts=["alice"],                         # None: every account
+        encryption=SmbEncryption.REQUIRED,
+    )
+)
+for warning in share.warnings or []:                # SMB off, guests off, Memory mode
+    print(warning)
+
+print(client.generate_smb_account_password("alice").password)   # shown this once
+client.set_smb_account_password("alice", "another long password")
+
+for item in client.iterate_smb_shares(SmbShareQuery(container="shop")):
+    print(item.name, item.path, item.last_client_address)
+```
+
+| Method | Does |
+|---|---|
+| `create_smb_share`, `update_smb_share(id, request)` | Create a share; replace the whole share (a field left at its default takes that default) |
+| `enumerate_smb_shares`, `iterate_smb_shares` | One page, or every share across pages; `SmbShareQuery(container=, prefix=)`, ordered by name |
+| `read_smb_share(id)`, `delete_smb_share(id)` | None and False on 404; deleting leaves the files |
+| `create_smb_account`, `update_smb_account(name, request)` | Create an account; replace `uid`, `gid`, and `groups` (the password stays; `password` is refused) |
+| `enumerate_smb_accounts`, `iterate_smb_accounts` | One page, or every account; `SmbAccountQuery(source=SmbAccountSource.API, prefix=)` |
+| `read_smb_account(name)`, `delete_smb_account(name)` | None and False on 404 |
+| `set_smb_account_password(name, password)`, `generate_smb_account_password(name)` | An `SmbAccountPasswordResult`; `password` is set only when generated |
+
+Neither the password nor its NT one-way function value is ever returned: an account shows `has_password` and
+`password_set_utc`. Accounts from `Smb.Accounts` list with `source` `SmbAccountSource.SETTINGS`; changing or deleting one
+raises `PepperXError` with 409 `Conflict`. A `path` that names a file raises `NotADirectoryError`. `AsyncPepperXClient` and
+`AsyncPepperXWebsocketClient` have the same methods; over WebSockets they are the `SmbShare*` and `SmbAccount*` operations with
+the share ID or account name in `Key`.
+
+`ServerSettings.smb` is the `Smb` block of the settings (never the account key), and `protocols` lists `SMB` with scheme
+`smb`. `SettingsUpdateRequest` takes `smb_enabled`, `smb_port`, `smb_min_dialect`, `smb_max_dialect`, `smb_server_name`,
+and `smb_max_connections` (at the next start) and `smb_allow_guest`, `smb_previous_versions`, `smb_guest_uid`, `smb_guest_gid`,
+`smb_max_credits`, and `smb_min_account_password_length` (live).
+
+## Open files and locks
+
+The files that NFS and SMB clients have open and the byte ranges they have locked (`/v1.0/admin/files/holds`), on every
+controller and on Warden's file servers. Release what a client left behind when it is gone for good: nothing checks that
+it is, and a client that is still there loses its lock or open file without being asked.
+
+```python
+from pepperx import FileHoldKind, FileHoldQuery, FileHoldReleaseRequest
+
+for hold in client.iterate_file_holds(FileHoldQuery(kind=FileHoldKind.LOCK, containers=["shop"])):
+    print(hold.path, "locked by", hold.client_name, "since", hold.since_utc, hold.id)
+
+result = client.release_file_holds(FileHoldReleaseRequest(id=hold_id, reason="build-07 was replaced"))
+for item in result.items:
+    print(item.hold.path, item.outcome, item.message)
+
+client.release_file_holds(FileHoldReleaseRequest(client_id=client_id))   # everything it holds; containers= limits it
+```
+
+| Method | Purpose |
+|---|---|
+| `enumerate_file_holds`, `iterate_file_holds` | One page, or all; `FileHoldQuery(kind=, protocol=, client_id=, node_id=, containers=)`, the oldest first |
+| `release_file_holds(request)` | A `FileHoldReleaseResult`; exactly one of `id` and `client_id`; raises `PepperXError` on 404 |
+
+A release takes up to about 10 seconds when another controller or a Warden serves the client. An item that is still
+`PENDING` then is released by that server when it can. `AsyncPepperXClient` and `AsyncPepperXWebsocketClient` have the same
+methods; over WebSockets they are the `FileHoldEnumerate` and `FileHoldRelease` operations.
 
 ## Server mode and memory
 
@@ -869,6 +1155,11 @@ classifications raise a subclass, so you can catch exactly what you handle:
 | `PreconditionFailedError` | `PRECONDITION_FAILED` | 412 | A conditional write or read whose condition did not hold |
 | `ConditionalWriteConflictError` | `CONFLICT` | 409 | A conditional write lost a race to another write; read again and retry |
 | `CommandNotAllowedError` | `COMMAND_NOT_ALLOWED` | 400 | Blocking, pub/sub, connection, server, or transaction-control commands, which run only over RESP, or a script on a controller that does not allow scripts here |
+| `StaleObjectError` | `STALE_OBJECT` | 404 | A filesystem object ID that no longer names anything; resolve the path again |
+| `LockConflictError` | `LOCK_CONFLICT` | 409 | A file client holds an overlapping byte-range lock; `holder` says who |
+| `ShareModeConflictError` | `SHARE_MODE_CONFLICT` | 409 | A file client holds the name open with a share mode that refuses the operation |
+| `TooManyLinksError` | `TOO_MANY_LINKS` | 409 | The file already has the most names it can have |
+| `WriteBufferFullError` | `WRITE_BUFFER_FULL` | 503 | The controller's write-back buffer is full; retry after `retry_after` seconds |
 
 ```python
 from pepperx import CommandError, InvalidValueEnvelopeError
@@ -992,7 +1283,8 @@ print(warden.health().status, warden.ready().ready, warden.who_am_i().principal_
 System collections hang off the client (`accounts`, `administrators`, `tenants`, `audit`,
 `request_history`); a tenant's collections hang off `warden.tenant(tenant_id)`: `users`,
 `credentials`, `sessions`, `roles`, `permissions`, `role_permission_maps`, `user_role_assignments`,
-`user_role_maps`, `credential_scope_assignments`, `audit`, and `containers`. Records, requests, and
+`user_role_maps`, `credential_scope_assignments`, `audit`, `containers`, `protection_policies`,
+`kerberos_realms`, and `file_protocols` (see [NFS through Warden](#nfs-through-warden)). Records, requests, and
 queries are typed and named `Warden...`; a request sends only the fields you set, so an update
 changes only those.
 
@@ -1118,6 +1410,92 @@ denied = acme.audit.enumerate(WardenAuditQuery(protocol="S3", request_type="Obje
 Warden audits the data-plane decisions it denies and container lifecycle events, not every permitted request: a
 successful S3 `PutObject` leaves no audit record, while a denied one is audited as
 `ObjectWrite` with status 403.
+
+### NFS through Warden
+
+Warden can terminate NFS (v3, v4.0, v4.1, v4.2) for a tenant's containers. AUTH_SYS alone is never accepted: a client
+authenticates with mutual TLS (a client certificate registered on a credential) or Kerberos (a realm the tenant
+registers, a service keytab, and principals mapped to users). A tenant turns NFS on with its file-protocol settings:
+
+```python
+from pepperx import (
+    WardenClientCertificateRequest, WardenKerberosPrincipalMapRequest, WardenKerberosRealmRequest,
+    WardenNfsTenantSettingsRequest, WardenTenantFileProtocolsRequest,
+)
+
+settings = acme.file_protocols.get()
+print(settings.nfs.enabled, settings.nfs.tls, settings.nfs.kerberos_flavors, settings.system.nfs_hostnames)
+acme.file_protocols.update(WardenTenantFileProtocolsRequest(
+    nfs=WardenNfsTenantSettingsRequest(enabled=True, tls="allowed", kerberos="allowed", kerberos_minimum_flavor="krb5i")
+))
+
+# Mutual TLS: register the client's certificate (never its private key) on a credential.
+certificates = acme.credentials.certificates(secret.credential.id)
+cert = certificates.create(WardenClientCertificateRequest(certificate_pem=pem, name="build host"))
+certificates.update(cert.id, WardenClientCertificateRequest(active=False))   # name and active only
+
+# Kerberos: register the realm, upload the nfs/<host>@REALM keytab, map principals to users.
+realm = acme.kerberos_realms.create(WardenKerberosRealmRequest(realm="CORP.EXAMPLE", kdcs=["kdc1.corp.example"]))
+realm = acme.kerberos_realms.upload_keytab(realm.id, open("nfs.keytab", "rb").read())   # sent as keytabBase64
+print(realm.has_keytab, [e.principal for e in realm.keytab_entries])
+acme.kerberos_realms.principals(realm.id).create(WardenKerberosPrincipalMapRequest(principal="ada", user_id=user.id))
+```
+
+`upload_keytab_base64` takes a keytab that is already base64 encoded and `remove_keytab` deletes it. Certificates and
+principal mappings page like every collection (`list`, `enumerate`, `all`); a principal mapping cannot be updated.
+Users and credentials carry `posix_uid` and `posix_gid`, the owner NFS clients see, allocated on create and settable
+on `WardenUserRequest` and `WardenCredentialRequest` (1000 to 2147483646, not 65534, the uid unique in the tenant).
+System administrators read and change the system side with `get_files_settings` / `update_files_settings` (`files`:
+`allowed_nfs_methods`, `enforce_mode_bits`, `posix_id_first`, `posix_id_last`; live) and `get_nfs_settings` /
+`update_nfs_settings` (`dataPlane.nfs`, `WardenNfsListenerSettings`; a restart applies every field but
+`server_hostnames`).
+
+### SMB through Warden
+
+A tenant offers SMB when it turns it on with access keys, SMB passwords, Kerberos, or any of them together. A client signs in with an access key and
+its secret key, or with a user's ID and the SMB password an administrator set. With
+Kerberos it presents a ticket of a realm the tenant registered, whose keytab holds the `cifs/<host>@REALM` key.
+
+```python
+from pepperx import WardenSmbListenerSettings, WardenSmbTenantSettingsRequest, WardenTenantFileProtocolsRequest
+
+admin.update_smb_settings(WardenSmbListenerSettings(enabled=True, server_hostnames=["files.example.com"]))  # restart
+acme.file_protocols.update(WardenTenantFileProtocolsRequest(
+    smb=WardenSmbTenantSettingsRequest(enabled=True, access_key=True, password=True, encryption="preferred")
+))
+updated = acme.users.set_smb_password(user.id, smb_password)  # 12 to 256 characters, not the login password
+acme.users.remove_smb_password(user.id)
+```
+
+The SMB password is never returned; `smb_password_set_utc` on the user says when it was set. Changing or removing it ends
+the SMB sessions made with it. `WardenFilesSettings.allowed_smb_methods` limits what tenants may turn on.
+
+### Containers over NFS and SMB
+
+Every container is offered over the file protocols its tenant offers. `containers.set_file_access` withdraws one from NFS or SMB, or lets every
+NFS and SMB client only read it, administrators included; clients that are connected follow. It never grants anything, and
+REST and S3 are not affected. It needs Update on the container and is audited as `WardenAuditEventType.CONTAINER_FILE_ACCESS_UPDATED`. `file_protocols.get_connect` returns what
+connecting needs (the methods in force, host names, ports, encryption) to anyone of the tenant.
+
+```python
+media = acme.containers.set_file_access(container_id, smb=False, read_only=True)   # nfs keeps its value
+connect = acme.file_protocols.get_connect()
+print(media.file_access.smb, connect.nfs.enabled, connect.nfs.port)
+```
+
+### Open files and locks through Warden
+
+`acme.file_protocols.holds` lists and releases what NFS and SMB clients hold in the tenant's containers, by their names in
+the tenant. It needs Admin on Tenant. `release` is meant for a client that is known to be gone, as
+[above](#open-files-and-locks), and is audited as `WardenAuditEventType.FILE_HOLDS_RELEASED`.
+
+```python
+from pepperx import WardenFileHoldQuery, WardenFileHoldReleaseRequest
+
+for hold in acme.file_protocols.holds.all(WardenFileHoldQuery(protocol="smb")):
+    print(hold.container, hold.path, hold.client_name)
+acme.file_protocols.holds.release(WardenFileHoldReleaseRequest(client_id=client_id, reason="laptop lost"))
+```
 
 The client also covers `audit` (`delete_matching`, `prune`), `request_history` (`summary`,
 `delete_matching`), `container_findings`, `get_settings`, `update_settings`, `restart`, and the

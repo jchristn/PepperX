@@ -5,6 +5,7 @@ namespace PepperX.Core.Analytics
     using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
     using SyslogLogging;
@@ -19,6 +20,11 @@ namespace PepperX.Core.Analytics
     public sealed class AnalyticsFlushService : IDisposable
     {
         #region Public-Members
+
+        /// <summary>
+        /// Registry that shows this service's loops, or null. Set it before the service starts.
+        /// </summary>
+        public LivenessRegistry? Liveness { get; set; } = null;
 
         /// <summary>
         /// The writer.
@@ -253,6 +259,7 @@ namespace PepperX.Core.Analytics
 
         private async Task LoopAsync(CancellationToken token)
         {
+            using LivenessHandle? live = Liveness?.Register("analytics.flush", "Writes the analytics this controller recorded.", TimeSpan.FromSeconds(Math.Clamp(_Settings.FlushIntervalSeconds, 1, 60)));
             while (!token.IsCancellationRequested)
             {
                 try
@@ -261,7 +268,9 @@ namespace PepperX.Core.Analytics
                     DateTime next = AnalyticsMinuteFlusher.GetNextFlushUtc(now, Math.Clamp(_Settings.FlushIntervalSeconds, 1, 60));
                     TimeSpan wait = next - now;
                     if (wait > TimeSpan.Zero) await Task.Delay(wait, token).ConfigureAwait(false);
-                    await FlushNowAsync(token).ConfigureAwait(false);
+                    if (await FlushNowAsync(token).ConfigureAwait(false)) live?.Tick();
+                    else live?.Fail("The last flush failed.");
+                    if (live != null) live.ExpectedInterval = TimeSpan.FromSeconds(Math.Clamp(_Settings.FlushIntervalSeconds, 1, 60));
                 }
                 catch (OperationCanceledException)
                 {
@@ -269,6 +278,7 @@ namespace PepperX.Core.Analytics
                 }
                 catch (Exception ex)
                 {
+                    live?.Fail(ex.Message);
                     _Logging?.Warn(_Header + "loop error: " + ex.Message);
                 }
             }

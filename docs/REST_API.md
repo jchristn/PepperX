@@ -1,6 +1,6 @@
 # PepperX REST API
 
-The native REST surface of PepperX 0.6.0 (alpha). It is the most complete of the five protocols: every
+The native REST surface of PepperX 0.7.0 (alpha). It is the most complete of the five protocols: every
 capability PepperX has is reachable here, and the other four expose subsets shaped by their own
 conventions.
 
@@ -35,7 +35,13 @@ and so on) looks like when you read or write it is described once, in
 - [Backups](#backups)
 - [Snapshots and clones](#snapshots-and-clones)
 - [Admin](#admin)
+- [Filesystem](#filesystem)
+- [NFS exports](#nfs-exports)
+- [Key renames](#key-renames)
+- [SMB shares and accounts](#smb-shares-and-accounts)
+- [Open files and locks](#open-files-and-locks)
 - [Storage](#storage)
+- [Jobs](#jobs)
 - [Memory (Memory mode)](#memory-memory-mode)
 - [Request history](#request-history)
 - [Analytics](#analytics)
@@ -68,6 +74,12 @@ Container names, which are constrained to a safe character set, do travel in the
 
 A key is a byte string, as in Redis. Nearly every key is valid UTF-8 text and travels as text
 everywhere; the rules below matter only for keys that are not, and for the empty key `""`.
+
+Since 0.7.0 every key must also be a file path (F15): a write to the empty key, a key with an empty, `.`, or
+`..` part, a leading `/`, NUL, or a part over 255 bytes is refused with `400 InvalidKey` (see
+[File-path errors](#file-path-errors)). Keys stored by 0.6.x that broke these rules were renamed by the
+upgrade and are listed by `GET /v1.0/admin/key-renames`. The encoding rules below still apply to reads and
+listings of every key.
 
 **In JSON, `Key` or `KeyBase64`.** Every object that carries a key (metadata, listings, search
 results, write and expiry responses, top keys, backups, events) has a `Key` string. For a text key,
@@ -110,13 +122,14 @@ value returns:
 ```json
 {
   "Error": "BadRequest",
-  "Message": "The empty key is reachable only over RESP and the command interface.",
+  "Message": "Keys must be file paths, so the empty key is refused on every protocol.",
   "StatusCode": 400
 }
 ```
 
-Use [`/command`](#post-v10containerscontainercommandkeykey) with `"Key": ""` to read, write, or delete
-it. Listings and searches still return it, as `"Key": ""`.
+Since 0.7.0 (F15) the empty key is refused on every protocol, RESP and the command interface included:
+it cannot be a file path. The upgrade renamed an empty key stored by 0.6.x to `_` and recorded it in
+`GET /v1.0/admin/key-renames`, so listings and searches no longer return it.
 
 **Order.** Listings ordered by key (`KeyAscending`, `KeyDescending`) use unsigned byte order in both
 modes, as Redis and PostgreSQL `bytea` do: uppercase sorts before lowercase, and `""` sorts first. The
@@ -400,7 +413,7 @@ so a full `rehydrate --mode Rebuild` preserves it. See
 ### `PUT /v1.0/containers/{container}/multipart-expiry`
 
 Assign or clear the container's multipart-upload expiry: the number of days an initiated multipart
-upload may sit incomplete before the janitor reclaims it. At initiate time the server stamps each
+upload may sit incomplete before the `multipart-expiry` schedule reclaims it. At initiate time the server stamps each
 upload's expiry using the container's value when set, otherwise the system-wide
 `S3.MultipartUploadExpiryDays`.
 
@@ -419,7 +432,7 @@ curl -X PUT http://127.0.0.1:8000/v1.0/containers/foo/multipart-expiry \
 | `Days` | int or null | Days before an incomplete upload expires, `1` to `365`, or `null` to clear the override and inherit `S3.MultipartUploadExpiryDays` |
 
 Returns `200` with the updated container; `404` if the container does not exist. Only uploads
-initiated after the change take the new window, because the janitor purges by each upload's stamped
+initiated after the change take the new window, because the schedule purges by each upload's stamped
 `ExpiresUtc`.
 
 ### `PUT /v1.0/containers/{container}/default-ttl`
@@ -727,7 +740,8 @@ Headers were chosen over a multipart body so a string payload stays a plain byte
   "ExpiresUtc": "2026-12-07T09:07:02.719Z",
   "MemberCount": 0,
   "Deleted": false,
-  "VersionId": "null"
+  "VersionId": "null",
+  "FileAttributes": { "ObjectId": 4711, "Kind": "File", "Mode": "0644", "Uid": 0, "Gid": 0, "LinkCount": 1, "ChangeCounter": 1 }
 }
 ```
 
@@ -740,6 +754,7 @@ Headers were chosen over a multipart body so a string payload stays a plain byte
 | `Deleted` | `true` when an envelope with no members deleted the key (Redis never keeps an empty hash, list, set, or sorted set). The status is then `200` |
 | `ExpiresUtc` | Present only when the value has an expiry |
 | `VersionId` | The [version](#versioning) the write created, also sent as `x-pepperx-version-id`; the string `null` in an unversioned container |
+| `FileAttributes` | The object's [file attributes](#file-attributes) after the write; absent for a structured value. The answers of `PUT .../object/metadata` and of the WebSocket and MCP writes carry it too |
 
 Other outcomes: `400 InvalidValueEnvelope` for a malformed envelope (the message names the problem
 and the JSON path), `404` if the container does not exist, `409` with `nooverwrite` when the key
@@ -804,8 +819,8 @@ key's current value and again, atomically, when the write commits:
 | `If-None-Match: *` | the key has no current value | `412 PreconditionFailed` |
 | `If-Match: <etag>` | the current value's ETag is one of those listed (`*` matches any value) | `412 PreconditionFailed`, or `404 NotFound` when the key has no current value |
 
-- **The ETag** is the one S3 reports: the MD5 of a string written in one part, quoted or not, and the ETag of the
-  JSON envelope for a structured value.
+- **The ETag** is the one S3 reports: the MD5 of a string written in one part, quoted or not, the change-counter
+  tag of content written in place, and the ETag of the JSON envelope for a structured value.
 - **`409 Conflict`** answers a write whose condition held when it was checked but not when it committed, because
   another write or delete of the key committed in between; read again and retry.
 - `If-None-Match` with an ETag rather than `*` is `501 NotImplemented`. With `nooverwrite` the headers are not
@@ -839,7 +854,10 @@ Response headers for a string:
 | `Content-Type` | As written |
 | `Content-Length` | Payload size in bytes |
 | `x-pepperx-extent-id` | The extent actually served |
-| `ETag` | The object's ETag, quoted: the value S3 reports (the content MD5; the `digest-N` ETag of a multipart object; the SHA-256 of a legacy object with no MD5). See [Conditional reads](#conditional-reads) |
+| `x-pepperx-object-id` | The object's ID, stable across overwrites and shared by every version. See [File attributes](#file-attributes) |
+| `x-pepperx-file-mode`, `x-pepperx-file-uid`, `x-pepperx-file-gid`, `x-pepperx-file-mtime` | The object's permission bits (four octal digits), owner, group, and modification time (ISO 8601 UTC) |
+| `x-pepperx-change-counter` | The object's change counter, which every change, attributes included, raises |
+| `ETag` | The object's ETag, quoted: the value S3 reports (the content MD5; the `digest-N` ETag of a multipart object; the change-counter tag of content written in place; the SHA-256 of a legacy object with no MD5). See [Conditional reads](#conditional-reads) |
 | `Last-Modified` | Time of the object's last write, as an HTTP date (whole seconds); the value S3 reports |
 | `x-pepperx-sha256` | SHA-256 of the payload |
 | `x-pepperx-md5` | MD5 of the payload (the S3 ETag is derived from this); absent on legacy objects |
@@ -881,6 +899,9 @@ evaluator serves both protocols; the precedence table is in [`S3_API.md`](S3_API
   when any entry does. Dates compare at whole seconds; an invalid date is ignored.
 - **The values are S3's.** A string's `ETag` is the stored S3 ETag (multipart) or the content MD5, and its
   `Last-Modified` the time its bytes were last written (an update of its metadata, labels, or tags does not move it).
+  Content written in place through the file data path (inline or a piece list) has a change-counter ETag instead,
+  32 hex digits and `-0`, which every content change moves and a metadata, tag, or file attribute change or a
+  compaction leaves ([S3_API.md, A note on ETags](S3_API.md#a-note-on-etags)).
   A structured value compares the ETag of the JSON body the read sends (the MD5 of the rendered envelope, what S3
   reports), so any change to the value changes it; `offset` and `count` change the body and so the ETag.
 - **A missing key** is `404` (and a delete marker's version ID `405`) whatever the conditions.
@@ -1045,12 +1066,46 @@ changes the value itself.
 | `Tags` | object or null | Same: replace, not merge |
 | `Object` | any or null | `null` leaves it unchanged |
 | `ClearObject` | bool | Set `true` to remove the metadata object; needed because `null` means "unchanged" |
+| `FileAttributes` | object or null | File attributes to change in place; see [File attributes](#file-attributes). Not with `versionId` |
 
 String extents are immutable, so for a string this is implemented as a rewrite: a new extent is
 written carrying the same payload and the new metadata, then the key is repointed. The extent ID
 therefore changes: if you store an extent ID, remember that it identifies a version, not a key. A
 metadata update keeps the object's expiry, user metadata, and content headers; it cannot change
 them (as in Amazon S3, they change only with a new write).
+
+### File attributes
+
+Every string object has file attributes (they belong to the object, not to one version), shown as a `FileAttributes` block
+in its metadata, in listings, and in search results. Structured values and delete markers have none.
+
+```json
+"FileAttributes": {
+  "ObjectId": 4182, "Kind": "File", "Mode": "0644", "Uid": 1000, "Gid": 1000, "LinkCount": 1,
+  "AccessedUtc": "2026-12-23T10:14:02.1183327Z", "ModifiedUtc": "2026-12-23T10:14:02.1183327Z",
+  "ChangedUtc": "2026-12-23T10:14:02.1183327Z", "BirthUtc": "2026-12-22T08:00:11.0000000Z",
+  "ChangeCounter": 43, "DosAttributes": ["Archive"]
+}
+```
+
+A new object takes its container's `DefaultFileMode`, `DefaultUid`, and `DefaultGid`, else the `Files` settings (0644, owner and group
+0). An overwrite keeps the object's attributes and its ID. To change them:
+
+- `PUT .../object/metadata` with `FileAttributes` holding any of `Mode` (octal text, `"0640"`), `Uid`, `Gid` (0 to 4294967294),
+  `AccessedUtc`, `ModifiedUtc`, and `DosAttributes` (`ReadOnly`, `Hidden`, `System`, `Archive`, `Temporary`, `Offline`,
+  `NotContentIndexed`). Nothing is rewritten: the extent ID, ETag, and version ID stay, and the change time becomes now. The
+  other fields are read-only, and `400` names the one sent. `FileAttributes` with `versionId` is `400`.
+- A raw `PUT .../object` (and an S3 `PutObject`) with the `x-pepperx-file-mode`, `x-pepperx-file-uid`, `x-pepperx-file-gid`, and
+  `x-pepperx-file-mtime` request headers. A bad value is `400` before the body is read. They are applied in the transaction that
+  commits the write, so no reader ever sees the new version with other attributes, and the change counter moves once.
+- The same headers on a multipart initiate (`POST .../uploads`, and S3 `CreateMultipartUpload`) set the attributes of the object
+  the upload completes into.
+- S3 `CopyObject` makes the destination with the source's mode and Windows attributes. The headers override them; owner and group
+  come only from the headers, else a new key takes the destination container's defaults and an existing key keeps its own.
+- `FileAttributes` sent to `PUT .../object/metadata` together with labels, tags, or a metadata object change in the same rewrite.
+
+WebSocket `ObjectUpdateMetadata` takes `FileAttributes` in `Body`, and MCP `pepperx_object_update_metadata` takes `fileAttributes`.
+RESP does not show attributes.
 
 ### Object attributes: user metadata and content headers
 
@@ -1123,10 +1178,11 @@ individually; that is set over RESP or the [command interface](#command-interfac
 - **Clock.** In Durable mode expiry is evaluated against the PostgreSQL server's clock, which all
   controllers share, so controllers never disagree about it. In Memory mode it is evaluated against the controller's
   own UTC clock with millisecond precision.
-- **Cleanup.** In Durable mode a background sweeper on every controller (`Expiry.SweepIntervalSeconds`,
-  default 10; `Expiry.SweepBatchSize`, default 500) deletes expired objects, expired hash fields and
-  set members, and time-series samples past retention. Controllers claim work with `FOR UPDATE SKIP LOCKED`,
-  so any number can sweep at once without removing anything twice. A read that was already streaming
+- **Cleanup.** In Durable mode the `expiry-sweep` schedule runs a sweep pass as an `ExpirySweep` job once for
+  the cluster every `Expiry.SweepIntervalSeconds` (default 10; `Expiry.SweepBatchSize`, default 500), and the pass
+  deletes expired objects, expired hash fields and set members, and time-series samples past retention
+  ([JOBS.md](JOBS.md#schedules)). Each batch claims its rows with `FOR UPDATE SKIP LOCKED`, so a pass that a crash
+  interrupts is safe to run again. A read that was already streaming
   an object when it expired finishes normally. In Memory mode expired keys are removed lazily on
   access and by an active sampler every `Storage.Memory.ActiveExpiryIntervalMs` (default 100).
 - **Counters.** In Durable mode a container's `ObjectCount` and `TotalBytes` still include expired
@@ -1421,7 +1477,8 @@ no disjunction; run separate queries and union the results if you need one.
 Each object in `Objects` has the [metadata](#get-v10containerscontainerobjectmetadatakeykey) shape,
 including `ValueType`, `Version`, `MemberCount`, `MemberBytes`, and `EncodingHint`, and `Key` null
 plus `KeyBase64` for a key that is not valid UTF-8 ([binary keys](#binary-keys-and-the-empty-key)).
-`TotalRecords` counts everything matching the filter, not just this page. Page by following
+`TotalRecords` counts everything matching the filter, not just this page. A file with several names
+(hard links) is listed, and counted, under each of them, in every order. Page by following
 `ContinuationToken` until `EndOfResults` is true; that is stable under concurrent writes in a way that
 `Skip` is not.
 
@@ -1483,9 +1540,9 @@ multi-key commands (`SMOVE`, `ZUNIONSTORE`, `LMOVE`, `RENAME`) are ordinary argu
 the same container.
 
 **Binary keys and the empty key.** A key that is not valid UTF-8 goes in `KeyBase64` or
-`?keyBase64=`. The empty key is `"Key": ""` (or `"KeyBase64": ""`, or an empty `?keyBase64=`), which the
-command interface accepts, unlike the object routes. An empty `?key=` means no key, so it never names
-the empty key:
+`?keyBase64=`. The empty key is `"Key": ""` (or `"KeyBase64": ""`, or an empty `?keyBase64=`); since 0.7.0 (F15) a
+command that writes it is refused with `400 InvalidKey`, as on every protocol, and a read finds nothing.
+An empty `?key=` means no key, so it never names the empty key:
 
 ```bash
 curl -X POST 'http://127.0.0.1:8000/v1.0/containers/users/command' \
@@ -1505,11 +1562,10 @@ UTF-8 does.
 container-wide `KEYS`, `SCAN`, `DBSIZE`, `RANDOMKEY`, and `FLUSHDB` take no key: omit `?key=`, and
 `Arguments` is the whole argument list. Sending a key with one of them is a `400`.
 
-**The empty key.** Send it in the body as `"Key": ""`; an empty `?key=` means no key. The empty
-key is reachable only over RESP and the command interface (`/command`, `/transaction`, and their
-WebSocket and MCP equivalents): the object routes refuse `key=` with an empty value with `400`
-`BadRequest` and "The empty key is reachable only over RESP and the command interface."; object
-listings show it as `"Key": ""`.
+**The empty key.** `"Key": ""` in the body names the empty key; an empty `?key=` means no key. Keys
+must be file paths (F15), so the empty key is refused on every protocol: a command that writes it fails
+with `400 InvalidKey` here and over RESP, and the object routes refuse `key=` with an empty value with
+`400` `BadRequest` and "Keys must be file paths, so the empty key is refused on every protocol."
 
 ```bash
 curl -X POST 'http://127.0.0.1:8000/v1.0/containers/users/command' \
@@ -1778,6 +1834,8 @@ the container had, and `GET /v1.0/snapshots` still lists it.
 | `GET /v1.0/containers/{container}/snapshots/{snapshot}/object?key={key}` | Read an object as the snapshot holds it |
 | `HEAD /v1.0/containers/{container}/snapshots/{snapshot}/object?key={key}` | The headers that GET would send, with no body; an error is its status with no body (`404` for a missing snapshot or key, `409` for a snapshot that is not ready) |
 | `GET /v1.0/containers/{container}/snapshots/{snapshot}/object/metadata?key={key}` | Read the record of an object in the snapshot, without its payload |
+| `GET /v1.0/containers/{container}/snapshots/{snapshot}/fs/entry`, `/fs/entries`, `/fs/data` | Read a file's attributes, a folder by page, or bytes as the snapshot holds them, by `path` or `node`. See [FILESYSTEM_API.md](FILESYSTEM_API.md#snapshots) |
+| `GET /v1.0/containers/{container}/fs/objects/{id}/snapshots` | The snapshots that hold a live folder, newest first, with its path in each |
 | `POST /v1.0/containers/{container}/snapshots/{snapshot}/rollback` | Make the container match the snapshot |
 | `POST /v1.0/containers/{container}/snapshots/{snapshot}/rollback/preview` | What a rollback would restore and delete, changing nothing |
 | `POST /v1.0/containers/{container}/snapshots/{snapshot}/restore` | Restore some or all of the snapshot's current objects, into the container or another one |
@@ -1973,8 +2031,10 @@ curl -X POST 'http://127.0.0.1:8000/v1.0/containers/reports/snapshots/before-mig
 }
 ```
 
-A client that gives up does not stop a rollback that has started to change keys; the controller finishes it, logs the counts, and
-publishes `SnapshotRolledBack`. `404 NotFound` when the container is deleted meanwhile.
+The rollback runs as a `SnapshotRollback` [job](#jobs), and the answer comes when the job ends. A client that gives up does not stop
+it, and when the controller stops, another one finishes it. In both cases ask again: while the job is open, the same rollback waits for
+it and answers with its result, and takes no second safety snapshot (`PreserveCurrent` and `SafetySnapshotName` are then ignored).
+`404 NotFound` when the container is deleted meanwhile.
 
 The answer is `200` even when some keys failed: check `Succeeded` (true when `Failed` is 0). `Warnings` holds up
 to 100 messages about keys that failed. To undo a rollback, roll back to its safety snapshot without taking another:
@@ -2049,6 +2109,9 @@ curl -X POST 'http://127.0.0.1:8000/v1.0/containers/reports/snapshots/before-mig
   "DurationMs": 18.2
 }
 ```
+
+The restore runs as a `SnapshotRestore` [job](#jobs), which goes on when the client gives up or the controller stops. Each request is a
+job of its own; cancelling the job stops the restore after the batch in hand, and the request that waits for it fails.
 
 As with rollback, the answer is `200` even when some keys failed: check `Succeeded`. `NotFound` counts named keys
 the snapshot does not hold. When the restore creates `TargetContainer`, the snapshot's
@@ -2267,7 +2330,7 @@ snapshot, and backup sections.
 | `KeysByType` | Live keys by value type, both modes; types with no keys are absent |
 | `Memory` | Memory mode: the same report as [`GET /v1.0/admin/memory`](#get-v10adminmemory). `null` in Durable mode |
 | `Snapshots` | Not container snapshots: this section is the structured-value snapshot writer's (the typed copy of each hash, list, set, and so on that Durable mode writes after a change). Durable mode: structured-value snapshot lag (D7). `DelaySeconds` is `Storage.StructuredSnapshotDelaySeconds`; `Dirty` values await a snapshot; `Stale` values have a snapshot older than their last change. `Applicable: false` in Memory mode |
-| `Backups` | Durable mode: backup count, referenced, `Retained`, `Pending`, and snapshot extents, and the unreferenced files the janitor has reported. `Applicable: false` in Memory mode. See [`BACKUPS.md`](BACKUPS.md) |
+| `Backups` | Durable mode: backup count, referenced, `Retained`, `Pending`, and snapshot extents, and the unreferenced files last counted. `Applicable: false` in Memory mode. See [`BACKUPS.md`](BACKUPS.md) |
 | `ContainerSnapshots` | Container [snapshots](#snapshots-and-clones) (the feature whose settings are the `Snapshots` section of the settings file): `SnapshotCount`, `ReadySnapshots`, `ExclusiveBytes`, `ReferencedExtents`, `ClonesCopying`, and `EnabledSchedules`. `Applicable: false` when `Snapshots.Enabled` is false. In Memory mode `ExclusiveBytes` is every byte the snapshots hold, since each copy is charged against `MaxMemoryBytes` |
 
 ### `GET /v1.0/admin/nodes`
@@ -2288,17 +2351,20 @@ Membership and liveness of the controllers. [`GET /v1.0/admin/cluster`](#cluster
 ```
 
 A controller is considered dead after `Cluster.NodeDeadAfterSeconds` without a heartbeat (60 by default).
-Dead controllers stay listed until the janitor reaps them, which is deliberate: a controller that vanished is
+Dead controllers stay listed until the `cluster-cleanup` schedule removes them, which is deliberate: a controller that vanished is
 something an operator should see, not something that should silently disappear.
 
 ### `GET /v1.0/admin/settings`
 
 A non-secret view of the controller's configuration: protocol listeners, storage driver and directory,
 database location, controller identity, mode, request-history retention, and the 0.2.0 blocks.
+In `Protocols`, `Port` is the port a listener binds and `PublicPort` the one clients connect to: the value in `PublicPorts`
+([OPERATIONS.md](OPERATIONS.md)), or `Port` when none is set. `Running` says whether the controller started with the listener: it
+differs from `Enabled` after a change, until the controller restarts.
 
 ```json
 {
-  "Protocols": [ { "Name": "REST", "Enabled": true, "Hostname": "*", "Port": 8000, "Scheme": "http" } ],
+  "Protocols": [ { "Name": "REST", "Enabled": true, "Running": true, "Hostname": "*", "Port": 8000, "PublicPort": 8000, "Scheme": "http" } ],
   "StorageDriver": "Memory",
   "DatabaseType": "Memory",
   "MaxKeyBytes": 1024,
@@ -2491,6 +2557,9 @@ curl -X PUT http://127.0.0.1:8000/v1.0/admin/settings \
 | `SnapshotsCaptureAttempts` | `Snapshots.CaptureAttempts` | 1 to 10 | Live |
 | `SnapshotsCloneCopyBatchSize` | `Snapshots.CloneCopyBatchSize` | 10 to 10,000 | Live |
 | `SnapshotsExclusiveBytesIntervalSeconds` | `Snapshots.ExclusiveBytesIntervalSeconds` | 60 to 86,400 | Live |
+| `NfsHostname` | `Nfs.Hostname` | `*`, an IP address, or a host name | Restart |
+| `NfsProxyProtocolHeaderTimeoutMs` | `Nfs.ProxyProtocol.HeaderTimeoutMs` | 100 to 60,000 | Restart |
+| Other `Nfs...`, `Smb...` | `Nfs`, `Smb` | [NFS.md](NFS.md#settings), [SMB.md](SMB.md) | |
 | `SnapshotsStaleJobSeconds` | `Snapshots.StaleJobSeconds` | 60 to 86,400; a capture or clone whose node stopped is marked failed after this long | Live |
 
 A value out of range is refused with `400` naming the field, for example
@@ -2665,11 +2734,315 @@ last snapshot, which is at most `Storage.StructuredSnapshotDelaySeconds` behind 
 }
 ```
 
+The body also counts what the object manifests brought back: `ManifestSegmentsRead`, `ManifestVersionsRestored`,
+`ManifestRenamesApplied`, `HardLinksRestored` (names given back to hard-linked files, beside the first name of each), and
+`ObjectIdsRepaired` ([STORAGE.md](STORAGE.md)).
+
+Three counters are about [container snapshots](SNAPSHOTS.md#rebuilding-from-storage): `SnapshotsRestored`;
+`SnapshotObjectsMissing`, the objects and versions that snapshots could not get back; and `SnapshotObjectsAdded`, those that this run
+added to snapshots an earlier run had registered without them. `Drift` has a line for each missing one, up to 1000, with the
+snapshot, the container, the key, and the reason.
+
 Run `Verify` first. `Rebuild` on a large deployment reads every extent header on disk. A storage-only
 `Rebuild` does not recover `Retained` objects; restore those with `FromBackup`.
 
 In Memory mode this route answers `409 NotSupportedInMode`: a Memory-mode controller has no extent files or
 database to rebuild from.
+
+---
+
+## Filesystem
+
+[FILES.md](FILES.md) introduces files, NFS, and SMB as a whole.
+
+Every container is also a folder tree, and `/v1.0/containers/{container}/fs` addresses it by path and by object ID:
+resolve a path, read and change attributes, list a folder by page, create, remove, rename, and link names, read and write
+bytes at an offset, and commit buffered writes. [FILESYSTEM_API.md](FILESYSTEM_API.md) is the full reference.
+
+| Method | Path | Does |
+|---|---|---|
+| `GET` | `/v1.0/containers/{container}/fs/resolve?path=` | Resolve a path to its entry and object |
+| `GET`, `PATCH` | `/v1.0/containers/{container}/fs/objects/{id}` | Read or change an object's attributes; truncate |
+| `GET` | `/v1.0/containers/{container}/fs/objects/{id}/entries` | List a folder by page, in name byte order |
+| `POST` | `/v1.0/containers/{container}/fs/objects/{id}/entries/enumerate` | The same, with the query in the body |
+| `POST` | `/v1.0/containers/{container}/fs/objects/{id}/entries` | Create a file, folder, link, FIFO, device, or socket |
+| `DELETE` | `/v1.0/containers/{container}/fs/objects/{id}/entries?name=` | Remove a name |
+| `POST` | `/v1.0/containers/{container}/fs/delete` | Delete files and folders with everything in them |
+| `GET`, `DELETE` | `/v1.0/containers/{container}/fs/delete/{jobId}` | How far a delete is, or stop it |
+| `POST` | `/v1.0/containers/{container}/fs/zip` | Download files and folders as one zip archive |
+| `POST` | `/v1.0/containers/{container}/fs/rename` | Rename or move a name |
+| `POST` | `/v1.0/containers/{container}/fs/link` | Give a file another name |
+| `GET`, `PUT` | `/v1.0/containers/{container}/fs/objects/{id}/data` | Read or write bytes by range |
+| `POST` | `/v1.0/containers/{container}/fs/objects/{id}/commit` | Commit buffered writes |
+
+`{id}` is an object ID or `root`.
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/containers/shop/fs/objects/root/entries' \
+  -H 'Content-Type: application/json' -d '{"Path":"reports/2026","Kind":"Directory","CreateParents":true}'
+curl 'http://127.0.0.1:8000/v1.0/containers/shop/fs/objects/root/entries?maxResults=100&includeAttributes=true'
+```
+
+---
+
+## NFS exports
+
+An NFS export serves one folder of a container to the NFS clients in a list of networks; clients mount it as
+`host:/{Name}`. The routes need nothing from NFS itself, so exports can be prepared before `Nfs.Enabled` is turned on.
+See [NFS.md](NFS.md) for mounting, squash, mode bits, and the settings.
+
+| Method and path | What it does |
+|---|---|
+| `GET /v1.0/admin/nfs/exports` | List exports. Parameters: `container` (name), `prefix` (export name), `maxResults`, `skip`, `continuationToken` |
+| `POST /v1.0/admin/nfs/exports/enumerate` | The same list with the query as a JSON body (`ContainerName`, `Prefix`, `MaxResults`, `Skip`, `ContinuationToken`) |
+| `POST /v1.0/admin/nfs/exports` | Create an export: `201` |
+| `GET /v1.0/admin/nfs/exports/{id}` | Read an export |
+| `PUT /v1.0/admin/nfs/exports/{id}` | Replace an export (every field; omitted ones take their defaults): `200` |
+| `DELETE /v1.0/admin/nfs/exports/{id}` | Delete an export: `204` |
+
+```bash
+curl -X POST http://127.0.0.1:8000/v1.0/admin/nfs/exports -H 'Content-Type: application/json' \
+  -d '{"Name":"team/docs","ContainerName":"shop","Path":"docs","ClientNetworks":["10.0.0.0/8"]}'
+```
+
+```json
+{
+  "Id": "nfx_mz9b1c2d_Ab3Cd5Ef7Gh",
+  "Name": "team/docs",
+  "ContainerName": "shop",
+  "ContainerId": "ctr_mry4fbo6_4XrvQxXgOey",
+  "Path": "docs",
+  "ObjectId": 5130,
+  "ClientNetworks": [ "10.0.0.0/8" ],
+  "ReadOnly": false,
+  "Squash": "Root",
+  "AnonymousUid": 65534,
+  "AnonymousGid": 65534,
+  "RequireTls": false,
+  "CreatedUtc": "2026-12-25T10:00:00.0000000Z",
+  "LastUpdateUtc": "2026-12-25T10:00:00.0000000Z",
+  "Warnings": []
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `Id` | Identifier, prefixed `nfx_` |
+| `Name` | What clients mount: 1 to 64 of letters, digits, `.`, `_`, `-`, with single `/` between parts. Unique ignoring case, and not a parent or child of another export's name |
+| `ContainerName`, `ContainerId` | The container |
+| `Path` | The folder's current path, empty for the root. In a request, the folder to export. The export follows the folder by `ObjectId` when it is renamed |
+| `ObjectId` | The folder's object ID (0 for the root) |
+| `ClientNetworks` | 1 to 64 CIDR ranges, IPv4 or IPv6; a bare address is stored as one host (`/32`, `/128`) |
+| `ReadOnly` | Clients may read but change nothing |
+| `Squash` | `Root` (default): uid 0 acts as the anonymous ids. `All`: everyone does. `None`: ids as sent |
+| `AnonymousUid`, `AnonymousGid` | Who squashed and AUTH_NONE callers act as: 0 to 4294967294, default 65534 |
+| `RequireTls` | Refuse clients without RPC-with-TLS; needs an `Nfs.Tls` certificate |
+| `LastClientAddress`, `LastClientUtc` | The last client that mounted it, and when; left out until one has |
+| `Warnings` | On create and replace only: an export open to any address, `Squash` `None`, or NFS off on the answering node |
+
+Errors: `400 BadRequest` for a malformed field (with `Context.Field`), `404` for a missing export, container, or folder,
+`409 NotADirectory` when `Path` is a file, and `409 Conflict` for a name taken or nesting with another export's, or
+`RequireTls` without a certificate. Under Warden every route is system-only.
+
+---
+
+## SMB shares and accounts
+
+Shares offer a container, or a folder in it, to SMB clients; accounts are the user names and passwords they sign in with.
+The routes work whether or not `Smb.Enabled` is set. Fields, rules, examples, and behaviour are in [SMB.md](SMB.md#rest-routes).
+
+| Route | |
+|---|---|
+| `GET /v1.0/admin/smb/shares` | List shares by name, ignoring case (`container`, `prefix`, `maxResults`, `skip`, `continuationToken`) |
+| `POST /v1.0/admin/smb/shares/enumerate` | The same with the query in the body |
+| `POST /v1.0/admin/smb/shares` | Create a share (`201`); `Warnings` says when clients cannot connect yet |
+| `GET /v1.0/admin/smb/shares/{id}` | Read a share, with its folder's current path and the last client |
+| `PUT /v1.0/admin/smb/shares/{id}` | Replace a share |
+| `DELETE /v1.0/admin/smb/shares/{id}` | Delete a share (`204`); the files stay |
+| `GET /v1.0/admin/smb/accounts` | List accounts by name (`source` Api or Settings, `prefix`, paging) |
+| `POST /v1.0/admin/smb/accounts/enumerate` | The same with the query in the body |
+| `POST /v1.0/admin/smb/accounts` | Create an account (`201`) |
+| `GET /v1.0/admin/smb/accounts/{name}` | Read an account (no password or hash is ever returned) |
+| `PUT /v1.0/admin/smb/accounts/{name}` | Replace an account's `Uid`, `Gid`, and `Groups` |
+| `DELETE /v1.0/admin/smb/accounts/{name}` | Delete an account (`204`) |
+| `PUT /v1.0/admin/smb/accounts/{name}/password` | `{ "Password": "..." }`, or `{ "Generate": true }` to get one back once |
+
+Accounts from `Smb.Accounts` answer `409 Conflict` to a change. A field error is `400 BadRequest` with `Context.Field`.
+
+## Open files and locks
+
+Which files NFS and SMB clients have open and which byte ranges they have locked, on every node and every Warden of the
+cluster, and a way to release them for a client that is gone ([NFS](NFS.md#a-client-that-vanished),
+[SMB](SMB.md#a-client-that-vanished)).
+
+| Route | |
+|---|---|
+| `GET /v1.0/admin/files/holds` | List, the oldest first. Parameters: `kind` (`Open`, `Lock`), `protocol` (`Nfs`, `Smb`), `clientId`, `nodeId`, `container` (name), `maxResults`, `skip`, `continuationToken` |
+| `POST /v1.0/admin/files/holds/enumerate` | The same with the query in the body (`Kind`, `Protocol`, `ClientId`, `NodeId`, `Containers`, `MaxResults`, `Skip`, `ContinuationToken`) |
+| `POST /v1.0/admin/files/holds/release` | Release one entry (`Id`), or everything a client holds (`ClientId`) |
+
+```json
+{
+  "Id": "6f1c0d6c3b1e4f0f9a7d2f5e8c4b1a90", "Kind": "Lock", "Protocol": "Nfs", "ClientProtocol": "nfs3",
+  "ClientId": "node-a|build-7", "ClientName": "build-7", "Owner": "7",
+  "Container": "shop", "Path": "reports/q1.csv", "ObjectId": 5121,
+  "Access": "None", "Deny": "None", "Ranges": [ { "Offset": 0, "Length": 100, "Exclusive": true } ],
+  "InstanceId": "node-a", "NodeId": "node-a", "InstanceLive": true,
+  "SinceUtc": "2026-12-25T09:12:44Z", "AgeSeconds": 8125, "Detached": false
+}
+```
+
+- An entry is one open, or all ranges one lock owner has in one file. Its `Id` stays the same while the client holds it.
+- `ClientName` is what the client calls itself: the host name for NFSv3, the owner string for NFSv4, the user and address for SMB.
+  It proves nothing.
+- `SinceUtc` is when the file was opened, or when the owner last changed its ranges.
+- Fields without a value are left out: `Path` when the file was deleted while open, `Container` when the container is gone.
+- `LastSeenUtc` and `ExpiresUtc` are there for NFSv4 only, whose clients renew a lease. For NFSv3 and SMB nothing says that a client
+  is still there.
+- `InstanceId` is the server that serves the client: a node, a node's SMB server (`smb-...`), or a Warden (`warden-...`).
+- Delegations, oplocks, leases, and what waits for reclaim in a grace period are not listed.
+
+**Release.** The body has either `Id` or `ClientId`, optionally `Containers` (release only what is in these) and `Reason` (up to 256
+characters, for the log).
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/files/holds/release' \
+  -H 'Content-Type: application/json' -d '{"ClientId":"node-a|build-7","Reason":"build-7 was scrapped"}'
+```
+
+```json
+{ "Released": 2, "Pending": 0, "Failed": 0, "Items": [ { "Hold": { "Id": "6f1c0d6c3b1e4f0f9a7d2f5e8c4b1a90" }, "Outcome": "Released" } ] }
+```
+
+**Nothing checks that the client is gone.** One that is still there loses its lock without being asked, and another client can
+change the file under it. Look at the client first.
+
+| Client | What it sees after a release |
+|---|---|
+| NFSv3 | Nothing. It believes that it holds the lock until it unlocks, which succeeds. Another client may hold the lock by then |
+| NFSv4.0 | `NFS4ERR_BAD_STATEID` at its next use of the open or the lock |
+| NFSv4.1, 4.2 | `NFS4ERR_ADMIN_REVOKED` at its next use of the open or the lock. It can open the file again in the same session |
+| SMB, an open | `STATUS_FILE_CLOSED` at its next use. What it had written is kept. A lost connection's open cannot be taken back |
+| SMB, a lock | Nothing until it unlocks (`STATUS_RANGE_NOT_LOCKED`) or meets another client's lock |
+
+On Linux a program that has the file open over NFSv4 gets `EIO` for every read and write on that file descriptor, whether the open or
+the lock was released. Unlocking and closing succeed, and opening the file again works.
+
+Releasing an open also releases the locks taken through it.
+
+- The server that serves the client does the release, so that its memory lets go as well. The answer waits up to 10 seconds for it.
+  `Pending` means that it has not answered: list again. A server older than this release never answers.
+- When a server's lease has ended, what its clients held is released without it.
+- `404` means that nobody holds that any more, `400` that the request names both or neither. SMB clients older than SMB 2.1 share a
+  client ID of zeros, which is refused with `400`: release what they hold one by one.
+- Each release is logged as a warning with the file, the client, and the reason, and counted in `pepperx.files.releases`.
+
+Like every admin route these have no authorization of their own on a node. Warden gives the routes above to system administrators, and
+the administrators of a tenant [their own](WARDEN_REST_API.md#open-files-and-locks).
+
+---
+
+## Key renames
+
+From 0.7.0 every key must also be a file path, so that NFS and SMB can show it. The 0.7.0 migration renames the keys that
+cannot be, and records each rename. These routes list the records, ordered by container then old key. Before upgrading,
+`check-keys` prints what the migration would rename and changes nothing
+([Upgrading to 0.7.0](OPERATIONS.md#upgrading-to-070-keys-that-cannot-be-file-paths)).
+
+| Rule | Key before | Key after |
+|---|---|---|
+| `EmptySegment` | an empty part between two slashes: `logs//2026/a.txt` | `logs/_/2026/a.txt` |
+| `LeadingSlash` | a leading `/`: `/a` | `_/a` |
+| `DotSegment` | a `.` or `..` part: `a/../b` | `a/%2E%2E/b` |
+| `NulByte` | a NUL byte | the byte as `%00`: `cfg%00/x` |
+| `LongComponent` | a part over 255 bytes | the part cut, with a hash of the whole part added |
+| `FileDirectoryClash` | a key that other keys use as a folder: `a` beside `a/b` | `a.file` |
+| `TargetTaken` | the renamed key already existed | `~` and the first 8 hex digits of the old key's SHA-256 before the extension: `a/_~3f2a9c1b/b` |
+
+The rule recorded is the first that applied. A key whose only fault is a trailing `/` with no content becomes a folder and is
+not recorded.
+
+### `GET /v1.0/admin/key-renames`
+
+| Parameter | Meaning |
+|---|---|
+| `container` | Only renames in this container (name) |
+| `rule` | Only renames by this rule (see the table above) |
+| `createdAfterUtc`, `createdBeforeUtc` | Only renames made in that time |
+| `maxResults`, `skip`, `continuationToken` | Paging, as in [Listing and paging](#listing-and-paging) |
+
+```bash
+curl 'http://127.0.0.1:8000/v1.0/admin/key-renames?container=shop&maxResults=100'
+```
+
+```json
+{
+  "Success": true,
+  "MaxResults": 100,
+  "EndOfResults": true,
+  "TotalRecords": 2,
+  "RecordsRemaining": 0,
+  "Objects": [
+    {
+      "Id": "kre_mz8a0b1c_Pw3Er5Ty7Ui",
+      "ContainerId": "ctr_mry4fbo6_4XrvQxXgOey",
+      "ContainerName": "shop",
+      "ObjectId": 5120,
+      "OldKey": "logs//2026/a.txt",
+      "OldKeyBase64": null,
+      "NewKey": "logs/_/2026/a.txt",
+      "Rule": "EmptySegment",
+      "RenamedUtc": "2026-12-21T04:00:12.0000000Z"
+    },
+    {
+      "Id": "kre_mz8a0b1d_Qx4Fr6Uy8Vi",
+      "ContainerId": "ctr_mry4fbo6_4XrvQxXgOey",
+      "ContainerName": "shop",
+      "ObjectId": 5121,
+      "OldKey": null,
+      "OldKeyBase64": "Y2ZnAC94",
+      "NewKey": "cfg%00/x",
+      "Rule": "NulByte",
+      "RenamedUtc": "2026-12-21T04:00:12.0000000Z"
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `Id` | Identifier, prefixed `kre_` |
+| `ContainerId`, `ContainerName` | The container; `ContainerName` is empty when the container is gone |
+| `ObjectId` | The object the key named, or null when it was not known |
+| `OldKey`, `OldKeyBase64` | The old key. `OldKey` is null and `OldKeyBase64` has its bytes when it is not valid UTF-8 or holds a NUL byte |
+| `NewKey` | The key the object has now |
+| `Rule` | The rule that renamed it |
+| `RenamedUtc` | When the migration renamed it |
+
+With `Accept: text/csv` the same route answers every matching rename as CSV, unpaged, header row first. Fields with a comma, a
+quote, or a line break are quoted. The filters apply; `maxResults`, `skip`, and `continuationToken` do not.
+
+```bash
+curl -H 'Accept: text/csv' 'http://127.0.0.1:8000/v1.0/admin/key-renames?container=shop'
+```
+
+```text
+container,old_key,old_key_base64,new_key,rule,renamed_utc
+shop,logs//2026/a.txt,,logs/_/2026/a.txt,EmptySegment,2026-12-21T04:00:12.0000000Z
+shop,,Y2ZnAC94,cfg%00/x,NulByte,2026-12-21T04:00:12.0000000Z
+```
+
+### `POST /v1.0/admin/key-renames/enumerate`
+
+The same list with the query in the body: `Container`, `Rule`, `CreatedAfterUtc`, `CreatedBeforeUtc`, `MaxResults`, `Skip`,
+`ContinuationToken`. Every field is optional; a field the query does not have is `400`.
+
+```bash
+curl -X POST http://127.0.0.1:8000/v1.0/admin/key-renames/enumerate \
+  -H 'Content-Type: application/json' -d '{"Container":"shop","Rule":"NulByte","MaxResults":100}'
+```
+
+A malformed filter is `400 BadRequest`. A Memory-mode controller has nothing to migrate and answers an empty page.
 
 ---
 
@@ -2703,6 +3076,7 @@ Members and query parameters that these routes do not know are refused with `400
 | `GET /v1.0/admin/storage/jobs`, `POST .../enumerate` | [Storage jobs](#storage-jobs) |
 | `GET /v1.0/admin/storage/jobs/{id}` | One job |
 | `POST /v1.0/admin/storage/jobs/{id}/retry`, `/cancel` | `202`, `200`; the job |
+| `GET /v1.0/admin/jobs`, `POST .../enumerate` | [Jobs of every kind](#jobs), the storage jobs included |
 | `GET /v1.0/admin/storage/unreadable`, `POST .../enumerate` | [Objects that cannot be read](#unreadable-objects) |
 | `GET /v1.0/admin/storage/orphans`, `POST .../enumerate` | [Files without a database row](#orphan-shards) |
 | `POST /v1.0/admin/storage/orphans/purge` | `202` with the job that deletes them |
@@ -2737,6 +3111,7 @@ body. Both return the [enumeration response](#response).
 | `storage/volumes` | `storageNodeId`, `state`, `health`, `minFillPercent` (0 to 100), and `fullestFirst` (bool), which replaces `ordering`. Retired ones are left out unless `state=Retired` |
 | `storage/policies` | `scheme`, `isDefault` |
 | `storage/jobs` | `kind`, `state`, `storageNodeId`, `container`, `parentJobId` |
+| `jobs` ([Jobs](#jobs)) | `kind`, `state`, `container` (name), `tenantId`, `parentJobId`, `scheduleId` |
 | `storage/unreadable` | `container`, `isLost` |
 | `storage/orphans` | `storageNodeId`, `volumeId`, `extentId`. The creation filters and orderings apply to `LastWriteUtc` |
 | `storage/rebalance/plans` | `state` |
@@ -3056,6 +3431,8 @@ rebalance. Their single extents are jobs too, listed with `parentJobId`.
 `retry` queues what a `Failed` or `Cancelled` job did not finish. `cancel` stops a `Reprotect` or `OrphanPurge` job. A drain is
 stopped with `undrain`, a rebalance through its plan, and a repair cannot be cancelled; those are `409 Conflict`.
 
+The [jobs routes](#jobs) list and read these jobs too, beside the other kinds, and pass their cancel and retry here.
+
 ### Unreadable objects
 
 `GET /v1.0/admin/storage/unreadable` names the data behind `Extents.Unavailable` and `Extents.Lost` of the
@@ -3166,6 +3543,387 @@ curl 'http://127.0.0.1:8000/v1.0/admin/storage/rebalance/plans/rbp_mz1kc5ta_Gm2X
 Only one plan may be `Running` or `Paused` at a time. A move has `Id`, `PlanId`, `ExtentId`, `ShardIndex`, `SourceVolumeId`,
 `DestinationVolumeId`, `SizeBytes`, `State` (`Pending`, `Running`, `Completed`, `Failed`, `Skipped`), and after a failure `Error`,
 `ErrorCode`, and `ErrorContext`, as a job has.
+
+---
+
+## Jobs
+
+Background work that outlives a request runs as a **job**: a row in the metadata database that any controller may claim, work on in
+batches, and hand over. These routes list the jobs of every kind, show the summary and the registry of kinds, cancel and retry jobs,
+manage the schedules that enqueue recurring jobs, and report the liveness of each controller's hosted loops that are not jobs.
+
+| Kind | Unit | Cancellable | What it does |
+|---|---|:---:|---|
+| `Rename` | `keys` | no | Rewrites the stored keys under a renamed folder. Every folder rename with names under it shows as a `Rename` job ([STORAGE.md](STORAGE.md#folder-renames-and-rename-jobs)) |
+| `FileDelete` | `names` | yes | Deletes files and folders with everything in them ([FILESYSTEM_API.md](FILESYSTEM_API.md#deleting-folders-and-many-files)). What a cancelled one deleted stays deleted |
+| `DeferredDelete` | `objects` | no | Frees an object whose last name went while a file client held it open, once no live handle holds it |
+| `ExpirySweep` | `objects` | yes | One pass of the expiry sweep, enqueued by the `expiry-sweep` schedule. A cancelled pass is picked up by the next run |
+| `Backup` | `objects` | yes | Takes a backup. [BACKUPS.md](BACKUPS.md) |
+| `Restore` | `objects` | yes | Restores a backup's objects into containers |
+| `BackupDelete` | `extents` | no | Frees the export and the extents of a deleted backup |
+| `Clone` | `objects` | yes | Copies a snapshot into a new container. Not retried: delete the container and clone again. [SNAPSHOTS.md](SNAPSHOTS.md) |
+| `SnapshotRollback` | `keys` | no | Makes a container match one of its snapshots. Not retried: ask for the rollback again. [SNAPSHOTS.md](SNAPSHOTS.md#rollback) |
+| `SnapshotRestore` | `objects` | yes | Restores a snapshot's objects into a container. Not retried: ask for the restore again. [SNAPSHOTS.md](SNAPSHOTS.md#selective-restore) |
+| `SnapshotDelete` | `extents` | no | Frees the manifest and the extents of a deleted snapshot |
+| `ContainerDelete` | `objects` | yes | Deletes a container's objects, versions, and uploads, then the container |
+| `TombstoneSweep` | `extents` | no | Destroys deleted extents: after `FLUSHDB` and `FLUSHALL`, and what a stopped controller left |
+| `ShardDelete` | `shards` | no | Deletes the shards of destroyed extents from their storage nodes |
+| `Compaction` | `files` | yes | Rewrites a file's many small pieces as few large ones. [STORAGE.md](STORAGE.md) |
+| `StorageHealth` | `reads` | yes | Reads whether every extent is safe, once for the cluster |
+| `ClusterCleanup` | `records` | yes | Clears what stopped controllers leave: read leases, their own records, file protocol state |
+| `HistoryPrune` | `records` | yes | Deletes request history past `RequestHistory.RetentionDays` |
+| `MultipartExpiry` | `uploads` | yes | Deletes multipart uploads nobody completed, and staged parts without an upload |
+| `ExtentCleanup` | `extents` | yes | Destroys the content of writes that never committed, and retained content nothing refers to |
+| `UnreferencedFiles` | `files` | yes | Counts extents without a database row. Deletes nothing |
+| `BackupRetention` | `backups` | yes | Deletes expired backups |
+| `SnapshotSchedule` | `snapshots` | yes | Takes the snapshot a snapshot schedule asks for and applies its keep rules |
+| `SnapshotMaintenance` | `snapshots` | yes | Starts due snapshot schedules, deletes expired snapshots, and measures `ExclusiveBytes` |
+| `SnapshotManifests` | `snapshots` | yes | Writes the manifest of each snapshot that has none in the current format, once |
+| `VersionRetention` | `versions` | yes | Deletes the versions that containers' retention settings no longer keep. [VERSIONING.md](VERSIONING.md) |
+| `ManifestPass` | `records` | yes | Writes queued manifest records to storage |
+| `StructuredSnapshotPickup` | `values` | yes | Writes the storage copies of structured values that a stopped controller did not write |
+| `AnalyticsRetention` | `records` | yes | Deletes analytics data past its retention |
+| `Repair` | `extents` | no | Restores the shards an extent lost |
+| `Drain`, `Reprotect`, `Rebalance`, `OrphanPurge` | `extents` | yes | The other [storage jobs](#storage-jobs) |
+
+The storage kinds (`Repair` to `OrphanPurge`) are the data protection jobs. They are listed and read here beside the others, and keep
+their own routes under `/v1.0/admin/storage/jobs` with their own fields. Their cancel and retry here are passed to the storage job
+service, so the rules of [Storage jobs](#storage-jobs) apply.
+
+Every route below is for system administrators (through Warden, global administrators only). They work in Durable and Memory mode. A
+Memory-mode controller keeps its jobs and schedules in memory, gone when it stops, and renames folders synchronously, so it has no
+`Rename` jobs.
+
+| Route | Answers |
+|---|---|
+| `GET /v1.0/admin/jobs`, `POST .../enumerate` | A page of jobs of every kind, newest first |
+| `GET /v1.0/admin/jobs/summary` | [Open jobs by kind](#job-summary), the lag, and this controller's rates |
+| `GET /v1.0/admin/jobs/kinds` | The [registry of kinds](#job-kinds), an array |
+| `GET /v1.0/admin/jobs/{id}` | One job |
+| `POST /v1.0/admin/jobs/{id}/cancel` | `200`; the job |
+| `POST /v1.0/admin/jobs/{id}/retry` | `202`; the job, `Queued` again |
+| `GET /v1.0/admin/jobs/schedules` | Every [schedule](#job-schedules), an array, by name |
+| `GET /v1.0/admin/jobs/schedules/{idOrName}` | One schedule, by its `jsc_` identifier or its name |
+| `PUT /v1.0/admin/jobs/schedules/{idOrName}` | Change a schedule; the schedule |
+| `POST /v1.0/admin/jobs/schedules/{idOrName}/run` | `202`; the job the schedule enqueued |
+| `GET /v1.0/admin/jobs/liveness` | This controller's [hosted loops](#liveness), an array |
+
+```bash
+curl 'http://127.0.0.1:8000/v1.0/admin/jobs?kind=Rename&state=Failed'
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/jobs/enumerate' -H 'Content-Type: application/json' \
+  -d '{"Container":"reports","State":"Running","MaxResults":100}'
+curl 'http://127.0.0.1:8000/v1.0/admin/jobs/summary'
+curl 'http://127.0.0.1:8000/v1.0/admin/jobs/job_mxw2b7q1_Hc0uT4mZp2s'
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/jobs/job_mxw2b7q1_Hc0uT4mZp2s/retry'
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/jobs/job_mz3c8d1e_Lp6Ws2Xa4Qb/cancel'
+```
+
+### The job record
+
+A `Rename` job that is running:
+
+```json
+{
+  "Id": "job_mxw2b7q1_Hc0uT4mZp2s",
+  "Kind": "Rename",
+  "State": "Running",
+  "Priority": 0,
+  "ParentJobId": null,
+  "ScheduleId": null,
+  "PurposeKey": null,
+  "TenantId": null,
+  "ContainerId": "ctr_mxw29d0a_Q1kLr8vN3fe",
+  "ContainerName": "reports",
+  "ObjectId": 4211,
+  "NodeId": null,
+  "Payload": {
+    "OldPrefixBase64": "MjAyNi9kcmFmdHMv",
+    "NewPrefixBase64": "MjAyNi9maW5hbC8=",
+    "Moves": 1,
+    "Rewritten": 41250,
+    "Batches": 41
+  },
+  "Cursor": "cTMvc3VtbWFyeS5wZGY=",
+  "Unit": "keys",
+  "UnitsDone": 41000,
+  "UnitsTotal": 0,
+  "BytesDone": 0,
+  "BytesTotal": 0,
+  "Progress": 0,
+  "OwnerNodeId": "nod_mz1k4b8x_8Dnwa5RlgVv",
+  "LeaseExpiresUtc": "2026-12-25T10:02:41.000000Z",
+  "LeaseEpoch": 1,
+  "Attempts": 0,
+  "NextAttemptUtc": "2026-12-25T10:02:04.000000Z",
+  "Error": null,
+  "ErrorCode": null,
+  "CancelRequested": false,
+  "Cancellable": false,
+  "CreatedUtc": "2026-12-25T10:02:04.000000Z",
+  "StartedUtc": "2026-12-25T10:02:04.000000Z",
+  "LastUpdateUtc": "2026-12-25T10:02:11.000000Z",
+  "CompletedUtc": null
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `Id` | Identifier, prefix `job_` |
+| `Kind` | One of the kinds above |
+| `State` | `Queued`, `Running`, `Completed`, `Failed`, or `Cancelled` |
+| `Priority` | Higher runs first among the due jobs of a kind |
+| `ParentJobId` | The job this one belongs to (a storage job's single extents), or null |
+| `ScheduleId` | The `jsc_` identifier of the schedule whose run this is, or null |
+| `PurposeKey` | What the job is for, unique among the open jobs of its kind: a second request for the same purpose gets the open job back. Null when the kind does not deduplicate |
+| `TenantId` | Always null today |
+| `ContainerId`, `ContainerName` | The container the job is about, if any; `ContainerName` while the container exists |
+| `ObjectId` | The object the job is about, if any: for `Rename` the moved folder, for `DeferredDelete` the unlinked object |
+| `NodeId` | The node the job is about, if any: for a storage job, the storage node |
+| `Payload` | The kind's own parameters and results (below) |
+| `Cursor` | Where the job resumes, base64, opaque. Saved after each batch, so a controller that takes the job over goes on from the last committed batch |
+| `Unit` | What the units count, as in the table of kinds |
+| `UnitsDone`, `UnitsTotal` | Units done, and in all (0 when the kind does not know in advance) |
+| `BytesDone`, `BytesTotal` | Bytes done, and in all (0 when the kind does not count bytes or does not know in advance) |
+| `Progress` | Fraction done, 0 to 1, from the units (or bytes) done and in all; 0 when the total is not known, 1 once `Completed` |
+| `OwnerNodeId`, `LeaseExpiresUtc` | The controller that holds the job, and when its lease lapses unless renewed (`Jobs.LeaseSeconds`, default 30); another controller takes the job over after that |
+| `LeaseEpoch` | Incremented on every claim. A controller's writes carry the epoch it claimed, so one whose lease was taken over cannot write over its successor's progress |
+| `Attempts` | Failed attempts since the job was created or last retried. At `Jobs.MaxAttempts` (default 10) the job is `Failed` |
+| `NextAttemptUtc` | When the job may run next: after a failed attempt, the backoff (from `Jobs.BackoffBaseSeconds`, doubling, up to `Jobs.BackoffMaxSeconds`) |
+| `Error`, `ErrorCode` | The last failure, as text and as a code |
+| `CancelRequested` | A cancel was asked for while the job ran; its controller stops it after the batch in hand |
+| `Cancellable` | Whether a cancel would be accepted now: the kind can be cancelled and the job is not `Completed` or `Cancelled` |
+| `CreatedUtc`, `StartedUtc`, `LastUpdateUtc`, `CompletedUtc` | When it was created, first claimed, last changed, and finished |
+
+| Kind | `Payload` |
+|---|---|
+| `Rename` | `OldPrefixBase64`, `NewPrefixBase64` (the folder's path before and after its latest move, base64, each ending in `/`), `Moves` (how many times the folder moved while the job was open; each move restarts the job with the newest prefixes), `Rewritten` (stored keys rewritten: current rows, versions, and delete markers, so it can exceed `UnitsDone`), `Batches` |
+| `FileDelete` | `Entries` (what was asked for), `Failed` and `Failures` (names that were left) |
+| `DeferredDelete` | `KeyBase64` (the object's last name), `SizeBytes` |
+| `ExpirySweep` | `Expired` (objects the pass reclaimed) |
+| `Backup`, `BackupDelete` | `BackupId`, `Name`; for `Backup` also `IncludeVersions` |
+| `Restore` | `BackupId`, `Request`, `Targets`, `Result` (the counts so far) |
+| `Clone` | `SourceContainer`, `SnapshotId`, `Snapshot`, `DropSnapshot`, `Failed` |
+| `SnapshotRollback`, `SnapshotRestore` | `Container`, `SnapshotId`, `Snapshot`, `Result` (the counts and warnings so far), `NotLinked` (base64 names of hard-linked files that were passed over); for a restore also `Overwrite`, `TargetCreated`, and `KeysBase64` or `PrefixBase64` |
+| `SnapshotDelete` | `SnapshotId`, `Name`, `Expired` |
+| `ContainerDelete` | `Container`, `Force` |
+| `SnapshotSchedule` | `Schedule`, `Name` (of the snapshot), and `Error` when the run was refused |
+| `StorageHealth` | `Health` (the storage health), `Seconds` |
+| `UnreferencedFiles` | `Files`, `Bytes` |
+| Storage kinds | `Reason`, `FailedExtents`, and when they apply `VolumeId`, `PolicyId`, `RebalancePlanId`, `ExtentId` ([Storage jobs](#storage-jobs) has the values) |
+
+The list takes the [usual parameters](#listing-and-paging) and the filters `kind`, `state`, `container` (name), `tenantId`,
+`parentJobId`, and `scheduleId`. It has no name to sort by, so the `Key` orderings, `prefix`, and `suffix` are `400`, as is a member
+the query does not have. A `container` that does not exist answers an empty page. `POST .../enumerate` takes the same names in
+PascalCase: `Kind`, `State`, `Container`, `TenantId`, `ParentJobId`, `ScheduleId`, `MaxResults`, `Skip`, `ContinuationToken`,
+`Ordering`, `CreatedAfterUtc`, `CreatedBeforeUtc`.
+
+Open jobs (`Queued`, `Running`, `Failed`) stay listed until they finish. A `Completed` or `Cancelled` job stays listed for
+`Jobs.RetentionHours` (default 168) and is then removed; reading it afterwards is `404 NotFound`. A schedule's run that found nothing
+to do is removed after an hour.
+
+`cancel` answers the job. A queued or failed job is `Cancelled` at once; a running one gets `CancelRequested` and its controller stops
+it after the batch in hand. A kind that cannot be cancelled (`Rename` or `BackupDelete`, for example: each would leave its work half
+done) and a job that is already `Completed` or `Cancelled` are `409 Conflict`. `retry` queues a `Failed` job again from its last
+committed batch, with `Attempts` back at 0, and answers `202` with the job. A job that is not `Failed` is `409 Conflict` ("only a
+Failed job is retried. A Queued or Running job goes on by itself."). A storage job follows the storage rules instead: `retry` also
+takes a `Cancelled` one, and a drain, rebalance, or repair is `409 Conflict` to `cancel`.
+
+### Job summary
+
+`GET /v1.0/admin/jobs/summary` counts the cluster's open jobs by kind. It lists every kind this controller has a handler for, with
+zeros when it has no open jobs, and any other kind that has open jobs:
+
+```json
+{
+  "Pending": 3,
+  "Failed": 1,
+  "LagSeconds": 7.4,
+  "Kinds": [
+    { "Kind": "DeferredDelete", "Queued": 1, "Running": 0, "Failed": 0, "LagSeconds": 2.1, "UnitsPerSecond": 0 },
+    { "Kind": "ExpirySweep", "Queued": 0, "Running": 0, "Failed": 0, "LagSeconds": 0, "UnitsPerSecond": 0 },
+    { "Kind": "Rename", "Queued": 0, "Running": 1, "Failed": 1, "LagSeconds": 7.4, "UnitsPerSecond": 5860.2 }
+  ],
+  "TimestampUtc": "2026-12-25T10:02:11.000000Z"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `Pending` | Open jobs of every kind: `Queued`, `Running`, and `Failed` |
+| `Failed` | Jobs that gave up and wait for a retry |
+| `LagSeconds` | Age of the oldest open job of any kind, in seconds; 0 when there is none |
+| `Kinds` | Per kind, in kind order: `Queued`, `Running`, `Failed`, `LagSeconds` (age of its oldest open job), and `UnitsPerSecond` (a moving average of the units this controller's workers did; other controllers report their own) |
+| `TimestampUtc` | When it was read |
+
+For `Rename` jobs, `LagSeconds` is how far stored keys lag behind names. Names are correct on every protocol while a job runs, so an
+open job is not a fault; a lag that grows while no batch completes is ([STORAGE.md](STORAGE.md#folder-renames-and-rename-jobs)).
+
+### Job kinds
+
+`GET /v1.0/admin/jobs/kinds` is the registry: one entry for each kind, the storage kinds included.
+
+```json
+[
+  {
+    "Kind": "Rename",
+    "Description": "Rewrites the stored keys under a renamed folder, so that readers of stored keys need no catch-up (F25).",
+    "Unit": "keys",
+    "Cancellable": false,
+    "Retryable": true,
+    "Concurrency": 2,
+    "Storage": false
+  },
+  {
+    "Kind": "Drain",
+    "Description": "Moves every shard off a storage node or volume that is being retired.",
+    "Unit": "extents",
+    "Cancellable": true,
+    "Retryable": true,
+    "Concurrency": 0,
+    "Storage": true
+  }
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `Kind`, `Description`, `Unit` | The kind, what its jobs do, and what its units count |
+| `Cancellable` | Whether its jobs may be cancelled |
+| `Retryable` | Whether a failed job of the kind may be retried |
+| `Concurrency` | How many jobs of the kind this controller runs at once, from the kind's own setting (for `Rename`, `Files.RenameWorkers`). 0: none here. The storage kinds report 0 and run on their own workers |
+| `Storage` | A data protection kind, which also has its routes under `/v1.0/admin/storage/jobs` |
+
+### Job schedules
+
+A schedule enqueues an ordinary job of its kind every interval, or at each time its cron expression names, once for the whole cluster
+(whichever controller looks first; each looks every `Jobs.SchedulerIntervalMs`). A schedule that is due while its last run is still open
+does not enqueue a second one and counts the miss in `Skipped`. If that run is `Failed`, it is queued again. Schedules come from
+the kinds and their settings: [JOBS.md](JOBS.md#schedules) lists them. For example, `expiry-sweep` runs a pass of the expiry sweep every
+`Expiry.SweepIntervalSeconds` while `Expiry.SweeperEnabled` is on.
+
+```bash
+curl 'http://127.0.0.1:8000/v1.0/admin/jobs/schedules'
+curl 'http://127.0.0.1:8000/v1.0/admin/jobs/schedules/expiry-sweep'
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/jobs/schedules/expiry-sweep/run'
+```
+
+```json
+{
+  "Id": "jsc_mz0a1b2c_Ek5Rt7Yu9Io",
+  "Name": "expiry-sweep",
+  "Kind": "ExpirySweep",
+  "Description": "Runs a pass of the expiry sweep every Expiry.SweepIntervalSeconds, once for the cluster.",
+  "Enabled": true,
+  "IntervalSeconds": 10,
+  "Cron": null,
+  "Overridden": false,
+  "Payload": null,
+  "NextRunUtc": "2026-12-25T10:02:10.000000Z",
+  "LastRunUtc": "2026-12-25T10:02:00.000000Z",
+  "LastJobId": "job_mz3c8d1e_Lp6Ws2Xa4Qb",
+  "LastResult": "Completed",
+  "LastError": null,
+  "LastCompletedUtc": "2026-12-25T10:02:01.000000Z",
+  "Runs": 8640,
+  "Failures": 0,
+  "Skipped": 0,
+  "CreatedUtc": "2026-12-24T10:00:00.000000Z",
+  "LastUpdateUtc": "2026-12-25T10:02:01.000000Z"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `Id`, `Name` | Identifier (prefix `jsc_`) and unique name. Either one names the schedule in the routes |
+| `Kind`, `Description` | The kind of job each run is, and what the schedule does |
+| `Enabled` | Whether it fires |
+| `IntervalSeconds`, `Cron` | Seconds between runs (measured from when the last run was enqueued), or a five-field cron expression in UTC. A schedule has one or the other; the other is null |
+| `Overridden` | An operator changed the interval, cron expression, or enabled flag from the defaults its settings give. A changed schedule keeps the operator's values across restarts |
+| `Payload` | The payload each run gets |
+| `NextRunUtc`, `LastRunUtc` | When it fires next, and when it last fired |
+| `LastJobId` | The job its last firing enqueued |
+| `LastResult`, `LastError`, `LastCompletedUtc` | How its last finished run ended (`Completed`, `Failed`, or `Cancelled`; null when none has finished), the error of its last run that failed, and when its last run finished |
+| `Runs`, `Failures`, `Skipped` | Times it fired, runs that failed, and times it was due while its last run was still open |
+| `CreatedUtc`, `LastUpdateUtc` | Created, last changed |
+
+`PUT /v1.0/admin/jobs/schedules/{idOrName}` changes a schedule. Every field is optional, but give at least one:
+
+| Field | Meaning |
+|---|---|
+| `Enabled` | Whether it fires |
+| `IntervalSeconds` | Seconds between runs, 1 to 2592000 (30 days). Replaces a cron expression |
+| `Cron` | A five-field cron expression in UTC: minute (0 to 59), hour (0 to 23), day of month (1 to 31), month (1 to 12), day of week (0 to 7, 0 and 7 both Sunday). Each field is `*`, a number, a range `a-b`, any of those with a step `/n`, or a comma-separated list of them. When both day fields are restricted, a day matching either matches. Replaces an interval |
+| `Reset` | `true` returns the schedule to the defaults its settings give (`Overridden` becomes false). Alone: with any other field it is `400` |
+
+`IntervalSeconds` and `Cron` together are `400`, as are an interval out of range, a cron expression that does not parse (the message
+says why), and a body with none of the fields. The next run is computed again from now, and the answer is the schedule afterwards.
+
+```bash
+# Sweep every five minutes
+curl -X PUT 'http://127.0.0.1:8000/v1.0/admin/jobs/schedules/expiry-sweep' -H 'Content-Type: application/json' \
+  -d '{"IntervalSeconds":300}'
+
+# Sweep at 02:30 UTC every day
+curl -X PUT 'http://127.0.0.1:8000/v1.0/admin/jobs/schedules/expiry-sweep' -H 'Content-Type: application/json' \
+  -d '{"Cron":"30 2 * * *"}'
+
+# Stop it
+curl -X PUT 'http://127.0.0.1:8000/v1.0/admin/jobs/schedules/expiry-sweep' -H 'Content-Type: application/json' \
+  -d '{"Enabled":false}'
+
+# Back to the settings
+curl -X PUT 'http://127.0.0.1:8000/v1.0/admin/jobs/schedules/expiry-sweep' -H 'Content-Type: application/json' \
+  -d '{"Reset":true}'
+```
+
+`POST .../run` fires the schedule now and answers `202` with the job it enqueued, whose `ScheduleId` names the schedule. Its next run
+stays as it was. When a run is still open, that run is returned instead of a new one.
+
+### Liveness
+
+`GET /v1.0/admin/jobs/liveness` lists this controller's hosted loops that are not jobs (the job scheduler and monitor, the file
+protocols' handle lease renewal, and [others](JOBS.md#liveness-loops)), each as it last reported itself. Each controller answers for its own loops only.
+
+```json
+[
+  {
+    "Name": "files.handle-lease",
+    "Description": "Renews this controller's file handle lease and removes handles whose lease lapsed (F26).",
+    "State": "Healthy",
+    "ExpectedIntervalMs": 30000,
+    "RegisteredUtc": "2026-12-25T08:00:00.000000Z",
+    "LastTickUtc": "2026-12-25T10:02:08.000000Z",
+    "SecondsSinceTick": 3.1,
+    "Ticks": 870,
+    "Failures": 0,
+    "LastError": null
+  },
+  {
+    "Name": "jobs.scheduler",
+    "Description": "Fires due job schedules (once for the cluster).",
+    "State": "Healthy",
+    "ExpectedIntervalMs": 1000,
+    "RegisteredUtc": "2026-12-25T08:00:00.000000Z",
+    "LastTickUtc": "2026-12-25T10:02:11.000000Z",
+    "SecondsSinceTick": 0.2,
+    "Ticks": 7571,
+    "Failures": 0,
+    "LastError": null
+  }
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `Name`, `Description` | The loop, unique on the controller (`jobs.scheduler`, `jobs.monitor`, `files.handle-lease`, ...), and what it does |
+| `State` | `Healthy` (ticked within its expected interval, and its last tick did not fail), `Degraded` (its last tick failed, or it has not ticked for more than two expected intervals), `Stalled` (no tick for three expected intervals or more), or `Stopped` (its service was disposed) |
+| `ExpectedIntervalMs` | Milliseconds between ticks the loop expects. 0 for a loop that waits for events: it is `Healthy` however long nothing comes |
+| `RegisteredUtc`, `LastTickUtc` | When it registered, and when it last ticked (null if never) |
+| `SecondsSinceTick` | Seconds since its last tick, or since it registered when it never ticked. Also the gauge `pepperx.liveness.seconds_since_tick` |
+| `Ticks`, `Failures`, `LastError` | Ticks since it registered, ticks that failed, and the last failure's message (cleared by a tick that succeeds) |
+
+An unknown job ID or schedule is `404 NotFound`. A malformed filter, a bad cron expression, or an interval out of range is
+`400 BadRequest`.
 
 ---
 
@@ -3317,7 +4075,8 @@ One record in full, including request and response headers and bodies.
 Bodies are truncated at `RequestHistory.MaxRequestBodyBytes` / `MaxResponseBodyBytes` (64 KiB each by
 default), with `RequestBodyTruncated` / `ResponseBodyTruncated` flagging it. Paths matching
 `RequestHistory.ExcludeBodyPaths` have their bodies dropped entirely. Object payload routes are
-excluded by default, since capturing them would double every write.
+excluded by default, since capturing them would double every write. Bodies of `/v1.0/admin/settings/raw` and
+`/v1.0/admin/smb/accounts` are never stored, because they hold credentials.
 
 A script in a `/command` or `/transaction` body is not stored. Its entry keeps the command, the number of arguments, the
 SHA-1 and size of the source (or the SHA-1 or function name that was sent), and no keys or arguments:
@@ -3387,7 +4146,7 @@ This section lists the routes.
 
 Common parameters: `range` (`hour`, `day`, `week`, `month`; default `day`) or `fromUtc` and `toUtc`
 (not both), `bucketMinutes` (1, 15, 60, 360), `protocol` (`Rest`, `S3`, `Resp`, `Websocket`,
-`McpHttp`, `McpTcp`, comma-separated), `operation`, `container`, `containers` (up to 1000 names,
+`McpHttp`, `McpTcp`, `Nfs`, `Smb`, comma-separated), `operation`, `container`, `containers` (up to 1000 names,
 comma-separated: only those containers), `node`, `statusClass`,
 `excludeStatus` (status codes to leave out, for example `404`), `groupBy`, `top` (default 8, the rest
 as `(other)`), `latency` (`ttfb` or `total`), and `excludeBlocking` (default `true`). A window that
@@ -3459,17 +4218,24 @@ Some errors also have `Context`, an object with the values behind the message.
 
 | `Error` | HTTP | Meaning |
 |---|---|---|
-| `BadRequest` | 400 | Malformed request or failed validation, including key sources that name different keys, invalid base64, and the empty key on an object route ("The empty key is reachable only over RESP and the command interface.") |
+| `BadRequest` | 400 | Malformed request or failed validation, including a [job](#jobs) filter, cron expression, or schedule interval that is not valid, key sources that name different keys, invalid base64, and the empty key on an object route ("Keys must be file paths, so the empty key is refused on every protocol.") |
 | `InvalidValueEnvelope` | 400 | A structured-value envelope is malformed: bad JSON, an unknown `Type`, duplicate hash fields or set members, decreasing stream ids, bad base64, a non-numeric score. The message names the problem and the JSON path |
 | `CommandError` | 400 | A command on the command interface returned a Redis error; the message is the Redis text verbatim (`WRONGTYPE ...`, `ERR syntax error`, `EXECABORT ...`) |
 | `CommandNotAllowed` | 400 | The command does not run on the command interface (blocking, pub/sub, connection, server, or transaction control, or scripting that the controller does not allow) |
 | `InvalidVersioningTransition` | 400 | A container that has been versioned was asked to return to `Unversioned` |
-| `NotFound` | 404 | No such container, object, index, backup, or record, or no such route |
+| `InvalidKey` | 400 | The key cannot be a file path: an empty part between two slashes, a leading `/`, a `.` or `..` part, a NUL byte, a part over 255 bytes, a folder that is a file (or the reverse), or content under a key ending in `/`. Every protocol refuses such a key at write. `Context` has `Key`, `Reason`, and `Part`; see [File-path errors](#file-path-errors) |
+| `NotFound` | 404 | No such container, object, index, backup, or record (including a [job](#jobs) or job schedule that does not exist, or a finished job removed after `Jobs.RetentionHours`), or no such route |
 | `SnapshotNotFound` | 404 | No such [snapshot](#snapshots-and-clones) of the container, or no snapshot with that identifier |
 | `NoSuchVersion` | 404 | The key has no version with the `versionId` given |
 | `MethodNotAllowed` | 405 | `versionId` names a delete marker, which has no content to read or restore (`x-pepperx-delete-marker: true`) |
-| `Conflict` | 409 | Already exists, or a concurrent modification conflict (including a [conditional write](#conditional-writes) whose key changed before it committed) |
+| `Conflict` | 409 | Already exists, or a concurrent modification conflict (including a [conditional write](#conditional-writes) whose key changed before it committed), or a job that is not in a state the action applies to (a storage job retry or cancel, a cancel of a [job](#jobs) whose kind cannot be cancelled or that is already `Completed` or `Cancelled`, a retry of a job that is not `Failed`) |
 | `NotEmpty` | 409 | Container still holds objects and `force` was not set |
+| `AlreadyExists` | 409 | The name already exists in its folder. Choose another name, or rename with `Replace` |
+| `NotADirectory` | 409 | A path goes through a file as if it were a folder |
+| `IsADirectory` | 409 | The path is a folder where a file was expected |
+| `NotAFile` | 409 | The path is a structured value or a link where a file was expected |
+| `RenameCycle` | 409 | A folder cannot move into itself or one of its descendants |
+| `NameCaseConflict` | 409 | A case-insensitive container already holds a name that differs only in case |
 | `NotSupportedInMode` | 409 | Not available in this server mode: rehydrate, backups, and every [storage](#storage) change in Memory mode, `PUT /v1.0/admin/memory` in Durable mode |
 | `DataLossConfirmationRequired` | 409 | Restarting a Memory-mode controller, or retiring a storage node or volume whose shards are not rebuilt, without `?confirmDataLoss=true`; or purging [orphan shards](#orphan-shards) without `Confirm`. For storage, `Context` has the numbers |
 | `SnapshotNotReady`, `SnapshotLimitReached`, `SnapshotsDisabled`, `CloneInProgress`, `CloneFailed`, `ClusterUpgradeRequired` | 409 | See [Snapshot errors](#snapshot-errors) |
@@ -3489,8 +4255,55 @@ take, such as `POST /v1.0/containers`) is `404` with
 client while it is being handled is recorded with status `499`.
 
 Clients should branch on `Error` rather than the status code where the two are not one-to-one.
-`Conflict`, `NotEmpty`, `NotSupportedInMode`, `DataLossConfirmationRequired`, and `PolicyUnsatisfiable` all
-return 409 but call for different handling, and `Deleting` (410) is retryable in a way `NotFound` (404) is not.
+`Conflict`, `NotEmpty`, `NotSupportedInMode`, `DataLossConfirmationRequired`, `PolicyUnsatisfiable`, and the file-path
+errors all return 409 but call for different handling, and `Deleting` (410) is retryable in a way `NotFound` (404) is not.
+
+### File-path errors
+
+`InvalidKey`, `AlreadyExists`, `NotADirectory`, `IsADirectory`, `NotAFile`, `RenameCycle`, and `NameCaseConflict` come with
+0.7.0, when every key must also be a file path. Every protocol refuses a key that cannot be one at write, with `InvalidKey`, and
+a name that differs only in case from one in the same folder of a case-insensitive container, with `NameCaseConflict`. The other
+five are for the file operations (create, rename, link, and reading a path as a file or a folder). Messages say what to do:
+
+| `Error` | HTTP | Message |
+|---|---|---|
+| `InvalidKey` | 400 | `Key '{key}' cannot be a file path: {reason}.` `{reason}` is one of: `it is empty; name the object`; `it has an empty part between two slashes; write 'a/b' or name the part`; `it starts with '/'; keys are relative, write 'a/b'`; `a part is '.' or '..'`; `it contains a NUL byte`; `part '{part}' is {n} bytes, over the 255-byte limit`; `'{path}' is a file, so nothing can be inside it`; `'{path}' is a folder, so it cannot also be a file` (or the reverse); `'{path}' is a link; write the file it points to`; `a key ending in '/' is a folder and cannot hold content` |
+| `NameCaseConflict` | 409 | `'{key}' differs only in case from a name that exists in its folder. The container treats them as the same name. Use the spelling that is there, or another name.` |
+| `AlreadyExists` | 409 | The name exists in its folder; choose another name, or rename with `Replace` |
+| `NotADirectory` | 409 | A path goes through a file |
+| `IsADirectory` | 409 | The path is a folder where a file was expected |
+| `NotAFile` | 409 | The path is a structured value or a link where a file was expected |
+| `RenameCycle` | 409 | A folder would move into itself or one of its descendants |
+
+The `Context` of `InvalidKey` names the key, why it was refused, and the part at fault (empty for an empty part):
+
+```json
+{
+  "Error": "InvalidKey",
+  "Message": "Key 'logs//a.txt' cannot be a file path: it has an empty part between two slashes; write 'a/b' or name the part.",
+  "StatusCode": 400,
+  "Context": { "Key": "logs//a.txt", "Reason": "EmptyPart", "Part": "" }
+}
+```
+
+`Reason` is one of `EmptyPart`, `LeadingSlash`, `DotPart`, `NulByte`, `LongPart`, `ParentIsFile`, `IsFolder`, `IsFile`,
+`IsLink`, and `FolderContent`.
+
+The same errors on the other protocols:
+
+| Error | S3 | RESP | WebSockets, MCP |
+|---|---|---|---|
+| `InvalidKey` | `400 InvalidObjectName`, with the same message | `ERR invalid key '{key}': {reason}` | The same `Error` and message; MCP returns it as the tool error text |
+| `NameCaseConflict` | `409 OperationAborted`, with the message | `ERR {message}` | The same `Error` and message |
+| `ShareModeConflict` | `409 OperationAborted`, with the message | `ERR {message}` | The same `Error` and message |
+
+`409 ShareModeConflict` answers a read, write, or delete of an object that an NFS or SMB client has open without sharing that access;
+`Context.Holder` names the client. The header `x-pepperx-fs-client` on an object or command route names a client whose own opens do not
+count. See [Share modes](FILESYSTEM_API.md#reading-and-writing-bytes).
+
+The SDKs throw a type of their own for each: `InvalidKeyException` (with `Key`, `Reason`, and `Part`),
+`AlreadyExistsException`, `NotADirectoryException`, `IsADirectoryException`, `NotAFileException`, `RenameCycleException`, and
+`NameCaseConflictException` in C#, and the same names ending in `Error` in Python and JavaScript.
 
 ---
 
@@ -3567,7 +4380,7 @@ token and health routes, and every refusal). On a response forwarded from a cont
 replaced by Warden's, so a browser sees one set; the headers the controller exposes (`ETag`, `x-pepperx-*`, and the
 rest) stay exposed.
 
-**System administrators only.** The `/v1.0/admin/*` routes (stats, nodes, cluster, storage, settings, functions, memory, restart, rehydrate,
+**System administrators only.** The `/v1.0/admin/*` routes (stats, nodes, cluster, storage, jobs, settings, functions, memory, restart, rehydrate,
 controller-wide analytics: `gauges`, `live`, `catalog`, and clearing analytics), request history
 (`/v1.0/api/request-history`), and a backup without a `Container` are for Warden's system administrators; they are
 forwarded unchanged and show backend names. The per-container analytics views (`series`, `breakdown`, `histogram`,

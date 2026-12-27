@@ -174,13 +174,13 @@ namespace PepperX.Core.Database.Postgresql
                             await session.EndCommandAsync(none).ConfigureAwait(false);
                             session.KeepCommand();
                         }
-                        catch (CommandException ex)
+                        catch (Exception ex) when (ex is CommandException || ex is ShareModeConflictException || PostgresqlNamespaceErrors.IsNamespaceError(ex))
                         {
                             await session.ExecuteAsync(Queries.EngineQueries.RollbackSavepoint, none).ConfigureAwait(false);
                             List<StagedObjectWrite> abandoned = session.DiscardCommand();
                             await session.WaitForFilesAsync(abandoned).ConfigureAwait(false);
                             await AbandonAsync(abandoned).ConfigureAwait(false);
-                            command.Hold(ex);
+                            command.Hold(ex is ShareModeConflictException ? ex : AsCommandError(ex) ?? ex);
                         }
                     }
                     await session.SettleAsync(none).ConfigureAwait(false);

@@ -86,6 +86,18 @@ namespace PepperX.Warden.Core.Database.Interfaces
         Task<bool> TransitionAsync(string tenantId, string id, ContainerStateEnum fromState, ContainerStateEnum toState, CancellationToken token = default);
 
         /// <summary>
+        /// Change how NFS and SMB clients may use a container (FP29.2), and set the last update time. A null keeps the value.
+        /// </summary>
+        /// <param name="tenantId">Tenant ID.</param>
+        /// <param name="id">Container ID.</param>
+        /// <param name="nfs">Offer it over NFS.</param>
+        /// <param name="smb">Offer it over SMB.</param>
+        /// <param name="readOnly">Read-only for both.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when the tenant has the container.</returns>
+        Task<bool> ChangeFileAccessAsync(string tenantId, string id, bool? nfs, bool? smb, bool? readOnly, CancellationToken token = default);
+
+        /// <summary>
         /// Replace the backend name of a record that is still <see cref="ContainerStateEnum.Provisioning"/> (the retry
         /// after a backend name collision, W7.2).
         /// </summary>

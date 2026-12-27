@@ -6,7 +6,7 @@
  * are no credentials to attach.
  */
 
-import { keyBody, keyQuery, resolveKey } from './keys.js';
+import { encodeBase64, keyBody, keyQuery, resolveKey } from './keys.js';
 
 export { keyQuery };
 
@@ -304,6 +304,12 @@ export default class ApiClient {
     return text ? JSON.parse(text) : null;
   }
 
+  /** The bytes at one of this client's own URLs ({@link objectUrl}), to save as a file. */
+  async fetchBlob(url) {
+    const response = await this._request('GET', url.slice(this.baseUrl.length), { raw: true });
+    return response.blob();
+  }
+
   // ---------------------------------------------------------------- health
 
   /** Validate that the configured URL points at a live PepperX node. */
@@ -412,6 +418,84 @@ export default class ApiClient {
     return this._storageAction('jobs', id, 'cancel');
   }
 
+  // ------------------------------------------------------------------ jobs
+
+  /** One page of jobs of every kind: `kind`, `state`, `container` (a name), `parentJobId`, and `scheduleId` filter them. */
+  jobs(query = {}) {
+    return this._storageList('/v1.0/admin/jobs', query);
+  }
+
+  /** The same list from a `JobQuery` body; empty fields are left out, because the server refuses unknown ones. */
+  async enumerateJobs({ kind, state, container, tenantId, parentJobId, scheduleId, pageSize = 25, skip = 0, continuationToken, ordering, createdAfterUtc, createdBeforeUtc } = {}) {
+    const fields = {
+      Kind: kind,
+      State: state,
+      Container: container,
+      TenantId: tenantId,
+      ParentJobId: parentJobId,
+      ScheduleId: scheduleId,
+      MaxResults: pageSize,
+      Skip: skip,
+      ContinuationToken: continuationToken,
+      Ordering: ordering,
+      CreatedAfterUtc: createdAfterUtc,
+      CreatedBeforeUtc: createdBeforeUtc,
+    };
+    const body = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined && value !== null && value !== ''));
+    return toPage(await this._request('POST', '/v1.0/admin/jobs/enumerate', { body }));
+  }
+
+  /** Pending and failed jobs, the lag, and the same per kind with units per second. */
+  jobSummary() {
+    return this._request('GET', '/v1.0/admin/jobs/summary');
+  }
+
+  /** Every kind of job: its unit, whether it can be cancelled or retried, and whether it is a data protection kind. */
+  jobKinds() {
+    return this._request('GET', '/v1.0/admin/jobs/kinds');
+  }
+
+  job(id) {
+    return this._request('GET', `/v1.0/admin/jobs/${encodeURIComponent(id)}`);
+  }
+
+  /** 409 Conflict when the kind cannot be cancelled or the job has ended. */
+  cancelJob(id) {
+    return this._request('POST', `/v1.0/admin/jobs/${encodeURIComponent(id)}/cancel`);
+  }
+
+  /** Queue a Failed job again (202); any other state answers 409 Conflict. */
+  retryJob(id) {
+    return this._request('POST', `/v1.0/admin/jobs/${encodeURIComponent(id)}/retry`);
+  }
+
+  jobSchedules() {
+    return this._request('GET', '/v1.0/admin/jobs/schedules');
+  }
+
+  /** One schedule, by its ID (`jsc_...`) or its name. */
+  jobSchedule(idOrName) {
+    return this._request('GET', `/v1.0/admin/jobs/schedules/${encodeURIComponent(idOrName)}`);
+  }
+
+  /**
+   * Change a schedule: `{ Enabled }`, `{ IntervalSeconds }` (1 to 2592000), `{ Cron }`, or `{ Reset: true }` (back to its
+   * defaults). An interval and a cron expression are never sent together.
+   */
+  updateJobSchedule(idOrName, request) {
+    return this._request('PUT', `/v1.0/admin/jobs/schedules/${encodeURIComponent(idOrName)}`, { body: request });
+  }
+
+  /** Enqueue the schedule's job now; answers the job (202). */
+  runJobSchedule(idOrName) {
+    return this._request('POST', `/v1.0/admin/jobs/schedules/${encodeURIComponent(idOrName)}/run`);
+  }
+
+  /** The loops that drive background work, with their last tick and failures. */
+  livenessLoops() {
+    return this._request('GET', '/v1.0/admin/jobs/liveness');
+  }
+
   /** Objects that cannot be read now; `isLost` tells those that cannot return from the others. */
   unreadableObjects(query = {}) {
     return this._storageList('/v1.0/admin/storage/unreadable', query);
@@ -461,8 +545,8 @@ export default class ApiClient {
 
   // ------------------------------------------------------------ containers
 
-  createContainer(name, tags, cache, respIndex, multipartExpiryDays, defaultTtlSeconds, protection) {
-    const body = { Name: name };
+  createContainer(name, tags, cache, respIndex, multipartExpiryDays, defaultTtlSeconds, protection, files) {
+    const body = { Name: name, ...files };
     if (tags && Object.keys(tags).length > 0) body.Tags = tags;
     // Omitting Cache lets the server apply its own defaults; the create modal sends one explicitly so
     // the operator sees and controls what those defaults are.
@@ -691,7 +775,7 @@ export default class ApiClient {
     container,
     key,
     data,
-    { contentType, labels, tags, metadataObject, noOverwrite, ttlSeconds, expiresUtc, noExpiry } = {},
+    { contentType, labels, tags, metadataObject, noOverwrite, ttlSeconds, expiresUtc, noExpiry, signal } = {},
   ) {
     const headers = {
       'Content-Type': contentType || 'application/octet-stream',
@@ -711,7 +795,7 @@ export default class ApiClient {
       `/v1.0/containers/${encodeURIComponent(container)}/object?${keyQuery(key)}` +
       (noOverwrite ? '&nooverwrite=true' : '');
 
-    return this._request('PUT', path, { body: data, headers });
+    return this._request('PUT', path, { body: data, headers, signal });
   }
 
   /** An object's metadata, or one version's when `versionId` is given (with `VersionId`, `IsLatest`, `IsDeleteMarker`). */
@@ -1230,6 +1314,86 @@ export default class ApiClient {
       return { Analytics: this._mockSettings };
     }
     return this.updateServerSettings(flat, options);
+  }
+
+  // ------------------------------------------------------ Folders of a container
+
+  /**
+   * What a path of a container names (docs/FILESYSTEM_API.md): `{ Path, ParentId, Name, Object }`. `path` is text or bytes;
+   * the empty path is the root.
+   */
+  resolveFilePath(container, path, { followSymlinks } = {}) {
+    const named = path && typeof path !== 'string' ? { pathBase64: encodeBase64(path) } : { path };
+    return this._request('GET', `${this._fs(container)}/resolve${buildQuery({ ...named, followSymlinks }) || '?path='}`);
+  }
+
+  /**
+   * One page of what is in a folder, by object ID or `root`: files, folders, and links, each with its `Kind`. `prefix`
+   * keeps the names that start with it. `includeAttributes: false` leaves out sizes, times, and permissions.
+   */
+  async listFolderEntries(container, folderId = 'root', { maxResults = 1000, continuationToken, prefix, includeAttributes = true } = {}) {
+    return toPage(
+      await this._request(
+        'GET',
+        `${this._fs(container)}/objects/${encodeURIComponent(folderId)}/entries${buildQuery({ maxResults, continuationToken, prefix, includeAttributes: includeAttributes || undefined })}`,
+      ),
+    );
+  }
+
+  /** An object's `FileObject` by its ID or `root`: kind, size, ETag, link target, and `FileAttributes`. */
+  readFileObject(container, objectId) {
+    return this._request('GET', `${this._fs(container)}/objects/${encodeURIComponent(objectId)}`);
+  }
+
+  /** Change `Mode` (octal text), `Uid`, `Gid`, or `DosAttributes` of an object; what is left out stays. */
+  updateFileAttributes(container, objectId, changes) {
+    return this._request('PATCH', `${this._fs(container)}/objects/${encodeURIComponent(objectId)}`, { body: changes });
+  }
+
+  /** Make a folder in the folder `parentId`. A name that exists is `409 AlreadyExists` or `NameCaseConflict`. */
+  createFolder(container, parentId, name) {
+    return this._request('POST', `${this._fs(container)}/objects/${encodeURIComponent(parentId)}/entries`, { body: { Name: name, Kind: 'Directory' } });
+  }
+
+  /**
+   * Delete files, links, and folders with everything in them (`POST .../fs/delete`): up to 1000 `FileEntryReference`
+   * rows. Answers the `FileDeleteStatus`; a delete that takes longer goes on by itself and is read by its `JobId`.
+   */
+  deleteFiles(container, entries) {
+    return this._request('POST', `${this._fs(container)}/delete`, { body: { Entries: entries } });
+  }
+
+  /** How far a delete is. */
+  readFileDelete(container, jobId) {
+    return this._request('GET', `${this._fs(container)}/delete/${encodeURIComponent(jobId)}`);
+  }
+
+  /** Stop a delete. What is gone stays gone. */
+  cancelFileDelete(container, jobId) {
+    return this._request('DELETE', `${this._fs(container)}/delete/${encodeURIComponent(jobId)}`);
+  }
+
+  /** Files and folders as one zip archive (`POST .../fs/zip`): the `Response`, whose body arrives while it is written. */
+  openZip(container, entries, { signal } = {}) {
+    return this._request('POST', `${this._fs(container)}/zip`, { body: { Entries: entries }, raw: true, signal });
+  }
+
+  /**
+   * Rename or move the name `entry` of the folder `sourceId` to `name` in the folder `targetId`. The folder IDs are
+   * numbers. `name` is text; without it the entry keeps its own, whatever its bytes.
+   */
+  renameFolderEntry(container, { sourceId, entry, targetId = sourceId, name, replace = false }) {
+    const body = { SourceParentId: sourceId, TargetParentId: targetId, Replace: replace };
+    if (entry.NameBase64) body.SourceNameBase64 = entry.NameBase64;
+    else body.SourceName = entry.Name;
+    if (name !== undefined) body.TargetName = name;
+    else if (entry.NameBase64) body.TargetNameBase64 = entry.NameBase64;
+    else body.TargetName = entry.Name;
+    return this._request('POST', `${this._fs(container)}/rename`, { body });
+  }
+
+  _fs(container) {
+    return `/v1.0/containers/${encodeURIComponent(container)}/fs`;
   }
 
   // --------------------------------------------------------------- openapi

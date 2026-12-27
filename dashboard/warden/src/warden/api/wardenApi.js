@@ -14,6 +14,7 @@
  */
 
 import { createTransport, fillPath } from './transport.js';
+import { toFileHold, toReleaseResult } from '../../utils/fileHolds.js';
 import { listAll, toEnumerationQuery, toPage } from './enumeration.js';
 
 // ------------------------------------------------------------------------------------------------ shapes
@@ -187,11 +188,15 @@ import { listAll, toEnumerationQuery, toPage } from './enumeration.js';
  * @property {string} email
  * @property {boolean} isAdmin System administrator. Only a system administrator sets or clears it, or edits a user that has it.
  * @property {boolean} isTenantAdmin Tenant administrator. A system administrator or a tenant administrator of the same tenant sets it.
+ * @property {number|null} posixUid The user's POSIX user ID for NFS (FP9.3), allocated on create from `files.posixIdFirst`.
+ * @property {number|null} posixGid The user's POSIX group ID (the uid unless changed).
+ * @property {string|null} smbPasswordSetUtc When the user's SMB password was set (FP10.2a); the password is never returned.
  * @property {boolean} isProtected
  * @property {boolean} active
  * @property {string} createdUtc
  * @property {string} lastUpdateUtc
- * Create and update take `UserRequest`, which adds a write-only `password`. A refused flag change answers 403
+ * Create and update take `UserRequest`, which adds a write-only `password` and the optional `posixUid` and
+ * `posixGid` (1000 to 2147483646, not 65534; the uid is unique in the tenant: 409 on a clash). A refused flag change answers 403
  * `Forbidden`.
  *
  * @typedef {object} Credential
@@ -204,11 +209,14 @@ import { listAll, toEnumerationQuery, toPage } from './enumeration.js';
  * @property {string} [secretKeyLast4] The redacted secret (D10).
  * @property {string} [lastUsedUtc]
  * @property {string} [expiresUtc]
+ * @property {number|null} posixUid The credential's POSIX user ID for NFS (FP9.3).
+ * @property {number|null} posixGid The credential's POSIX group ID (the owner's gid unless changed).
  * @property {boolean} isProtected
  * @property {boolean} active
  * @property {string} createdUtc
  * @property {string} lastUpdateUtc
- * Create and update take `CredentialRequest`: `userId`, `name`, `authMode`, `expiresUtc`, `active`.
+ * Create and update take `CredentialRequest`: `userId`, `name`, `authMode`, `expiresUtc`, `active`, and the optional
+ * `posixUid` and `posixGid` (as on `UserRequest`).
  *
  * @typedef {object} CredentialSecret The answer to create and rotate: the record plus the secret, shown once.
  * @property {Credential} credential
@@ -337,6 +345,7 @@ import { listAll, toEnumerationQuery, toPage } from './enumeration.js';
  * @property {string} [createdBy]
  * @property {string} state `provisioning`, `active`, or `deleting`.
  * @property {number} [respIndex] The tenant's RESP database index, when one is mapped (absent otherwise).
+ * @property {{nfs: boolean, smb: boolean, readOnly: boolean}} fileAccess What NFS and SMB clients are offered (FP29.2).
  * @property {boolean} active
  * @property {string} createdUtc
  *
@@ -453,6 +462,100 @@ import { listAll, toEnumerationQuery, toPage } from './enumeration.js';
  * @property {string[]} restartRequired Dotted paths (PascalCase) that need a restart.
  * @property {string[]} warnings For example a field that an environment variable overrides.
  * @property {boolean} persisted Whether the settings file was written.
+ *
+ * @typedef {object} TenantFileProtocols `GET` and `PUT /v1.0/tenants/{tenantGuid}/file-protocols` (FP9.2b).
+ * @property {string} tenantId
+ * @property {NfsTenantSettings} nfs
+ * @property {SmbTenantSettings} smb (FP10.2c)
+ * @property {FileProtocolLimits} system What the system allows (read-only).
+ * @property {string} createdUtc
+ * @property {string} lastUpdateUtc
+ * `PUT` takes `TenantFileProtocolsRequest`, `{ nfs?: { enabled?, tls?, kerberos?, kerberosMinimumFlavor? }, smb?: { enabled?,
+ * accessKey?, password?, kerberos?, encryption? } }`; fields left
+ * out keep their values. 400 when `enabled` is true with both methods off (AUTH_SYS alone is never accepted), or a
+ * method the system does not allow is turned on.
+ *
+ * @typedef {object} FileProtocolsConnect `GET /v1.0/tenants/{tenantGuid}/file-protocols/connect` (FP29.4): what anyone of the
+ *   tenant needs to connect. The settings are those in force, the tenant's within what the system allows.
+ * @property {string} tenantId
+ * @property {{enabled: boolean, listening: boolean, tls: string, kerberos: string, kerberosFlavors: string[], hostnames: string[], port: number}} nfs
+ * @property {{enabled: boolean, listening: boolean, accessKey: boolean, password: boolean, kerberos: boolean, encryption: string, hostnames: string[], port: number, minDialect: string}} smb
+ *
+ * @typedef {object} NfsTenantSettings
+ * @property {boolean} enabled
+ * @property {'off'|'allowed'|'required'} tls Mutual TLS with a client certificate registered on a credential.
+ * @property {'off'|'allowed'|'required'} kerberos
+ * @property {'krb5'|'krb5i'|'krb5p'} kerberosMinimumFlavor
+ * @property {string[]} kerberosFlavors The flavors accepted, from the minimum up (read-only); empty when Kerberos is off.
+ *
+ * @typedef {object} SmbTenantSettings
+ * @property {boolean} enabled
+ * @property {boolean} accessKey A credential's access key and secret key sign in.
+ * @property {boolean} password A user's ID and SMB password sign in.
+ * @property {boolean} kerberos Refused while `system.smbKerberosAvailable` is false.
+ * @property {'off'|'preferred'|'required'} encryption For SMB 3; SMB 2 is signed only.
+ *
+ * @typedef {object} FileProtocolLimits
+ * @property {boolean} nfsListening Warden's NFS listener is on (`dataPlane.nfs.enabled`).
+ * @property {('tls'|'kerberos')[]} allowedNfsMethods `files.allowedNfsMethods`.
+ * @property {string[]} nfsHostnames The host names clients mount.
+ * @property {number} nfsPort
+ * @property {boolean} smbListening Warden's SMB listener is on (`dataPlane.smb.enabled`).
+ * @property {('accessKey'|'password'|'kerberos')[]} allowedSmbMethods `files.allowedSmbMethods`.
+ * @property {boolean} smbKerberosAvailable
+ * @property {string[]} smbHostnames The host names SMB clients connect to.
+ * @property {number} smbPort
+ * @property {string} smbMinDialect The lowest dialect accepted, `2.0.2` by default.
+ *
+ * @typedef {object} ClientCertificate `/v1.0/tenants/{tenantGuid}/credentials/{credentialGuid}/certificates` (FP9.2).
+ * @property {string} id `ccr_...`
+ * @property {string} tenantId
+ * @property {string} credentialId
+ * @property {string} userId
+ * @property {string} name
+ * @property {string} thumbprint SHA-256, 64 lowercase hex characters; unique in the whole system.
+ * @property {string} subject
+ * @property {string} issuer
+ * @property {string} serialNumber
+ * @property {string} notBeforeUtc
+ * @property {string} notAfterUtc
+ * @property {string} certificatePem
+ * @property {boolean} active
+ * @property {string|null} lastUsedUtc
+ * @property {string} createdUtc
+ * @property {string} lastUpdateUtc
+ * Create takes `ClientCertificateRequest` `{ name?, certificatePem, active? }` (the certificate only, never a key; at
+ * most 16 per credential; 409 on a known thumbprint); update takes `name` and `active` only.
+ *
+ * @typedef {object} KerberosRealm `/v1.0/tenants/{tenantGuid}/kerberos-realms` (FP9.2a). The keytab is never returned.
+ * @property {string} id `krb_...`
+ * @property {string} tenantId
+ * @property {string} realm Upper case, `CORP.EXAMPLE`; cannot change.
+ * @property {string[]} kdcs
+ * @property {'explicit'|'principalAsEmail'|'nameAtDomain'} mappingRule
+ * @property {string|null} mappingDomain Needed for `nameAtDomain`.
+ * @property {boolean} hasKeytab
+ * @property {KerberosKeytabEntry[]} keytabEntries
+ * @property {string|null} keytabUploadedUtc
+ * @property {boolean} active
+ * @property {string} createdUtc
+ * @property {string} lastUpdateUtc
+ *
+ * @typedef {object} KerberosKeytabEntry
+ * @property {string} principal `nfs/host@REALM`.
+ * @property {number} keyVersion
+ * @property {number} encryptionType
+ * @property {string} encryptionTypeName
+ * @property {boolean} supported
+ *
+ * @typedef {object} KerberosPrincipalMap `.../kerberos-realms/{realmGuid}/principals` (no update).
+ * @property {string} id `kpm_...`
+ * @property {string} tenantId
+ * @property {string} realmId
+ * @property {string} principal `alice` or `host/client.example`, without the realm.
+ * @property {string} userId
+ * @property {string} createdUtc
+ * @property {string} lastUpdateUtc
  */
 
 // ------------------------------------------------------------------------------------------------ routes
@@ -598,7 +701,40 @@ export const WARDEN_ROUTES = Object.freeze({
   registryRead: { method: 'GET', path: `${T}/containers/{containerGuid}`, source: 'W15', assumed: false, returns: 'ContainerRegistryEntry' },
   containerAdopt: { method: 'POST', path: `${T}/containers/adopt`, source: 'W15', assumed: false, returns: 'ContainerRegistryEntry' },
   containerRelease: { method: 'POST', path: `${T}/containers/{containerGuid}/release`, source: 'W15', assumed: false, returns: '204' },
+  containerFileAccess: { method: 'PUT', path: `${T}/containers/{containerGuid}/file-access`, source: 'FP29', assumed: false, returns: 'ContainerRegistryEntry (body { nfs?, smb?, readOnly? })' },
   containerRespIndex: { method: 'PUT', path: `${T}/containers/{containerGuid}/resp-index`, source: 'W15', assumed: false, returns: 'ContainerRegistryEntry (body { index })' },
+
+  // FP10.2a: a user's SMB password.
+  smbPasswordSet: { method: 'PUT', path: `${T}/users/{userGuid}/smb-password`, source: 'FP10', assumed: false, returns: 'User (body { password }); 400 BadRequest' },
+  smbPasswordRemove: { method: 'DELETE', path: `${T}/users/{userGuid}/smb-password`, source: 'FP10', assumed: false, returns: '204' },
+
+  // FP9: NFS through Warden. Tenant file-protocol settings, client certificates on credentials, Kerberos realms.
+  fileProtocolsRead: { method: 'GET', path: `${T}/file-protocols`, source: 'FP9', assumed: false, returns: 'TenantFileProtocols' },
+  fileProtocolsConnect: { method: 'GET', path: `${T}/file-protocols/connect`, source: 'FP29', assumed: false, returns: 'FileProtocolsConnect' },
+  fileProtocolsUpdate: { method: 'PUT', path: `${T}/file-protocols`, source: 'FP9', assumed: false, returns: 'TenantFileProtocols; 400 BadRequest' },
+  // FP16.6: open files and locks. The nodes answer, so 503 means that none did.
+  fileHoldList: { method: 'GET', path: `${T}/file-protocols/holds`, source: 'FP16', assumed: false, returns: 'EnumerationResult<FileHold>; 503 BackendUnavailable' },
+  fileHoldEnumerate: { method: 'POST', path: `${T}/file-protocols/holds/enumerate`, source: 'FP16', assumed: false, returns: 'EnumerationResult<FileHold>; 503 BackendUnavailable' },
+  fileHoldRelease: { method: 'POST', path: `${T}/file-protocols/holds/release`, source: 'FP16', assumed: false, returns: 'FileHoldReleaseResult; 400 BadRequest, 404 NotFound, 503 BackendUnavailable' },
+  clientCertificateList: { method: 'GET', path: `${T}/credentials/{credentialGuid}/certificates`, source: 'FP9', assumed: false, returns: 'EnumerationResult<ClientCertificate>' },
+  clientCertificateEnumerate: { method: 'POST', path: `${T}/credentials/{credentialGuid}/certificates/enumerate`, source: 'FP9', assumed: false, returns: 'EnumerationResult<ClientCertificate>' },
+  clientCertificateCreate: { method: 'PUT', path: `${T}/credentials/{credentialGuid}/certificates`, source: 'FP9', assumed: false, returns: 'ClientCertificate; 400 BadRequest, 409 Conflict' },
+  clientCertificateRead: { method: 'GET', path: `${T}/credentials/{credentialGuid}/certificates/{certificateGuid}`, source: 'FP9', assumed: false, returns: 'ClientCertificate' },
+  clientCertificateUpdate: { method: 'PUT', path: `${T}/credentials/{credentialGuid}/certificates/{certificateGuid}`, source: 'FP9', assumed: false, returns: 'ClientCertificate (name, active)' },
+  clientCertificateDelete: { method: 'DELETE', path: `${T}/credentials/{credentialGuid}/certificates/{certificateGuid}`, source: 'FP9', assumed: false, returns: '204' },
+  kerberosRealmList: { method: 'GET', path: `${T}/kerberos-realms`, source: 'FP9', assumed: false, returns: 'EnumerationResult<KerberosRealm>' },
+  kerberosRealmEnumerate: { method: 'POST', path: `${T}/kerberos-realms/enumerate`, source: 'FP9', assumed: false, returns: 'EnumerationResult<KerberosRealm>' },
+  kerberosRealmCreate: { method: 'PUT', path: `${T}/kerberos-realms`, source: 'FP9', assumed: false, returns: 'KerberosRealm; 409 Conflict' },
+  kerberosRealmRead: { method: 'GET', path: `${T}/kerberos-realms/{realmGuid}`, source: 'FP9', assumed: false, returns: 'KerberosRealm' },
+  kerberosRealmUpdate: { method: 'PUT', path: `${T}/kerberos-realms/{realmGuid}`, source: 'FP9', assumed: false, returns: 'KerberosRealm' },
+  kerberosRealmDelete: { method: 'DELETE', path: `${T}/kerberos-realms/{realmGuid}`, source: 'FP9', assumed: false, returns: '204' },
+  kerberosKeytabUpload: { method: 'PUT', path: `${T}/kerberos-realms/{realmGuid}/keytab`, source: 'FP9', assumed: false, returns: 'KerberosRealm (body { keytabBase64 }); 400 BadRequest' },
+  kerberosKeytabRemove: { method: 'DELETE', path: `${T}/kerberos-realms/{realmGuid}/keytab`, source: 'FP9', assumed: false, returns: '204' },
+  kerberosPrincipalList: { method: 'GET', path: `${T}/kerberos-realms/{realmGuid}/principals`, source: 'FP9', assumed: false, returns: 'EnumerationResult<KerberosPrincipalMap>' },
+  kerberosPrincipalEnumerate: { method: 'POST', path: `${T}/kerberos-realms/{realmGuid}/principals/enumerate`, source: 'FP9', assumed: false, returns: 'EnumerationResult<KerberosPrincipalMap>' },
+  kerberosPrincipalCreate: { method: 'PUT', path: `${T}/kerberos-realms/{realmGuid}/principals`, source: 'FP9', assumed: false, returns: 'KerberosPrincipalMap; 404 NotFound (user), 409 Conflict' },
+  kerberosPrincipalRead: { method: 'GET', path: `${T}/kerberos-realms/{realmGuid}/principals/{mapGuid}`, source: 'FP9', assumed: false, returns: 'KerberosPrincipalMap' },
+  kerberosPrincipalDelete: { method: 'DELETE', path: `${T}/kerberos-realms/{realmGuid}/principals/{mapGuid}`, source: 'FP9', assumed: false, returns: '204' },
 });
 
 /** Route IDs the server does not register yet (none now). */
@@ -630,6 +766,10 @@ export const COLLECTIONS = Object.freeze({
   protectionPolicies: { scope: 'tenant', idParam: 'policyId', routes: { list: 'tenantPolicyList', enumerate: 'tenantPolicyEnumerate' } },
   proxyNodes: { scope: 'system', idParam: 'nodeId', routes: { list: 'proxyNodes' } },
   proxyInstances: { scope: 'system', idParam: 'id', routes: { list: 'proxyInstances' } },
+  // FP9. A nested collection names its parent's route parameter in `parent`; pass it as the third `collection` argument.
+  kerberosRealms: { scope: 'tenant', idParam: 'realmGuid', routes: { list: 'kerberosRealmList', enumerate: 'kerberosRealmEnumerate', create: 'kerberosRealmCreate', read: 'kerberosRealmRead', update: 'kerberosRealmUpdate', remove: 'kerberosRealmDelete' } },
+  kerberosPrincipals: { scope: 'tenant', parent: 'realmGuid', idParam: 'mapGuid', routes: { list: 'kerberosPrincipalList', enumerate: 'kerberosPrincipalEnumerate', create: 'kerberosPrincipalCreate', read: 'kerberosPrincipalRead', remove: 'kerberosPrincipalDelete' } },
+  clientCertificates: { scope: 'tenant', parent: 'credentialGuid', idParam: 'certificateGuid', routes: { list: 'clientCertificateList', enumerate: 'clientCertificateEnumerate', create: 'clientCertificateCreate', read: 'clientCertificateRead', update: 'clientCertificateUpdate', remove: 'clientCertificateDelete' } },
 });
 
 // ---------------------------------------------------------------------------------------------- client
@@ -777,11 +917,12 @@ export default class WardenApi {
    *
    * @param {string} name A `COLLECTIONS` key.
    * @param {string} [tenantId] Required for tenant-scoped collections.
+   * @param {string} [parentId] The parent record of a nested collection (its `parent` route parameter).
    */
-  collection(name, tenantId = null) {
+  collection(name, tenantId = null, parentId = null) {
     const definition = COLLECTIONS[name];
     if (!definition) throw new Error(`Unknown collection ${name}.`);
-    const base = definition.scope === 'tenant' ? { tenantGuid: tenantId } : {};
+    const base = { ...(definition.scope === 'tenant' ? { tenantGuid: tenantId } : {}), ...(definition.parent ? { [definition.parent]: parentId } : {}) };
     const id = (recordId) => ({ ...base, [definition.idParam]: recordId });
     const has = (operation) => Boolean(definition.routes[operation]);
 
@@ -857,6 +998,15 @@ export default class WardenApi {
 
   releaseContainer(tenantId, containerId) {
     return this.call('containerRelease', { params: { tenantGuid: tenantId, containerGuid: containerId } });
+  }
+
+  /**
+   * Offer a container over NFS and SMB, or not, or for reading only; fields left out keep their values.
+   * @param {{nfs?: boolean, smb?: boolean, readOnly?: boolean}} change
+   * @returns {Promise<ContainerRegistryEntry>}
+   */
+  setFileAccess(tenantId, containerId, change) {
+    return this.call('containerFileAccess', { params: { tenantGuid: tenantId, containerGuid: containerId }, body: change });
   }
 
   /**
@@ -962,6 +1112,130 @@ export default class WardenApi {
 
   restart() {
     return this.call('restart');
+  }
+
+  // ------------------------------------------------------------------ file protocols (FP9)
+
+  /** @returns {Promise<TenantFileProtocols>} */
+  fileProtocols(tenantId) {
+    return this.call('fileProtocolsRead', { params: { tenantGuid: tenantId } });
+  }
+
+  /** How to connect over NFS and SMB, for anyone of the tenant. @returns {Promise<FileProtocolsConnect>} */
+  fileProtocolsConnect(tenantId) {
+    return this.call('fileProtocolsConnect', { params: { tenantGuid: tenantId } });
+  }
+
+  /**
+   * Change the tenant's NFS settings; fields left out keep their values.
+   * @param {{enabled?: boolean, tls?: string, kerberos?: string, kerberosMinimumFlavor?: string}} nfs
+   * @returns {Promise<TenantFileProtocols>}
+   */
+  updateFileProtocols(tenantId, nfs) {
+    return this.call('fileProtocolsUpdate', { params: { tenantGuid: tenantId }, body: { nfs } });
+  }
+
+  /**
+   * Change the tenant's SMB settings (FP10); fields left out keep their values.
+   * @param {{enabled?: boolean, accessKey?: boolean, password?: boolean, kerberos?: boolean, encryption?: string}} smb
+   * @returns {Promise<TenantFileProtocols>}
+   */
+  updateSmbSettings(tenantId, smb) {
+    return this.call('fileProtocolsUpdate', { params: { tenantGuid: tenantId }, body: { smb } });
+  }
+
+  /**
+   * One page of what NFS and SMB clients hold in the tenant's containers (FP16.6), in the form of the node's `FileHold`
+   * (`utils/fileHolds.js`).
+   * @param {{kind?: string, protocol?: string, clientId?: string, container?: string, pageSize?: number, skip?: number}} query
+   */
+  async fileHolds(tenantId, { pageSize = 25, skip = 0, ...filters } = {}) {
+    const page = toPage(await this.call('fileHoldList', { params: { tenantGuid: tenantId }, query: { ...filters, maxResults: pageSize, skip: skip || undefined } }));
+    return { items: page.items.map(toFileHold), totalCount: page.totalRecords };
+  }
+
+  /**
+   * Release one open file or lock, or everything a client holds in the tenant's containers. Takes up to about 10 s.
+   * @param {{Id?: string, ClientId?: string, Reason?: string}} request
+   */
+  async releaseFileHolds(tenantId, { Id: id, ClientId: clientId, Reason: reason }) {
+    return toReleaseResult(await this.call('fileHoldRelease', { params: { tenantGuid: tenantId }, body: { id, clientId, reason } }));
+  }
+
+  /**
+   * Set or replace a user's SMB password (FP10.2a). SMB sessions made with the one before it end.
+   * @returns {Promise<User>}
+   */
+  setSmbPassword(tenantId, userId, password) {
+    return this.call('smbPasswordSet', { params: { tenantGuid: tenantId, userGuid: userId }, body: { password } });
+  }
+
+  removeSmbPassword(tenantId, userId) {
+    return this.call('smbPasswordRemove', { params: { tenantGuid: tenantId, userGuid: userId } });
+  }
+
+  /**
+   * Every client certificate registered on a credential (at most 16).
+   * @returns {Promise<ClientCertificate[]>}
+   */
+  clientCertificates(tenantId, credentialId) {
+    return listAll(this.collection('clientCertificates', tenantId, credentialId).list);
+  }
+
+  /**
+   * Register a client certificate (PEM, the certificate only) on a credential.
+   * @param {{certificatePem: string, name?: string, active?: boolean}} body
+   * @returns {Promise<ClientCertificate>}
+   */
+  registerClientCertificate(tenantId, credentialId, body) {
+    return this.collection('clientCertificates', tenantId, credentialId).create(body);
+  }
+
+  /**
+   * Rename, enable, or disable a client certificate (the PEM never changes).
+   * @param {{name?: string, active?: boolean}} body
+   * @returns {Promise<ClientCertificate>}
+   */
+  updateClientCertificate(tenantId, credentialId, certificateId, body) {
+    return this.collection('clientCertificates', tenantId, credentialId).update(certificateId, body);
+  }
+
+  removeClientCertificate(tenantId, credentialId, certificateId) {
+    return this.collection('clientCertificates', tenantId, credentialId).remove(certificateId);
+  }
+
+  /**
+   * Store a realm's service keytab, replacing any before it.
+   * @param {string} keytabBase64 The MIT keytab file, base64 (at most 1 MiB before encoding).
+   * @returns {Promise<KerberosRealm>}
+   */
+  uploadKeytab(tenantId, realmId, keytabBase64) {
+    return this.call('kerberosKeytabUpload', { params: { tenantGuid: tenantId, realmGuid: realmId }, body: { keytabBase64 } });
+  }
+
+  removeKeytab(tenantId, realmId) {
+    return this.call('kerberosKeytabRemove', { params: { tenantGuid: tenantId, realmGuid: realmId } });
+  }
+
+  /**
+   * Every principal mapped explicitly in a realm.
+   * @returns {Promise<KerberosPrincipalMap[]>}
+   */
+  principalMaps(tenantId, realmId) {
+    return listAll(this.collection('kerberosPrincipals', tenantId, realmId).list);
+  }
+
+  /**
+   * Map a principal (without the realm) to a user.
+   * @param {{principal: string, userId: string}} body
+   * @returns {Promise<KerberosPrincipalMap>}
+   */
+  mapPrincipal(tenantId, realmId, body) {
+    return this.collection('kerberosPrincipals', tenantId, realmId).create(body);
+  }
+
+  unmapPrincipal(tenantId, realmId, mapId) {
+    return this.collection('kerberosPrincipals', tenantId, realmId).remove(mapId);
   }
 
   // ------------------------------------------------------------------ API Explorer

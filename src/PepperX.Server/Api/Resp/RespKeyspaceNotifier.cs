@@ -13,6 +13,7 @@ namespace PepperX.Server.Api.Resp
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Models;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
@@ -47,6 +48,7 @@ namespace PepperX.Server.Api.Resp
 
         #region Private-Members
 
+        private readonly LivenessHandle? _Live;
         private readonly string _Header = "[RespKeyspaceNotifier] ";
         private readonly RespSettings _Settings;
         private readonly IPubSubBroker _Broker;
@@ -85,7 +87,8 @@ namespace PepperX.Server.Api.Resp
         /// <param name="events">The node's event bus.</param>
         /// <param name="db">Metadata driver (container to database mapping).</param>
         /// <param name="logging">Optional logging.</param>
-        public RespKeyspaceNotifier(RespSettings settings, IPubSubBroker broker, ObjectEventBus events, IMetadataDatabaseDriver db, LoggingModule? logging = null)
+        /// <param name="liveness">Registry that shows the loop, or null.</param>
+        public RespKeyspaceNotifier(RespSettings settings, IPubSubBroker broker, ObjectEventBus events, IMetadataDatabaseDriver db, LoggingModule? logging = null, LivenessRegistry? liveness = null)
         {
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Broker = broker ?? throw new ArgumentNullException(nameof(broker));
@@ -100,6 +103,7 @@ namespace PepperX.Server.Api.Resp
             });
             _Observer = OnLocalEvent;
             _Events.AddObserver(_Observer);
+            _Live = liveness?.RegisterWaiting("resp.keyspace-notifier", "Publishes keyspace notifications for the events of keys.");
             _Pump = Task.Run(() => PumpAsync(_Cts.Token));
             if (_Events.ClusterFanout && _Events.Enabled)
             {
@@ -281,6 +285,18 @@ namespace PepperX.Server.Api.Resp
                             await SafeNotifyAsync(held, NotifyPartEnum.All, token).ConfigureAwait(false);
                             held = null;
                         }
+                        if (evt.EventType == ObjectEventTypeEnum.Renamed)
+                        {
+                            // A name moved in the entry tree (FP3.10) notifies like RENAME: "new" and "rename_to" for the new key
+                            // around "rename_from" for the old one.
+                            ObjectEvent? source = RenameSource(evt);
+                            if (source == null) continue;
+                            ObjectEvent destination = RenameDestination(evt);
+                            await SafeNotifyAsync(destination, NotifyPartEnum.NewOnly, token).ConfigureAwait(false);
+                            await SafeNotifyAsync(source, NotifyPartEnum.All, token).ConfigureAwait(false);
+                            await SafeNotifyAsync(destination, NotifyPartEnum.WithoutNew, token).ConfigureAwait(false);
+                            continue;
+                        }
                         if (IsMoveSource(evt))
                         {
                             held = evt;
@@ -294,6 +310,51 @@ namespace PepperX.Server.Api.Resp
             {
                 // Shutdown.
             }
+        }
+
+        /// <summary>
+        /// The Redis keyspace events of a <see cref="ObjectEventTypeEnum.Renamed"/> event, as the two events RENAME publishes: the
+        /// old key's <c>rename_from</c> and the new key's <c>rename_to</c> (with <c>new</c>). Exposed for tests.
+        /// </summary>
+        /// <param name="evt">A Renamed event.</param>
+        /// <returns>The old key's event then the new key's, or an empty list when the event is not a rename with a previous key.</returns>
+        public static List<ObjectEvent> SplitRename(ObjectEvent evt)
+        {
+            List<ObjectEvent> list = new List<ObjectEvent>(2);
+            ObjectEvent? source = evt == null ? null : RenameSource(evt);
+            if (source == null) return list;
+            list.Add(source);
+            list.Add(RenameDestination(evt!));
+            return list;
+        }
+
+        private static ObjectEvent? RenameSource(ObjectEvent evt)
+        {
+            if (evt.EventType != ObjectEventTypeEnum.Renamed || evt.PreviousKey == null) return null;
+            return new ObjectEvent
+            {
+                EventType = ObjectEventTypeEnum.Deleted,
+                Command = "rename_from",
+                ContainerId = evt.ContainerId,
+                ContainerName = evt.ContainerName,
+                Key = evt.PreviousKey,
+                ValueType = evt.ValueType,
+                NodeId = evt.NodeId
+            };
+        }
+
+        private static ObjectEvent RenameDestination(ObjectEvent evt)
+        {
+            return new ObjectEvent
+            {
+                EventType = ObjectEventTypeEnum.Written,
+                Command = "rename_to",
+                ContainerId = evt.ContainerId,
+                ContainerName = evt.ContainerName,
+                Key = evt.Key,
+                ValueType = evt.ValueType,
+                NodeId = evt.NodeId
+            };
         }
 
         private static bool IsMoveSource(ObjectEvent evt)
@@ -314,6 +375,7 @@ namespace PepperX.Server.Api.Resp
             try
             {
                 await NotifyAsync(evt, part, token).ConfigureAwait(false);
+                _Live?.Tick();
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
@@ -321,6 +383,7 @@ namespace PepperX.Server.Api.Resp
             }
             catch (Exception ex)
             {
+                _Live?.Fail(ex.Message);
                 _Logging?.Debug(_Header + "notification failed: " + ex.Message);
             }
         }

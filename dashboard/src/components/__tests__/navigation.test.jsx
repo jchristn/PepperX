@@ -61,12 +61,12 @@ afterEach(() => {
 });
 
 describe('sidebar', () => {
-  it('lists seven entries, with the grouped pages behind Data, Storage, and Controller', async () => {
+  it('lists nine entries, with the grouped pages behind Data, Storage, File sharing, and Controller', async () => {
     renderAt('/');
     await waitFor(() => expect(document.querySelector('.sidebar-nav')).not.toBeNull());
     const nav = document.querySelector('.sidebar-nav');
     const links = within(nav).getAllByRole('link').map((link) => link.textContent);
-    expect(links).toEqual(['Home', 'Data', 'Analytics', 'API Explorer', 'Cluster', 'Storage', 'Controller']);
+    expect(links).toEqual(['Home', 'Data', 'Analytics', 'API Explorer', 'Cluster', 'Storage', 'Jobs', 'File sharing', 'Controller']);
   });
 
   it('keeps an entry active on every tab and detail page under it', async () => {
@@ -141,7 +141,7 @@ describe('old URLs', () => {
 describe('catalogs', () => {
   it('names the sections and the tab strip in every locale', () => {
     for (const [locale, { translation }] of Object.entries(resources)) {
-      for (const key of ['data', 'cluster', 'storage', 'node', 'sectionTabs']) expect(translation.nav[key], `${locale} nav.${key}`).toBeTruthy();
+      for (const key of ['data', 'cluster', 'storage', 'files', 'node', 'sectionTabs']) expect(translation.nav[key], `${locale} nav.${key}`).toBeTruthy();
       expect(translation.nav.sectionTabs, locale).toContain('{{section}}');
     }
   });

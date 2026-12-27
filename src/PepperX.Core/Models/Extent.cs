@@ -344,6 +344,13 @@ namespace PepperX.Core.Models
         public bool RewritesCurrentVersion { get; set; } = false;
 
         /// <summary>
+        /// Read only: what opens of the object over NFS or SMB deny to others, as bits of <see cref="PepperX.Core.Enums.FileShareAccessEnum"/>
+        /// (archive/FILE_PROTOCOLS_PLAN.md FP6.8). Set by the reads that a request over an object protocol acts on. A bit says that somebody
+        /// may have to be asked for, not that the access is refused: the open may be the caller's own, or left by a dead client.
+        /// </summary>
+        internal int ShareDenied { get; set; } = 0;
+
+        /// <summary>
         /// Total order of the versions of a key: a cluster-wide increasing sequence assigned when the row is committed
         /// (Durable mode: <c>extents.version_seq</c>). Newer versions have larger values. Zero before the row is
         /// committed. Zero or greater.
@@ -370,6 +377,111 @@ namespace PepperX.Core.Models
         public DateTime? NoncurrentSinceUtc { get; set; } = null;
 
         /// <summary>
+        /// Stable identity of the object this row is a version of (archive/FILE_PROTOCOLS_PLAN.md, "Identity"): allocated from the
+        /// cluster-wide sequence when the object is created, kept by every later version, and never reused. It is the NFS
+        /// fileid and the SMB file ID. Zero until the database assigns it.
+        /// </summary>
+        public long ObjectId
+        {
+            get
+            {
+                return _ObjectId;
+            }
+            set
+            {
+                if (value < 0) throw new ArgumentOutOfRangeException(nameof(ObjectId));
+                _ObjectId = value;
+            }
+        }
+
+        /// <summary>
+        /// How the content is stored: one extent (the default and the fast path), inline bytes, or a piece list.
+        /// </summary>
+        public ContentFormEnum ContentForm { get; set; } = ContentFormEnum.Extent;
+
+        /// <summary>
+        /// The content, when <see cref="ContentForm"/> is <see cref="ContentFormEnum.Inline"/>; null otherwise.
+        /// </summary>
+        public byte[]? InlineContent { get; set; } = null;
+
+        /// <summary>
+        /// The freeform metadata object as UTF-8 JSON, for a version whose content is inline or a piece list: it has no file whose
+        /// header could hold it (archive/FILE_PROTOCOLS_PLAN.md FP4.9). Null for any other version and when there is none.
+        /// </summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        internal byte[]? MetadataObjectJson { get; set; } = null;
+
+        /// <summary>
+        /// POSIX attributes, or null for <see cref="PosixAttributes.Defaults"/>. Replaced, never changed in place, once the
+        /// extent is stored.
+        /// </summary>
+        public PosixAttributes? Posix { get; set; } = null;
+
+        /// <summary>
+        /// Whether manifest records describe this object (it was committed as inline or pieces, or its attributes were set),
+        /// so that a rebuild restores it from them; when the row stops being current a release record is written.
+        /// </summary>
+        public bool Manifested { get; set; } = false;
+
+        /// <summary>
+        /// Memory mode: the piece list a <see cref="ContentFormEnum.Pieces"/> row holds (immutable once stored, shared by
+        /// copies of the row). Null in Durable mode, where pieces are rows of <c>content_pieces</c>.
+        /// </summary>
+        internal System.Collections.Generic.IReadOnlyList<ContentPiece>? StoredPieces { get; set; } = null;
+
+        /// <summary>
+        /// The piece list of a <see cref="ContentFormEnum.Pieces"/> row being committed, inserted with the row. Null on rows
+        /// read from the database (read them with <c>IExtentMethods.ReadPiecesAsync</c>).
+        /// </summary>
+        internal System.Collections.Generic.List<ContentPiece>? CommitPieces { get; set; } = null;
+
+        /// <summary>
+        /// Data extents (state Pending) written for this commit, made <see cref="ExtentStateEnum.Piece"/> in the transaction
+        /// that commits the row.
+        /// </summary>
+        internal System.Collections.Generic.List<Extent>? CommitDataExtents { get; set; } = null;
+
+        /// <summary>
+        /// The version rows that the commit of this row replaces. They are kept until the manifest record of this row is in storage.
+        /// </summary>
+        internal System.Collections.Generic.List<string>? CommitReplaced { get; set; } = null;
+
+        /// <summary>
+        /// A data extent being committed: the CRC32C of its bytes.
+        /// </summary>
+        internal uint? CommitCrc32c { get; set; } = null;
+
+        /// <summary>
+        /// A data extent being committed: where its bytes go in the object.
+        /// </summary>
+        internal long CommitObjectOffset { get; set; } = 0;
+
+        /// <summary>
+        /// Whether <see cref="Posix"/> was set by the caller. Otherwise a new version of an existing object takes the
+        /// previous version's attributes, and a new object keeps the defaults it was given.
+        /// </summary>
+        internal bool PosixExplicit { get; set; } = false;
+
+        /// <summary>
+        /// File attributes the writer named for this version (the <c>x-pepperx-file-*</c> headers of a whole-object write),
+        /// applied in the commit's transaction over the attributes the version would otherwise have: the previous version's
+        /// for an existing object, the container's defaults for a new one. Null when the writer named none.
+        /// </summary>
+        internal FileAttributes? PosixUpdate { get; set; } = null;
+
+        /// <summary>
+        /// The row's <see cref="Etag"/> is set by the writer and kept, even for a piece list (whose entity tag is otherwise its
+        /// object ID and change counter): a compaction keeps the tag, and S3 multipart completion and CopyObject give the
+        /// tag S3 clients expect.
+        /// </summary>
+        internal bool ExplicitEtag { get; set; } = false;
+
+        /// <summary>
+        /// Set on an intent row when the key already had an object, whose ID and attributes the intent took.
+        /// </summary>
+        internal bool PriorFound { get; set; } = false;
+
+        /// <summary>
         /// UTC creation timestamp.
         /// </summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
@@ -382,6 +494,8 @@ namespace PepperX.Core.Models
         #endregion
 
         #region Private-Members
+
+        private long _ObjectId = 0;
 
         private string _Id = IdGenerator.GenerateExtentId();
         private string _ContainerId = String.Empty;
@@ -407,6 +521,39 @@ namespace PepperX.Core.Models
         /// </summary>
         public Extent()
         {
+        }
+
+        #endregion
+
+        #region Internal-Methods
+
+        /// <summary>
+        /// A new version of an existing object keeps the object's identity and, unless its writer set them, the object's
+        /// POSIX attributes and birth time (archive/FILE_PROTOCOLS_PLAN.md, "Identity", "Attributes"). Its access, modification, and
+        /// change times are its own creation.
+        /// </summary>
+        /// <param name="prior">The object's previous current version, or null for a new object.</param>
+        internal void InheritFrom(Extent? prior)
+        {
+            if (prior == null) return;
+            if (prior.ObjectId > 0) ObjectId = prior.ObjectId;
+            DateTime birth = prior.Posix?.BirthUtc ?? prior.CreatedUtc;
+            PosixAttributes posix;
+            if (PosixExplicit && Posix != null)
+            {
+                posix = Posix.Clone();
+                if (!posix.BirthUtc.HasValue) posix.BirthUtc = birth;
+            }
+            else
+            {
+                posix = (prior.Posix ?? PosixAttributes.Defaults).Clone();
+                posix.ModifiedUtc = null;
+                posix.ChangedUtc = null;
+                posix.AccessedUtc = null;
+                posix.BirthUtc = birth;
+            }
+            if (PosixUpdate != null) posix = PosixUpdate.ApplyTo(posix);
+            Posix = PosixAttributes.NullIfDefault(posix);
         }
 
         #endregion

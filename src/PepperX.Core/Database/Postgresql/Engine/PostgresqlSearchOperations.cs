@@ -807,6 +807,9 @@ namespace PepperX.Core.Database.Postgresql
             string snapshot;
             await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             {
+                // F25: the index reads stored keys; a move's rename job runs to the end first, and its rewrites are changes the
+                // snapshot below takes in.
+                await PostgresqlRenameCatchUp.EnsureAsync(conn, null, cid, null, null, token).ConfigureAwait(false);
                 await using (NpgsqlTransaction tx = await conn.BeginTransactionAsync(IsolationLevel.RepeatableRead, token).ConfigureAwait(false))
                 {
                     snapshot = (await SnapshotAsync(conn, tx, token).ConfigureAwait(false)).Key;
@@ -926,6 +929,7 @@ namespace PepperX.Core.Database.Postgresql
         {
             await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             {
+                await PostgresqlRenameCatchUp.EnsureAsync(conn, null, cid, null, null, token).ConfigureAwait(false);
                 await using (NpgsqlTransaction tx = await conn.BeginTransactionAsync(IsolationLevel.RepeatableRead, token).ConfigureAwait(false))
                 {
                     KeyValuePair<string, long> now = await SnapshotAsync(conn, tx, token).ConfigureAwait(false);

@@ -1,6 +1,7 @@
 namespace Test.Shared.Scripting
 {
     using System;
+    using System.Collections.Generic;
     using System.Diagnostics;
     using System.Globalization;
     using System.IO;
@@ -46,14 +47,15 @@ namespace Test.Shared.Scripting
         /// </summary>
         /// <param name="peer">Settings of the other node.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="environment">More environment variables for the node (settings overrides), or null.</param>
         /// <returns>The node.</returns>
-        internal static async Task<NodeProcess> StartAsync(PepperXSettings peer, CancellationToken token)
+        internal static async Task<NodeProcess> StartAsync(PepperXSettings peer, CancellationToken token, IReadOnlyDictionary<string, string>? environment = null)
         {
             ArgumentNullException.ThrowIfNull(peer);
             for (int attempt = 1; ; attempt++)
             {
                 StringBuilder output = new StringBuilder();
-                NodeProcess? node = await TryStartAsync(peer, output, token).ConfigureAwait(false);
+                NodeProcess? node = await TryStartAsync(peer, output, environment, token).ConfigureAwait(false);
                 if (node != null) return node;
                 // Another process may have taken one of the ports since they were found free.
                 lock (output)
@@ -100,7 +102,7 @@ namespace Test.Shared.Scripting
 
         #region Private-Methods
 
-        private static async Task<NodeProcess?> TryStartAsync(PepperXSettings peer, StringBuilder output, CancellationToken token)
+        private static async Task<NodeProcess?> TryStartAsync(PepperXSettings peer, StringBuilder output, IReadOnlyDictionary<string, string>? environment, CancellationToken token)
         {
             string server = Path.Combine(AppContext.BaseDirectory, "PepperX.Server.dll");
             string directory = Path.Combine(Path.GetTempPath(), "pepperx-node-" + Guid.NewGuid().ToString("N"));
@@ -121,6 +123,8 @@ namespace Test.Shared.Scripting
             start.Environment["PEPPERX_RESP_SCRIPTING_MAX_DURATION_MS"] = "120000";
             start.Environment["PEPPERX_RESP_PORT"] = respPort.ToString(CultureInfo.InvariantCulture);
             foreach (string name in new string[] { "REST", "S3", "WS", "MCP_HTTP", "MCP_TCP" }) start.Environment["PEPPERX_" + name + "_PORT"] = FreePort().ToString(CultureInfo.InvariantCulture);
+            if (environment != null)
+                foreach (KeyValuePair<string, string> pair in environment) start.Environment[pair.Key] = pair.Value;
             Process process = Process.Start(start) ?? throw new InvalidOperationException("The node did not start.");
             process.OutputDataReceived += (_, e) => Append(output, e.Data);
             process.ErrorDataReceived += (_, e) => Append(output, e.Data);

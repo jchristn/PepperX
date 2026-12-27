@@ -30,7 +30,10 @@ from pepperx import (
     ChecksumAlgorithm,
     ChecksumType,
     ConditionalWriteConflictError,
+    FileAttributes,
+    NoSuchVersionError,
     ObjectMetadata,
+    ObjectWriteResult,
     PepperXClient,
     PepperXError,
     PreconditionFailedError,
@@ -113,6 +116,37 @@ def test_checksum_enums_tolerate_unknown_values() -> None:
     assert parsed.checksum_type == "SomethingNew"
     legacy = ObjectMetadata.from_wire({"Key": "k"})
     assert legacy.user_metadata == {} and legacy.checksum_algorithm is None and legacy.part_count is None
+
+
+def test_file_attributes_parse() -> None:
+    metadata = ObjectMetadata.from_wire(fixture("metadata-file-attributes.json"))
+    attributes = metadata.file_attributes
+    assert attributes is not None
+    assert attributes.object_id == 4182 and attributes.kind == "File" and attributes.mode == "0644"
+    assert attributes.uid == 1000 and attributes.gid == 1000 and attributes.link_count == 1
+    assert attributes.birth_utc == datetime(2026, 12, 22, 8, 0, 11, tzinfo=timezone.utc)
+    assert attributes.modified_utc is not None and attributes.accessed_utc is not None
+    assert attributes.changed_utc is not None
+    assert attributes.change_counter == 43 and attributes.dos_attributes == ["Archive"]
+    assert ObjectMetadata.from_wire(fixture("metadata-attributes.json")).file_attributes is None
+
+
+def test_file_attributes_to_wire_sends_only_fields_set() -> None:
+    modified = datetime(2026, 12, 23, 10, 0, 0, tzinfo=timezone.utc)
+    assert FileAttributes(mode="0640", gid=2000, modified_utc=modified).to_wire() == {
+        "Mode": "0640",
+        "Gid": 2000,
+        "ModifiedUtc": "2026-12-23T10:00:00Z",
+    }
+    assert FileAttributes(dos_attributes=[]).to_wire() == {"DosAttributes": []}
+
+
+def test_write_result_carries_file_attributes() -> None:
+    block = {"ObjectId": 4182, "Mode": "0640", "LinkCount": 2}
+    wire = {"ExtentId": "ext_1", "Key": "k", "FileAttributes": block}
+    attributes = ObjectWriteResult.from_wire(wire).file_attributes
+    assert attributes is not None and (attributes.object_id, attributes.mode, attributes.link_count) == (4182, "0640", 2)
+    assert ObjectWriteResult.from_wire({"ExtentId": "ext_1", "Key": "k"}).file_attributes is None
 
 
 def test_precondition_failed_is_typed() -> None:
@@ -408,6 +442,41 @@ async def test_async_rest_attributes_and_conditions() -> None:
             await client.write_object("fixtures", "report.pdf", b"v", if_none_match='"x"')
 
 
+def test_update_object_metadata_sends_file_attributes() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"Key": "report.pdf", "VersionId": "null"})
+
+    with rest_client(handler) as client:
+        client.update_object_metadata("fixtures", "report.pdf", file_attributes=FileAttributes(mode="0640", uid=1001))
+        body = json.loads(seen[-1].content)
+        assert seen[-1].method == "PUT" and seen[-1].url.path.endswith("/object/metadata")
+        assert body["FileAttributes"] == {"Mode": "0640", "Uid": 1001}
+        assert "Labels" not in body
+        client.update_object_metadata(
+            "fixtures",
+            "report.pdf",
+            file_attributes={"mode": "0600", "Gid": 7, "DosAttributes": ["Hidden"], "uid": None},
+        )
+        assert json.loads(seen[-1].content)["FileAttributes"] == {"Mode": "0600", "Gid": 7, "DosAttributes": ["Hidden"]}
+        client.update_object_metadata("fixtures", "report.pdf", labels=["a"])
+        assert "FileAttributes" not in json.loads(seen[-1].content)
+
+
+async def test_async_update_object_metadata_sends_file_attributes() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"Key": "report.pdf", "VersionId": "null"})
+
+    async with async_rest_client(handler) as client:
+        await client.update_object_metadata("fixtures", "report.pdf", file_attributes={"Mode": "0755"})
+        assert json.loads(seen[-1].content)["FileAttributes"] == {"Mode": "0755"}
+
+
 # ------------------------------------------------------------------------------------------- WebSockets
 
 
@@ -456,6 +525,57 @@ async def test_websocket_attributes_and_no_conditions() -> None:
             with pytest.raises(ValueError):
                 await ws.write_object("c", "ws.txt", b"v", if_none_match="*")
             assert len(received) == sent, "a refused write sends nothing"
+
+
+async def test_websocket_update_object_metadata() -> None:
+    received: list[dict[str, Any]] = []
+
+    async def serve(socket: Any) -> None:
+        async for message in socket:
+            request = json.loads(message)
+            received.append(request)
+            if request.get("Key") == "missing":
+                reply = {
+                    "RequestId": request["RequestId"],
+                    "Success": False,
+                    "StatusCode": 404,
+                    "Error": {"Error": "NoSuchVersion", "Message": "No such version."},
+                }
+            else:
+                reply = dict(fixture("ws-update-metadata.json"), RequestId=request["RequestId"])
+            await socket.send(json.dumps(reply))
+
+    async with websockets.serve(serve, "127.0.0.1", 0) as server:
+        port = list(server.sockets)[0].getsockname()[1]
+        async with AsyncPepperXWebsocketClient(f"ws://127.0.0.1:{port}/") as ws:
+            result = await ws.update_object_metadata(
+                "c",
+                "report.pdf",
+                labels=["final"],
+                tags={"owner": "ops"},
+                metadata_object={"pages": 3},
+                file_attributes=FileAttributes(mode="0640", gid=2000, dos_attributes=["ReadOnly"]),
+            )
+            sent = received[-1]
+            assert sent["Operation"] == "ObjectUpdateMetadata" and sent["Container"] == "c"
+            assert sent["Key"] == "report.pdf" and "VersionId" not in sent and "KeyBase64" not in sent
+            assert sent["Body"] == {
+                "ClearObject": False,
+                "Labels": ["final"],
+                "Tags": {"owner": "ops"},
+                "Object": {"pages": 3},
+                "FileAttributes": {"Mode": "0640", "Gid": 2000, "DosAttributes": ["ReadOnly"]},
+            }
+            assert result.key == "report.pdf" and result.extent_id == "ext_mxm1q2r3_9hTxuX7phRJ"
+            assert result.replaced and result.version == 9 and result.version_id == "null"
+
+            await ws.update_object_metadata("c", b"\xff\x00A", tags={}, clear_object=True, version_id="v1")
+            sent = received[-1]
+            assert "Key" not in sent and sent["KeyBase64"] == "/wBB" and sent["VersionId"] == "v1"
+            assert sent["Body"] == {"ClearObject": True, "Tags": {}}
+
+            with pytest.raises(NoSuchVersionError):
+                await ws.update_object_metadata("c", "missing", labels=[], version_id="v9")
 
 
 # ------------------------------------------------------------------------------------------- live
@@ -654,3 +774,25 @@ def test_live_attributes_are_kept_per_version(client: PepperXClient, container: 
     client.restore_version(container, "v.txt", first.version_id)
     restored = client.read_object_metadata(container, "v.txt")
     assert restored is not None and restored.user_metadata == {"rev": "1"} and restored.cache_control == "no-cache"
+
+
+def test_websocket_read_result_carries_etag_and_file_attributes() -> None:
+    """FP4.7: a WebSocket ObjectRead result carries the ETag (quoted here, as REST sends it) and the file attributes."""
+    from pepperx.websocket import _ws_read_result
+
+    result = _ws_read_result(
+        {
+            "DataBase64": base64.b64encode(b"abc").decode("ascii"),
+            "Result": {
+                "Etag": "000000000000004e0000000000000007-0",
+                "FileAttributes": {"ObjectId": 78, "Mode": "0755", "LinkCount": 2, "ChangeCounter": 7},
+            },
+        }
+    )
+    assert result.data == b"abc"
+    assert result.etag == '"000000000000004e0000000000000007-0"'
+    assert result.file_attributes is not None
+    assert result.file_attributes.object_id == 78
+    assert result.file_attributes.mode == "0755"
+    assert result.file_attributes.link_count == 2
+    assert _ws_read_result({"Result": {}}).file_attributes is None

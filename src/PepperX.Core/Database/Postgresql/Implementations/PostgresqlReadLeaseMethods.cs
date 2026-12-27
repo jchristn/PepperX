@@ -17,7 +17,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         #region Private-Members
 
         private const string _ExtentColumns = "e.id, e.container_id, e.object_key, e.state, e.size_bytes, e.sha256, e.md5, e.etag, e.content_type, e.storage_driver, e.storage_location, e.has_metadata_object, e.created_utc, e.last_update_utc, e.expires_utc, e.value_type, e.version, e.member_count, e.member_bytes, e.encoding_hint, e.version_id, e.version_seq, e.is_delete_marker, e.noncurrent_since_utc, " +
-            "e.content_disposition, e.content_encoding, e.content_language, e.cache_control, e.expires_header, e.checksum_algorithm, e.checksum_value, e.checksum_type";
+            "e.content_disposition, e.content_encoding, e.content_language, e.cache_control, e.expires_header, e.checksum_algorithm, e.checksum_value, e.checksum_type, " +
+            PostgresqlContentColumns.PrefixedColumns;
         private readonly NpgsqlDataSource _DataSource;
 
         #endregion
@@ -53,7 +54,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             // for update) either sees the lease and drains it or has already moved the row out of these states.
             string sql =
                 "WITH target AS (" +
-                "  SELECT id FROM extents WHERE container_id = @cid AND object_key = @key AND version_id = @vid " +
+                "  SELECT id FROM extents WHERE " + NamespaceSql.HistoryKey + " AND version_id = @vid " +
                 "  AND ((state = 'Active' AND (expires_utc IS NULL OR expires_utc > now())) OR state = 'Noncurrent') " +
                 "  ORDER BY version_seq DESC LIMIT 1 FOR SHARE" +
                 "), ins AS (" +
@@ -91,11 +92,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
             string sql =
                 "WITH target AS (" +
-                "  SELECT id FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' AND (expires_utc IS NULL OR expires_utc > now()) LIMIT 1" +
+                "  SELECT id FROM extents WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' AND (expires_utc IS NULL OR expires_utc > now()) LIMIT 1" +
                 "), ins AS (" +
                 "  INSERT INTO extent_read_leases (id, extent_id, node_id, acquired_utc, expires_utc) " +
                 "  SELECT @lid, id, @nid, now(), now() + make_interval(secs => @ttl) FROM target RETURNING extent_id" +
-                ") SELECT " + _ExtentColumns + " FROM extents e JOIN ins ON e.id = ins.extent_id;";
+                ") SELECT " + _ExtentColumns + PostgresqlShareModes.DeniedE + " FROM extents e JOIN ins ON e.id = ins.extent_id;";
 
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(sql))
             {

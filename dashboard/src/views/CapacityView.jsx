@@ -283,6 +283,12 @@ export default function CapacityView() {
               <dd>{formatters.number(report.RowsAdded)}</dd>
               <dt>{t('capacity.rowsRemoved')}</dt>
               <dd>{formatters.number(report.RowsRemoved)}</dd>
+              <dt>{t('capacity.snapshotsRestored')}</dt>
+              <dd>{formatters.number(report.SnapshotsRestored)}</dd>
+              <dt>{t('capacity.snapshotObjectsAdded')}</dt>
+              <dd>{formatters.number(report.SnapshotObjectsAdded)}</dd>
+              <dt>{t('capacity.snapshotObjectsMissing')}</dt>
+              <dd>{formatters.number(report.SnapshotObjectsMissing)}</dd>
               <dt>{t('requests.duration')}</dt>
               <dd>{formatters.duration(report.DurationMs)}</dd>
             </dl>

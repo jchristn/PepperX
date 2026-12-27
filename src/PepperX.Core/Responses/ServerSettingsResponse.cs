@@ -192,6 +192,21 @@ namespace PepperX.Core.Responses
         public PepperX.Core.Settings.SnapshotSettings Snapshots { get; set; } = new PepperX.Core.Settings.SnapshotSettings();
 
         /// <summary>
+        /// The <c>Files</c> settings: inline content, piece lists, manifest records, and default POSIX attributes.
+        /// </summary>
+        public PepperX.Core.Settings.FilesSettings Files { get; set; } = new PepperX.Core.Settings.FilesSettings();
+
+        /// <summary>
+        /// The <c>Nfs</c> section: NFS on this controller. The filehandle secret is never shown.
+        /// </summary>
+        public PepperX.Core.Settings.NfsSettings Nfs { get; set; } = new PepperX.Core.Settings.NfsSettings();
+
+        /// <summary>
+        /// SMB settings (archive/FILE_PROTOCOLS_PLAN.md FP8.4), without the account key.
+        /// </summary>
+        public SmbSettingsView Smb { get; set; } = new SmbSettingsView();
+
+        /// <summary>
         /// The <c>Resp.Scripting</c> settings: Lua scripts and functions.
         /// </summary>
         public ScriptingSettingsView Scripting
@@ -352,6 +367,9 @@ namespace PepperX.Core.Responses
                 Memory = settings.Storage.Memory.Clone(),
                 Distributed = DistributedStorageSettingsView.FromSettings(settings.Storage.Distributed),
                 Snapshots = settings.Snapshots.Clone(),
+                Files = settings.Files.Clone(),
+                Nfs = settings.Nfs.Clone(),
+                Smb = SmbSettingsView.FromSettings(settings.Smb),
                 StructuredValues = StructuredValueSettingsView.FromSettings(settings.Storage),
                 RespDataTypes = RespDataTypeSettingsView.FromSettings(settings.Resp),
                 Scripting = ScriptingSettingsView.FromSettings(settings.Resp.Scripting),
@@ -360,11 +378,14 @@ namespace PepperX.Core.Responses
                 Analytics = AnalyticsSettingsView.FromSettings(settings.Analytics)
             };
 
-            ret.Protocols.Add(new ProtocolEndpoint("REST", settings.Rest.Enabled, settings.Rest.Hostname, settings.Rest.Port, settings.Rest.Ssl ? "https" : "http"));
-            ret.Protocols.Add(new ProtocolEndpoint("S3", settings.S3.Enabled, settings.S3.Hostname, settings.S3.Port, settings.S3.Ssl ? "https" : "http"));
-            ret.Protocols.Add(new ProtocolEndpoint("RESP", settings.Resp.Enabled, settings.Rest.Hostname, settings.Resp.Port, "redis"));
-            ret.Protocols.Add(new ProtocolEndpoint("WebSockets", settings.Websocket.Enabled, settings.Websocket.Hostname, settings.Websocket.Port, "ws"));
-            ret.Protocols.Add(new ProtocolEndpoint("MCP", settings.Mcp.Enabled, settings.Mcp.Hostname, settings.Mcp.HttpPort, "http"));
+            ret.Protocols.Add(new ProtocolEndpoint("REST", settings.Rest.Enabled, settings.Rest.Hostname, settings.Rest.Port, settings.Rest.Ssl ? "https" : "http", settings.PublicPorts.Rest));
+            ret.Protocols.Add(new ProtocolEndpoint("S3", settings.S3.Enabled, settings.S3.Hostname, settings.S3.Port, settings.S3.Ssl ? "https" : "http", settings.PublicPorts.S3));
+            ret.Protocols.Add(new ProtocolEndpoint("RESP", settings.Resp.Enabled, settings.Rest.Hostname, settings.Resp.Port, "redis", settings.PublicPorts.Resp));
+            ret.Protocols.Add(new ProtocolEndpoint("WebSockets", settings.Websocket.Enabled, settings.Websocket.Hostname, settings.Websocket.Port, "ws", settings.PublicPorts.Websocket));
+            ret.Protocols.Add(new ProtocolEndpoint("MCP", settings.Mcp.Enabled, settings.Mcp.Hostname, settings.Mcp.HttpPort, "http", settings.PublicPorts.McpHttp));
+            ret.Protocols.Add(new ProtocolEndpoint("NFS", settings.Nfs.Enabled, settings.Nfs.Hostname, settings.Nfs.Port, "nfs", settings.PublicPorts.Nfs));
+            ret.Protocols.Add(new ProtocolEndpoint("MOUNT", settings.Nfs.Enabled && settings.Nfs.EnableV3, settings.Nfs.Hostname, settings.Nfs.MountPort, "mount", settings.PublicPorts.NfsMount));
+            ret.Protocols.Add(new ProtocolEndpoint("SMB", settings.Smb.Enabled, settings.Smb.Hostname, settings.Smb.Port, "smb", settings.PublicPorts.Smb));
 
             return ret;
         }

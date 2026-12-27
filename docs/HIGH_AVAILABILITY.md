@@ -26,6 +26,7 @@ puts a tier of its own between Switchboard and the controllers, and that tier ha
              clients, browsers, operators
                            │
    8000 REST  8001 S3  8002 WS  8003 MCP  8004 MCP over TCP  6379 RESP     (data plane)
+   2049 NFS (20048, 32803, 111 for NFSv3)  445 SMB                    (off by default)
    9000 Switchboard management   3000 / 3001 / 3002 web UIs           (management)
                            │
                   ┌────────┴────────┐
@@ -42,7 +43,7 @@ puts a tier of its own between Switchboard and the controllers, and that tier ha
 
 | Component | Role | What it keeps |
 |---|---|---|
-| **Controllers** | Serve REST, S3, WebSockets, MCP (HTTP and TCP), and RESP. Place objects on storage nodes and repair them | Nothing. Connection state (a RESP `MULTI`, a subscription, an MCP session) lives on the controller holding the connection |
+| **Controllers** | Serve REST, S3, WebSockets, MCP (HTTP and TCP), and RESP, and NFS and SMB when turned on. Place objects on storage nodes and repair them | Nothing. Connection state (a RESP `MULTI`, a subscription, an MCP session) lives on the controller holding the connection, and so do file writes that are not committed yet |
 | **PostgreSQL** | Container and object metadata, data-type members, shard locations, protection policies, cluster membership, read leases, pub/sub fan-out (`LISTEN`/`NOTIFY`), and Switchboard's configuration in its own database | The authoritative metadata |
 | **Storage nodes** | Keep object payloads and data-type snapshots as self-describing shard files, and check them regularly | One copy of some objects, on volumes that no other process mounts |
 | **Switchboard** | One listener per PepperX port. Health checks, load balancing, failover, draining, PROXY protocol | Its configuration is in `sb.json` and its database |
@@ -60,6 +61,8 @@ and MCP clients need no other change.
 | MCP over HTTP | `mcp`, HTTP 8003 | Round robin, with affinity learned from `MCP-Session-Id` | A session lives on the controller that issued it at `initialize`. Switchboard records which controller issued each session ID and sends that session's requests back to it |
 | MCP over TCP | `mcp-tcp`, TCP 8004 | Least connections, per connection | No idle timeout |
 | RESP | `resp`, TCP 6379 | Least connections, per connection | No idle timeout, so subscribers and `BLPOP` callers are not cut |
+| NFS | `nfs`, `nfs-mount`, `nfs-lock`, `nfs-rpcbind`: TCP 2049, 20048, 32803, 111 | Hash of the client's address, per connection | A client that reconnects reaches the same controller. No idle timeout |
+| SMB | `smb`, TCP 445 | Least connections, per connection | No idle timeout |
 
 Balancing per connection is correct for the stateful protocols. A RESP connection's `SELECT`, `MULTI`,
 `WATCH`, subscriptions, and blocked commands, and an MCP over TCP session, all stay on the controller the
@@ -120,6 +123,8 @@ When a controller stops:
 | Data | Nothing is lost. Everything committed is in PostgreSQL and on storage nodes. Another controller takes over repairs and other storage jobs |
 | Cluster state | The controller's read leases expire after `Cluster.ReadLeaseTtlSeconds` (30), so a delete waiting on a read the controller was serving goes ahead. After `Cluster.NodeDeadAfterSeconds` (60) with no heartbeat, `GET /v1.0/admin/nodes` lists it as dead until the janitor reaps it |
 
+NFS and SMB connections move to another controller at once as well. What that means for locks is in the next section.
+
 When the controller comes back, it passes two health checks (about 4 seconds) and takes traffic again.
 
 A new controller works the same way: Switchboard resolves the compose service name `node` every 5 seconds,
@@ -166,6 +171,35 @@ retries, a rate limit, and progress events, through Switchboard on two controlle
 was restarted and both were killed in turn while jobs ran. All 4,200 jobs were completed, none of them twice.
 [SCRIPTING.md](SCRIPTING.md#job-queues-on-pepperx) has the advice for applications.
 
+## NFS and SMB
+
+Switchboard has listeners for both protocols, whose ports are commented out in `compose.yaml` until you
+[turn them on](FILES.md#turn-it-on).
+
+**Balancing.** The NFS endpoints use Switchboard's `Hash` mode, which on a TCP endpoint is keyed by the client's address. Three things follow:
+
+- Each of the four ports picks its controller by itself, so the MOUNT, lock, and rpcbind connections of an NFSv3 client may reach other
+  controllers than its NFS connection. Filehandles and locks belong to the cluster, so this works.
+- Clients that share one address, behind NAT or Docker Desktop, all reach one controller.
+- When a controller is added or removed, some clients move at their next connection.
+
+SMB uses `LeastConnections`, as RESP does. An SMB session is one long connection.
+
+**Health.** The NFS and SMB origins follow an origin of their own, `pepperx-files`, which makes the same check as `pepperx-rest` and has
+`MaxFailures` 0. Switchboard counts a refused connection as a failure of the origin whose health it follows, and ejects that one after five. If
+the file protocols followed `pepperx-rest`, a client that tried port 2049 while NFS is off would take every controller out of REST too. Drain
+`pepperx-files@<address>` together with `pepperx-rest@<address>`, as `docker/switchboard/rolling-restart.sh` does.
+
+**When a controller stops,** its clients reconnect to another one within seconds, and nothing that was committed is lost.
+
+- SMB clients lose their open files and open them again. Moving at once is right for them.
+- NFSv4 clients lose their locks. A lock can be reclaimed only during the grace period, which begins 60 to 120 seconds after the failure with the
+  default settings, and Switchboard 7.6 cannot hold a client back until then. In a test, a Linux client that held a lock got an I/O error
+  5 seconds after its controller was killed, at its first write, while a program on the same client that held no lock went on.
+- NFSv3 clients are told to take their locks again in the grace period. Until then another client is refused them.
+- Where NFS locks must survive, put a proxy that waits in front of the NFS ports. [NFS.md](NFS.md#several-nodes-and-failover) has the times and
+  a tested HAProxy configuration.
+
 ## PROXY protocol
 
 At the TCP level, a controller sees Switchboard as the source of every RESP and MCP over TCP connection.
@@ -192,7 +226,14 @@ address. A trusted peer may still connect without a header, as a health check do
 or one that does not arrive within `HeaderTimeoutMs`, closes the connection. Turning it on in PepperX
 first and in Switchboard second is safe in that order. The reverse order is not: a controller that does not
 accept the header closes every connection that starts with one. PepperX v0.2.0 does not accept it, so
-`docker/switchboard/sb.json` ships with `None`. The protocol details are in
+`docker/switchboard/sb.json` ships with `None` for RESP and MCP over TCP.
+
+NFS needs it, because exports admit clients by address: `sb.json` sends the header on the NFS, MOUNT, and lock ports, and `compose.yaml` makes the
+controllers accept it (`PEPPERX_NFS_PROXY_PROTOCOL`, `PEPPERX_NFS_TRUSTED_PROXIES`). rpcbind only tells port numbers and goes without. SMB on a controller
+does not support the header: a share sees Switchboard's address, and its `ClientNetworks` must admit it. SMB through Warden does
+([WARDEN_SMB.md](WARDEN_SMB.md#settings)).
+
+The protocol details are in
 [RESP_API.md](RESP_API.md#behind-a-tcp-load-balancer-proxy-protocol-v2).
 
 HTTP surfaces do not need it: Switchboard adds `X-Forwarded-For` to proxied HTTP requests, and a controller uses
@@ -300,9 +341,10 @@ them without passing Warden.
              clients, browsers, operators
                            │
    8000 to 8004 and 6379 (data plane)   9000 Warden management   9001 edge management
+   2049 (20048, 32803, 111) NFS and 445 SMB, off by default
                            │
                   ┌────────┴────────┐
-                  │ edge Switchboard│        L7 pass-through for HTTP; L4 with PROXY v2 for RESP and MCP over TCP
+                  │ edge Switchboard│        L7 pass-through for HTTP; L4 with PROXY v2 for RESP, MCP over TCP, NFS
                   └────────┬────────┘
              ┌─────────────┴─────────────┐
          warden-1                     warden-2      authenticate, authorize, rewrite; each embeds Switchboard
@@ -323,7 +365,13 @@ Warden needs to remember is in two places.
 
 The client's address survives both hops. The edge sends Warden a PROXY protocol v2 header on RESP and MCP over TCP
 and `X-Forwarded-For` on HTTP; Warden sends the controllers the same (`backend.proxyProtocol`, on by default, for the TCP
-surfaces), and the stack's controllers trust both from the compose network.
+surfaces), and the stack's controllers trust both from the compose network. On SMB, which has no such header, Warden's audit shows the edge's address.
+
+Warden serves NFS and SMB itself, and calls the controllers' filesystem API for them. The edge balances its replicas as
+[above](#nfs-and-smb): NFS by the client's address, SMB by the fewest connections, with `warden-files` as the health origin. Each replica sends its NFS
+calls to one controller, and its SMB calls to one, until that one cannot be reached, because a file's writes and their commit must meet on the same
+controller. For that, `backend.nodeHostname` has to resolve to the controllers' own addresses, as it does in compose, and not to one address that a
+load balancer spreads. Otherwise list them in `backend.nodes`.
 
 Every replica must also carry the same `Auth.TokenEncryptionKey` and `Auth.SecretEncryptionKey`. With different
 keys, a token issued by one replica is refused by the other, and the failure looks random because the edge picks
@@ -331,7 +379,7 @@ the replica.
 
 ### Health checks at two levels
 
-The edge checks each Warden replica's `GET /v1.0/api/ready` every 2 seconds, and the replica's other five origins
+The edge checks each Warden replica's `GET /v1.0/api/ready` every 2 seconds, and the replica's five other PepperX origins and its management origin
 follow that check (`HealthFrom`), as the controllers' do in the plain stack. Readiness is stricter than liveness on
 purpose. A replica reports ready only when its database answers, at least one controller is healthy, its embedded
 Switchboard is listening with a healthy controller for every enabled surface, and it is not shutting down. A replica that
@@ -368,7 +416,7 @@ put behind one Warden in production: a write served by one controller would be m
 
 | What stops | What happens |
 |---|---|
-| A controller | Each Warden replica fails over to the other controller, as in [Health checks and failover](#health-checks-and-failover). RESP, MCP over TCP, and WebSocket connections through that controller close and the clients reconnect |
+| A controller | Each Warden replica fails over to the other controller, as in [Health checks and failover](#health-checks-and-failover). RESP, MCP over TCP, and WebSocket connections through that controller close and the clients reconnect. NFS and SMB connections stay open, and Warden goes on with another controller; SMB clients get an error for writes they had not flushed |
 | A Warden replica | The edge sends new requests and connections to the other replica. Tokens, sessions, and grants keep working there, because they live in the database. Connections held by the stopped replica close, and clients reconnect |
 | A Warden replica, shut down cleanly | It reports not ready, waits `Shutdown.ReadinessGraceMs` (5 s) for the edge to notice, then stops its listeners and hands its leases to a peer. Requests in flight finish |
 | A storage node | Warden does not notice. The controllers use the other copies, as [above](#when-a-storage-node-stops). With three storage nodes there is no fourth to rebuild the third copy on, so it stays missing until the storage node returns |
@@ -399,9 +447,8 @@ container, exactly like Switchboard in the plain stack, and the same remedy work
 `warden`, and `edge`), so its failover covers Warden too. Point `database.hostname` in `docker/warden/warden.json`
 at the same writer endpoint as the controllers.
 
-The compose failover drills for this stack (a controller, a Warden replica, the shared state controller, and PostgreSQL, each
-stopped under load) have not been run yet. Until they are, the table above
-describes how the code is built to behave, not a measured result. Outside Docker, the `WardenBalance` test suite puts
+The failover drills for the object protocols on this stack have been run ([WARDEN.md](WARDEN.md#failover-drills)). They do not
+cover NFS and SMB. Outside Docker, the `WardenBalance` test suite puts
 two in-process controllers behind one Warden through `backend.nodes` and checks that requests are balanced across both
 (counted in each controller's own request history), that reads right after a controller stops still succeed and later ones all
 land on the other controller while readiness turns degraded, and that a drain moves new traffic off a controller. It runs Memory
@@ -416,14 +463,15 @@ that matter for PepperX:
 |---|---|---|
 | `Origins[].Hostname` | `node` with `Connection.ExpandAddresses` and `DnsRefreshSeconds` 5 | One origin instance per replica of the compose service; scaling needs no change |
 | `pepperx-rest` health check | `GET /v1.0/api/health` every 2000 ms, thresholds 2 and 2 | Answers only when the controller can serve |
-| `HealthFrom` on the other five origins | `pepperx-rest` | A controller's surfaces fail over and drain together |
+| `HealthFrom` on the S3, WebSocket, MCP, and RESP origins | `pepperx-rest` | A controller's surfaces fail over and drain together |
+| `HealthFrom` on the NFS and SMB origins | `pepperx-files`, with `MaxFailures` 0 | A protocol that is off does not take the controller out of the others ([above](#nfs-and-smb)) |
 | `MaxParallelRequests` | 256 per instance | The default of 10 would queue S3 and REST traffic |
 | `MaxRequestBodySize` (REST, S3) | `0` (no limit) | PepperX enforces `Storage.MaxObjectBytes` itself |
 | `Timeouts.IdleTimeoutMs` (REST, S3) | 60000 | Large transfers are limited by inactivity, not total time |
 | `MaxRetries` | 1 | Connect failures retry on another controller for every method |
 | `OPTIONS` routes (REST, S3, MCP) | Proxied | PepperX answers its own CORS preflights (on S3, for the origins in `S3.CorsOrigins`); Switchboard's CORS policy stays off |
 | MCP `Affinity` | Learned from the `MCP-Session-Id` response header, TTL 3600 s | Sessions stay on the issuing controller |
-| TCP endpoints | `LeastConnections`, `IdleTimeoutMs` 0, `DrainTimeoutMs` 300000 | Long-lived connections are never cut by Switchboard, and a drain waits up to 5 minutes for them |
+| TCP endpoints | `LeastConnections`, and `Hash` for the four NFS ones, `IdleTimeoutMs` 0, `DrainTimeoutMs` 300000 | Long-lived connections are never cut by Switchboard, and a drain waits up to 5 minutes for them |
 | `dashboard`, `grafana`, `switchboard-ui` listeners | 3000, 3001, 3002 | The web UIs are reachable from outside, through Switchboard, with no other published port |
 
 ## Validation

@@ -3,8 +3,9 @@
  *
  * Short and grouped: related pages sit under one entry as tabs (`utils/navigation.js`), so Data holds containers,
  * objects, uploads, search, query, and backups, Storage holds the pages about how safe the data is, and Node holds
- * capacity, clients, and settings. Cluster lists controllers and storage nodes on one page. An entry stays
- * active on every tab and detail page under it.
+ * capacity, clients, and settings. File sharing holds the NFS exports, the SMB shares, the SMB accounts, and the keys
+ * the 0.7.0 upgrade renamed. Cluster lists controllers and storage nodes on one page. Jobs lists the background jobs of
+ * every kind, their schedules, and the loops that drive them. An entry stays active on every tab and detail page under it.
  */
 
 import React from 'react';
@@ -12,12 +13,14 @@ import { NavLink } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import {
+  ActivityIcon,
   AnalyticsIcon,
   CapacityIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   ContainerIcon,
   ExplorerIcon,
+  FolderIcon,
   HomeIcon,
   NodeIcon,
   SettingsIcon,
@@ -44,6 +47,8 @@ const GROUPS = [
     items: [
       { to: '/cluster', labelKey: 'nav.cluster', Icon: NodeIcon },
       { to: '/storage', labelKey: 'nav.storage', Icon: CapacityIcon },
+      { to: '/jobs', labelKey: 'nav.jobs', Icon: ActivityIcon },
+      { to: '/files', labelKey: 'nav.files', Icon: FolderIcon },
       { to: '/node', labelKey: 'nav.node', Icon: SettingsIcon },
     ],
   },

@@ -12,7 +12,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
@@ -25,9 +25,11 @@ import { EditMetadataModal, ExpiryValue } from '@components/ObjectModals.jsx';
 import ObjectValueModal from '@components/values/ObjectValueModal.jsx';
 import EnvelopeEditor from '@components/values/EnvelopeEditor.jsx';
 import CommandConsole from '@components/values/CommandConsole.jsx';
+import ContainerTabs from '@components/snapshots/ContainerTabs.jsx';
 import Collapsible from '@components/Collapsible.jsx';
 import { Badge } from '@components/Badges.jsx';
 import { useValueTypeLabel } from '@components/DataTypePanels.jsx';
+import { fileRef, filesPath } from '@utils/files.js';
 import { VALUE_TYPES } from '@utils/valueTypes.js';
 import { emptyKeyGate, formatKeyRef, isEmptyKey, keyId, objectKeyOf } from '@utils/keys.js';
 import KeyLabel from '@components/KeyLabel.jsx';
@@ -39,6 +41,7 @@ import { ChipInput, Field, FilterActions, FilterGrid, TagEditor, cleanTags } fro
 import { ContainerIcon, PlusIcon, UploadIcon } from '@components/Icons.jsx';
 import { ContainerUrls, ObjectUrlModal, useS3Base } from '@components/ObjectUrls.jsx';
 import { restContainerUrl, restObjectUrl, s3ContainerUrl, s3ObjectUrl } from '@utils/objectUrls.js';
+import { ContainerConnectModal } from '../warden/components/ContainerConnect.jsx';
 import KeepFocusButton from '@components/KeepFocusButton.jsx';
 import { persistedPageSize } from '@components/TablePagination.jsx';
 import { ObjectVersionsModal, VersionListing, useVersionPermissions, versionHistoryGate } from '@components/Versioning.jsx';
@@ -67,7 +70,11 @@ export default function ObjectsView() {
   const discrete = routeContainer === undefined;
   const container = discrete ? searchParams.get('container') || '' : routeContainer;
 
-  const { client, notify, mayDelete } = useApp();
+  const { client, notify, mayDelete, mayDo } = useApp();
+  const navigate = useNavigate();
+  // Writing an object asks for Object:Update in Warden, a new one too.
+  const canWrite = mayDo ? mayDo('Object', 'Update') : true;
+  const canDelete = mayDelete ? mayDelete('Object') : true;
   const formatters = useFormatters();
   const typeLabel = useValueTypeLabel();
   const versionPermissions = useVersionPermissions();
@@ -77,9 +84,11 @@ export default function ObjectsView() {
   const linkedType = VALUE_TYPES.includes(searchParams.get('valueType')) ? searchParams.get('valueType') : '';
   // A linked key is `?key=` (text, `""` included) or `?keyBase64=` for a binary key (D39).
   const linkedKeyBase64 = searchParams.get('keyBase64');
+  // `?prefix=` presets the prefix filter: a folder of the Files tab links here with it.
+  const linkedPrefix = searchParams.get('prefix') ?? '';
   const linkedKey = linkedKeyBase64 !== null ? null : searchParams.get('key');
 
-  const [filters, setFilters] = useState(() => ({ ...EMPTY_FILTERS, valueType: linkedType }));
+  const [filters, setFilters] = useState(() => ({ ...EMPTY_FILTERS, valueType: linkedType, prefix: linkedPrefix }));
   const [page, setPage] = useState({ items: [], totalCount: 0 });
   const [pageNumber, setPageNumber] = useState(1);
   const [pageSize, setPageSize] = useState(() => persistedPageSize('objects', 25));
@@ -98,6 +107,7 @@ export default function ObjectsView() {
   const [editTarget, setEditTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [urlTarget, setUrlTarget] = useState(null);
+  const [connectOpen, setConnectOpen] = useState(false);
   const s3Base = useS3Base();
 
   // Drag and drop: files dropped on the page are uploaded into the container, each under its file name.
@@ -109,7 +119,7 @@ export default function ObjectsView() {
   // swaps the object table for the version listing, and `versionsTarget` is the key whose history is open.
   const [containerRecord, setContainerRecord] = useState(null);
   const [showVersions, setShowVersions] = useState(false);
-  const [appliedPrefix, setAppliedPrefix] = useState('');
+  const [appliedPrefix, setAppliedPrefix] = useState(linkedPrefix);
   const [versionsTarget, setVersionsTarget] = useState(null);
   const versioned = isVersioned(containerRecord) && versionPermissions.read;
 
@@ -154,12 +164,14 @@ export default function ObjectsView() {
     const next = new URLSearchParams(searchParams);
     if (name) next.set('container', name);
     else next.delete('container');
+    // A preset filter was for the container it came with.
+    next.delete('prefix');
     setSearchParams(next, { replace: true });
   };
 
   useEffect(() => {
     setShowVersions(false);
-    setAppliedPrefix('');
+    setAppliedPrefix(linkedPrefix);
     setVersionsTarget(null);
     if (!client || !container) {
       setContainerRecord(null);
@@ -174,14 +186,14 @@ export default function ObjectsView() {
     return () => {
       alive = false;
     };
-  }, [client, container]);
+  }, [client, container, linkedPrefix]);
 
   useEffect(() => {
-    setFilters({ ...EMPTY_FILTERS, valueType: linkedType });
+    setFilters({ ...EMPTY_FILTERS, valueType: linkedType, prefix: linkedPrefix });
     setPageNumber(1);
     // Reload from scratch when the container changes; the filter state above is intentionally reset.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [container]);
+  }, [container, linkedPrefix]);
 
   // Open the linked key once its container is known. Its metadata carries the value type.
   useEffect(() => {
@@ -315,7 +327,7 @@ export default function ObjectsView() {
   };
 
   const hasFiles = (event) => Array.from(event.dataTransfer?.types ?? []).includes('Files');
-  const dropHandlers = container
+  const dropHandlers = container && canWrite
     ? {
         onDragEnter: (event) => {
           if (!hasFiles(event)) return;
@@ -410,11 +422,12 @@ export default function ObjectsView() {
                 ? [{ key: 'console', label: t('keys.openConsole'), onClick: () => openEmptyKeyConsole(item) }]
                 : []),
               { key: 'view', label: t('common.view'), onClick: () => void openDetail(item), ...gate },
-              ...(item.ValueType && item.ValueType !== 'String'
+              ...(item.ValueType && item.ValueType !== 'String' && canWrite
                 ? [{ key: 'editValue', label: t('editor.editValue'), onClick: () => void openValueEditor(item), ...gate }]
                 : []),
-              { key: 'edit', label: t('common.edit'), onClick: () => void openEdit(item), ...gate },
+              { key: 'edit', label: t('common.edit'), hidden: !canWrite, onClick: () => void openEdit(item), ...gate },
               { key: 'json', label: t('common.viewJson'), onClick: () => void openJson(item), ...gate },
+              { key: 'files', label: t('files.openInFiles'), onClick: () => navigate(filesPath(container, fileRef(objectKeyOf(item)))), ...gate },
               {
                 key: 'versions',
                 label: t('versioning.versions'),
@@ -451,7 +464,7 @@ export default function ObjectsView() {
                   onClick: () => setUrlTarget({ kind: 's3', name: formatKeyRef(objectKeyOf(item)).text, url }),
                 };
               })(),
-              { key: 'delete', label: t('common.delete'), variant: 'danger', onClick: () => setDeleteTarget(item), ...gate },
+              { key: 'delete', label: t('common.delete'), variant: 'danger', hidden: !canDelete, onClick: () => setDeleteTarget(item), ...gate },
             ]}
           />
         );
@@ -489,27 +502,40 @@ export default function ObjectsView() {
                   <span>{t('versioning.showVersions')}</span>
                 </label>
               ) : null}
-              <button type="button" className="button-secondary" onClick={() => setEditorTarget({ key: null, envelope: null })}>
-                <PlusIcon size={16} />
-                {t('editor.newValue')}
+              <button type="button" className="button-secondary" onClick={() => setConnectOpen(true)}>
+                {t('warden.shares.howToConnect')}
               </button>
-              <button type="button" className="button-primary" onClick={() => setUploadOpen(true)} title={t('objects.uploadTooltip')}>
-                <UploadIcon size={16} />
-                {t('objects.upload')}
-              </button>
+              {canWrite ? (
+                <>
+                  <button type="button" className="button-secondary" onClick={() => setEditorTarget({ key: null, envelope: null })}>
+                    <PlusIcon size={16} />
+                    {t('editor.newValue')}
+                  </button>
+                  <button type="button" className="button-primary" onClick={() => setUploadOpen(true)} title={t('objects.uploadTooltip')}>
+                    <UploadIcon size={16} />
+                    {t('objects.upload')}
+                  </button>
+                </>
+              ) : null}
             </>
           ) : null
         }
       />
+
+      <ContainerConnectModal container={connectOpen ? container : null} onClose={() => setConnectOpen(false)} />
+
+      {discrete ? null : <ContainerTabs container={container} />}
 
       <ErrorBanner error={error} onRetry={() => void load()} />
 
       {container ? (
         <div className="objects-drop-hint">
           <ContainerUrls restUrl={restContainerUrl(client, container)} s3Url={s3ContainerUrl(s3Base, container)} />
-          <span className="muted" title={t('objects.dropHintTooltip')}>
-            {dropProgress ? t('objects.dropProgress', { done: dropProgress.done, total: dropProgress.total }) : t('objects.dropHint')}
-          </span>
+          {canWrite ? (
+            <span className="muted" title={t('objects.dropHintTooltip')}>
+              {dropProgress ? t('objects.dropProgress', { done: dropProgress.done, total: dropProgress.total }) : t('objects.dropHint')}
+            </span>
+          ) : null}
         </div>
       ) : null}
 

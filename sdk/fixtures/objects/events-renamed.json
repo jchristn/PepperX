@@ -1,0 +1,58 @@
+{
+  "Description": "Renamed object events as the WebSocket subscription stream delivers them: Key is the new key, PreviousKey the old one (a folder's keys end in '/'); a previous key that is not valid UTF-8 arrives as PreviousKey null with PreviousKeyBase64. Events of other types carry no previous key. ObjectId is the object's ID, absent when it is not known. The C#, JavaScript, and Python unit tests all run it.",
+  "Events": [
+    {
+      "Name": "Folder",
+      "Event": {
+        "EventId": "evt_mz1km2p4_Rn7Ev8Nt9Fd",
+        "EventType": "Renamed",
+        "ContainerId": "ctr_mz1k3b1z_Lm8Np9Qr0St",
+        "ContainerName": "reports",
+        "Key": "archive/2026/",
+        "PreviousKey": "drafts/2026/",
+        "ObjectId": 4811,
+        "ValueType": "String",
+        "NodeId": "nod_mz1k0a1b_We2Rt3Yu4Io",
+        "TimestampUtc": "2026-12-01T10:06:00.123456Z"
+      },
+      "ExpectedKeyHex": "617263686976652f323032362f",
+      "ExpectedPreviousKey": "drafts/2026/",
+      "ExpectedPreviousKeyHex": "6472616674732f323032362f"
+    },
+    {
+      "Name": "BinaryPreviousKey",
+      "Event": {
+        "EventId": "evt_mz1km2p5_Bn1Pk2Ey3Hx",
+        "EventType": "Renamed",
+        "ContainerId": "ctr_mz1k3b1z_Lm8Np9Qr0St",
+        "ContainerName": "reports",
+        "Key": "fixed.txt",
+        "PreviousKey": null,
+        "PreviousKeyBase64": "ZHL/LnR4dA==",
+        "ValueType": "String",
+        "NodeId": "nod_mz1k0a1b_We2Rt3Yu4Io",
+        "TimestampUtc": "2026-12-01T10:06:01.123456Z"
+      },
+      "ExpectedKeyHex": "66697865642e747874",
+      "ExpectedPreviousKey": null,
+      "ExpectedPreviousKeyHex": "6472ff2e747874"
+    },
+    {
+      "Name": "OtherType",
+      "Event": {
+        "EventId": "evt_mz1km2p6_Wr4It5Tn6Qz",
+        "EventType": "Written",
+        "ContainerId": "ctr_mz1k3b1z_Lm8Np9Qr0St",
+        "ContainerName": "reports",
+        "Key": "a.txt",
+        "SizeBytes": 12,
+        "ValueType": "String",
+        "NodeId": "nod_mz1k0a1b_We2Rt3Yu4Io",
+        "TimestampUtc": "2026-12-01T10:06:02.123456Z"
+      },
+      "ExpectedKeyHex": "612e747874",
+      "ExpectedPreviousKey": null,
+      "ExpectedPreviousKeyHex": null
+    }
+  ]
+}

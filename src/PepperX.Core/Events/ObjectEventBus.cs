@@ -10,6 +10,7 @@ namespace PepperX.Core.Events
     using PepperX.Core.Database;
     using PepperX.Core.Enums;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Serialization;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
@@ -30,6 +31,11 @@ namespace PepperX.Core.Events
     public sealed class ObjectEventBus : IDisposable
     {
         #region Public-Members
+
+        /// <summary>
+        /// Registry that shows this service's loops, or null. Set it before the service starts.
+        /// </summary>
+        public LivenessRegistry? Liveness { get; set; } = null;
 
         /// <summary>
         /// Whether events are published at all.
@@ -221,7 +227,9 @@ namespace PepperX.Core.Events
         /// <param name="extentId">Extent identifier, or null.</param>
         /// <param name="sizeBytes">Payload size, or null.</param>
         /// <param name="expiresUtc">Expiry after the change, or null.</param>
-        public void Publish(ObjectEventTypeEnum eventType, string containerId, string containerName, string key, string? extentId, long? sizeBytes, DateTime? expiresUtc)
+        /// <param name="objectId">Object ID; 0 when unknown.</param>
+        /// <param name="created">Whether the change created the key.</param>
+        public void Publish(ObjectEventTypeEnum eventType, string containerId, string containerName, string key, string? extentId, long? sizeBytes, DateTime? expiresUtc, long objectId = 0, bool created = false)
         {
             if (!Active) return;
             Publish(new ObjectEvent
@@ -233,6 +241,8 @@ namespace PepperX.Core.Events
                 ExtentId = extentId,
                 SizeBytes = sizeBytes,
                 ExpiresUtc = expiresUtc,
+                ObjectId = objectId > 0 ? objectId : null,
+                Created = created,
                 TimestampUtc = DateTime.UtcNow
             });
         }
@@ -358,6 +368,7 @@ namespace PepperX.Core.Events
 
         private async Task PublishPumpAsync(CancellationToken token)
         {
+            using LivenessHandle? live = Liveness?.RegisterWaiting("events.sender", "Sends this controller's object events to the others.");
             try
             {
                 while (await _Outbound.Reader.WaitToReadAsync(token).ConfigureAwait(false))
@@ -375,6 +386,7 @@ namespace PepperX.Core.Events
                         try
                         {
                             await _Db.Events.PublishAsync(_Settings.Channel, payload, token).ConfigureAwait(false);
+                            live?.Tick();
                         }
                         catch (OperationCanceledException) when (token.IsCancellationRequested)
                         {
@@ -383,6 +395,7 @@ namespace PepperX.Core.Events
                         catch (Exception ex)
                         {
                             PepperXTelemetry.EventDropped("publish_failed");
+                            live?.Fail(ex.Message);
                             _Logging?.Debug(_Header + "publish failed: " + ex.Message);
                         }
                     }
@@ -396,6 +409,7 @@ namespace PepperX.Core.Events
 
         private async Task ListenLoopAsync(CancellationToken token)
         {
+            using LivenessHandle? live = Liveness?.RegisterWaiting("events.listener", "Receives the object events of other controllers.");
             int backoffMs = 250;
             while (!token.IsCancellationRequested)
             {
@@ -405,6 +419,7 @@ namespace PepperX.Core.Events
                     {
                         Interlocked.Exchange(ref _Listening, 1);
                         backoffMs = 250;
+                        live?.Tick();
                         _ListeningSignal.TrySetResult(true);
                     }, token).ConfigureAwait(false);
                 }
@@ -414,6 +429,7 @@ namespace PepperX.Core.Events
                 }
                 catch (Exception ex)
                 {
+                    live?.Fail(ex.Message);
                     _Logging?.Warn(_Header + "event listener disconnected: " + ex.Message + "; reconnecting");
                 }
                 finally

@@ -205,6 +205,40 @@ namespace Test.Shared.Suites.Warden
                         return Task.CompletedTask;
                     }),
 
+                    new TestCaseDescriptor("WardenSettings", "SmbSettings", "The SMB listener is off by default on port 445 with SMB 2.0.2 to 3.1.1; PEPPERX_WARDEN_SMB_* and PEPPERX_WARDEN_FILES_ALLOWED_SMB_METHODS override it; bad values are refused", _ =>
+                    {
+                        WardenSettings settings = new WardenSettings();
+                        Check.False(settings.DataPlane.Smb.Enabled, "off by default");
+                        Check.Equal(445, settings.DataPlane.Smb.Port, "port");
+                        Check.Equal("2.0.2", settings.DataPlane.Smb.MinDialect, "lowest dialect");
+                        Check.Equal("3.1.1", settings.DataPlane.Smb.MaxDialect, "highest dialect");
+                        Check.Equal("AccessKey,Password,Kerberos", String.Join(",", settings.Files.AllowedSmbMethods), "methods");
+                        Dictionary<string, string> environment = new Dictionary<string, string>
+                        {
+                            { "PEPPERX_WARDEN_SMB_ENABLED", "true" },
+                            { "PEPPERX_WARDEN_SMB_PORT", "1445" },
+                            { "PEPPERX_WARDEN_SMB_MIN_DIALECT", "3.0" },
+                            { "PEPPERX_WARDEN_SMB_MAX_DIALECT", "3.0.2" },
+                            { "PEPPERX_WARDEN_SMB_SERVER_HOSTNAMES", "files.example.com, files2.example.com" },
+                            { "PEPPERX_WARDEN_SMB_PROXY_PROTOCOL", "true" },
+                            { "PEPPERX_WARDEN_SMB_TRUSTED_PROXIES", "10.0.0.0/8, 192.0.2.7" },
+                            { "PEPPERX_WARDEN_FILES_ALLOWED_SMB_METHODS", "password" }
+                        };
+                        WardenSettingsManager.ApplyEnvironmentOverrides(settings, name => environment.TryGetValue(name, out string? value) ? value : null);
+                        Check.True(settings.DataPlane.Smb.Enabled, "enabled");
+                        Check.Equal(1445, settings.DataPlane.Smb.Port, "port");
+                        Check.Equal("3.0", settings.DataPlane.Smb.MinDialect, "lowest dialect");
+                        Check.Equal("3.0.2", settings.DataPlane.Smb.MaxDialect, "highest dialect");
+                        Check.Equal(2, settings.DataPlane.Smb.ServerHostnames.Count, "names");
+                        Check.True(settings.DataPlane.Smb.ProxyProtocol.Enabled, "PROXY protocol");
+                        Check.Equal("10.0.0.0/8,192.0.2.7", String.Join(",", settings.DataPlane.Smb.ProxyProtocol.TrustedProxies), "load balancers");
+                        Check.Equal("Password", String.Join(",", settings.Files.AllowedSmbMethods), "methods");
+                        Check.Throws<ArgumentException>(() => settings.DataPlane.Smb.MinDialect = "1.0", "SMB 1");
+                        Check.Throws<WardenConfigurationException>(() => WardenSettingsManager.ApplyEnvironmentOverrides(new WardenSettings(), name => name == "PEPPERX_WARDEN_SMB_MIN_DIALECT" ? "1.0" : null), "SMB 1 through the environment");
+                        Check.Throws<WardenConfigurationException>(() => WardenSettingsManager.ApplyEnvironmentOverrides(new WardenSettings(), name => name == "PEPPERX_WARDEN_FILES_ALLOWED_SMB_METHODS" ? "guest" : null), "an unknown method");
+                        return Task.CompletedTask;
+                    }),
+
                     new TestCaseDescriptor("WardenSettings", "EnvironmentOverrides", "PEPPERX_WARDEN_* variables override and are reported", _ =>
                     {
                         Dictionary<string, string> env = new Dictionary<string, string>

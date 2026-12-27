@@ -31,7 +31,11 @@ PepperX controller; IDs and timestamps are from that run, and tokens and secrets
 - [Administrators](#administrators)
 - [Tenants](#tenants)
 - [Users](#users)
+  - [SMB passwords](#smb-passwords)
 - [Credentials](#credentials)
+  - [Client certificates](#client-certificates)
+- [File protocols](#file-protocols)
+  - [Kerberos realms](#kerberos-realms)
 - [Sessions](#sessions)
 - [Roles](#roles)
 - [Permissions](#permissions)
@@ -297,7 +301,7 @@ curl http://127.0.0.1:9000/v1.0/api/health
 ```
 
 ```json
-{ "status": "Healthy", "product": "PepperX.Warden", "version": "0.6.0", "startTimeUtc": "2026-12-09T22:02:09.500399Z", "uptimeMs": 234228.545 }
+{ "status": "Healthy", "product": "PepperX.Warden", "version": "0.7.0", "startTimeUtc": "2026-12-09T22:02:09.500399Z", "uptimeMs": 234228.545 }
 ```
 
 Readiness has five checks (`nodes`, `database`, `sharedstate`, `proxy`, `dataplane`; what each means is in
@@ -727,6 +731,19 @@ user may read its own; anyone else needs `Admin:Admin` (a tenant administrator h
 
 For a user with `isAdmin` or `isTenantAdmin`, `bypass` names the flag and `fullAccess` is true.
 
+### SMB passwords
+
+The password a user's SMB clients sign in with, beside the user ID ([WARDEN_SMB.md](WARDEN_SMB.md#signing-in)).
+
+| Route | Needs | Answers |
+|---|---|---|
+| `PUT /v1.0/tenants/{tenantGuid}/users/{userGuid}/smb-password` | `User:Admin` | User; the body is `{ "password": "..." }` |
+| `DELETE /v1.0/tenants/{tenantGuid}/users/{userGuid}/smb-password` | `User:Admin` | `204`, also when there was none |
+
+The password has 12 to 256 characters and must differ from the login password (`400 BadRequest`). It is never returned: the user
+shows `smbPasswordSetUtc`. Changing or removing it ends the SMB sessions that used it. Audited as `SmbPasswordSet` and
+`SmbPasswordRemoved`.
+
 ---
 
 ## Credentials
@@ -786,6 +803,121 @@ curl -X PUT http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/credenti
 Rotation replaces the secret key, keeps the access key, and revokes the credential's sessions (their
 `revocationReason` is "Secret rotated"). Disabling a credential revokes its sessions too. Only a system
 administrator may create, change, rotate, or delete the credentials of a user with `isAdmin`.
+
+Users and credentials also have `posixUid` and `posixGid`, the owner ids NFS shows. Warden allocates them per tenant from
+`files.posixIdFirst` to `files.posixIdLast`; an administrator can set them, to a value no other holder in the tenant uses.
+
+### Client certificates
+
+An NFS client that presents a registered certificate acts as the credential ([WARDEN_NFS.md](WARDEN_NFS.md)).
+
+| Route | Needs | Answers |
+|---|---|---|
+| `GET /v1.0/tenants/{tenantGuid}/credentials/{credentialGuid}/certificates` | `Credential:Read` | `EnumerationResult<ClientCertificate>` |
+| `POST .../certificates/enumerate` | `Credential:Read` | `EnumerationResult<ClientCertificate>` |
+| `PUT .../certificates` | `Credential:Admin` | `201` ClientCertificate |
+| `GET .../certificates/{certificateGuid}` | `Credential:Read` | ClientCertificate |
+| `PUT .../certificates/{certificateGuid}` | `Credential:Admin` | ClientCertificate; changes `name` and `active` |
+| `DELETE .../certificates/{certificateGuid}` | `Credential:Admin` | `204` |
+
+The request has `name`, `certificatePem`, and `active`. Send the certificate only: text holding a private key is
+refused. The answer adds `thumbprint` (SHA-256), `subject`, `issuer`, `serialNumber`, `notBeforeUtc`, `notAfterUtc`, and
+`lastUsedUtc`. A credential has at most 16 certificates.
+
+| Failure | Answer |
+|---|---|
+| The certificate is registered already, in any tenant | `409 Conflict` |
+| A private key, an expired certificate, or text that is not a PEM certificate | `400 BadRequest` |
+| `certificatePem` on an update | `400 BadRequest`; register the new one and remove the old |
+
+---
+
+## File protocols
+
+Whether the tenant offers NFS and SMB, and how their clients authenticate. Everything is off for a new tenant.
+
+| Route | Needs | Answers |
+|---|---|---|
+| `GET /v1.0/tenants/{tenantGuid}/file-protocols` | `Tenant:Read` | TenantFileProtocols |
+| `PUT /v1.0/tenants/{tenantGuid}/file-protocols` | `Tenant:Admin` | TenantFileProtocols; fields left out keep their values |
+| `GET /v1.0/tenants/{tenantGuid}/file-protocols/connect` | Any signed-in principal of the tenant | FileProtocolsConnect |
+
+```json
+{ "nfs": { "enabled": true, "tls": "allowed", "kerberos": "off", "kerberosMinimumFlavor": "krb5i" },
+  "smb": { "enabled": true, "accessKey": true, "password": true, "kerberos": false, "encryption": "preferred" } }
+```
+
+`tls` and `kerberos` are `off`, `allowed`, or `required`. `kerberosMinimumFlavor` is `krb5`, `krb5i`, or `krb5p`. The answer's
+`system` object shows the system's side: `nfsListening`, `allowedNfsMethods`, `nfsHostnames`, and `nfsPort`. Enabling NFS
+with no method, or with one the system does not allow, is `400 BadRequest`, and so is a member the settings do not have.
+The answer can be changed and sent back. Changes are audited as `FileProtocolsUpdated`.
+
+For SMB, `accessKey`, `password`, and `kerberos` turn the sign-in methods on, and `encryption` is `off`, `preferred` (the default), or `required`, for
+SMB 3 ([WARDEN_SMB.md](WARDEN_SMB.md#signing-and-encryption)). `system` adds `smbListening`, `allowedSmbMethods`,
+`smbKerberosAvailable` (`true`), `smbHostnames`, `smbPort`, and `smbMinDialect`. Enabling SMB with no method, or with one the
+system does not allow, is `400 BadRequest`.
+
+`GET .../file-protocols/connect` tells anyone of the tenant, also without a role, what a client needs, and nothing else. The values
+are those in force: a method the tenant turned on and the system no longer allows is off.
+
+```json
+{ "tenantId": "ten_...",
+  "nfs": { "enabled": true, "listening": true, "tls": "allowed", "kerberos": "off", "kerberosFlavors": [],
+           "hostnames": [ "nfs.example.com" ], "port": 2049 },
+  "smb": { "enabled": true, "listening": true, "accessKey": true, "password": false, "kerberos": false, "encryption": "preferred",
+           "hostnames": [ "files.example.com" ], "port": 445, "minDialect": "2.0.2" } }
+```
+
+A client can connect when both `enabled` (the tenant offers it) and `listening` (Warden serves it) are true. Without `hostnames`
+use Warden's own. Whether one container is offered is in its [registry entry](#file-access).
+
+### Open files and locks
+
+What NFS and SMB clients have open and locked in the tenant's containers, and its release for a client that is gone.
+
+| Route | Needs | Answers |
+|---|---|---|
+| `GET /v1.0/tenants/{tenantGuid}/file-protocols/holds` | `Tenant:Admin` | `EnumerationResult<FileHold>`; `kind`, `protocol`, `clientId`, `nodeId`, `container`, paging |
+| `POST .../holds/enumerate` | `Tenant:Admin` | The same with the query in the body |
+| `POST .../holds/release` | `Tenant:Admin` | FileHoldReleaseResult; the body is `{ "id": "..." }` or `{ "clientId": "..." }`, with `containers` and `reason` |
+
+The fields, the outcomes, and what the client sees are those of the
+[nodes' routes](REST_API.md#open-files-and-locks), in camelCase, with the tenant's container names. A tenant sees and releases
+only what is in its own containers, whoever holds it. An ID or a client of another tenant is a `404`. A release is audited as
+`FileHoldsReleased` with the client, the files, the outcome, and the reason. `503` means that no node answered.
+
+System administrators can use the nodes' routes, WebSocket operations, and MCP tools through Warden's data plane, for every tenant at
+once. That is audited as `FileHoldsReleased` too, with the entry or client and the reason.
+
+### Kerberos realms
+
+Realms, keytabs, and mappings serve NFS and SMB. A keytab needs an `nfs/` principal for each host name clients mount, and a `cifs/`
+principal for each one they connect to over SMB. [WARDEN_NFS.md](WARDEN_NFS.md#kerberos) has the steps for NFS.
+
+| Route | Needs | Answers |
+|---|---|---|
+| `GET /v1.0/tenants/{tenantGuid}/kerberos-realms`, `POST .../enumerate` | `Tenant:Read` | `EnumerationResult<KerberosRealm>` |
+| `PUT .../kerberos-realms` | `Tenant:Admin` | `201` KerberosRealm |
+| `GET .../kerberos-realms/{realmGuid}` | `Tenant:Read` | KerberosRealm |
+| `PUT .../kerberos-realms/{realmGuid}` | `Tenant:Admin` | KerberosRealm; the name cannot change |
+| `DELETE .../kerberos-realms/{realmGuid}` | `Tenant:Admin` | `204`; the keytab and mappings go with it |
+| `PUT .../kerberos-realms/{realmGuid}/keytab` | `Tenant:Admin` | KerberosRealm; the body is `{ "keytabBase64": "..." }` |
+| `DELETE .../kerberos-realms/{realmGuid}/keytab` | `Tenant:Admin` | `204` |
+| `GET .../kerberos-realms/{realmGuid}/principals`, `POST .../enumerate` | `Tenant:Read` | `EnumerationResult<KerberosPrincipalMap>` |
+| `PUT .../kerberos-realms/{realmGuid}/principals` | `Tenant:Admin` | `201` KerberosPrincipalMap; the body is `{ "principal": "alice", "userId": "usr_..." }` |
+| `GET`, `DELETE .../principals/{mapGuid}` | `Tenant:Read`, `Tenant:Admin` | KerberosPrincipalMap, `204` |
+
+A realm has `realm`, `kdcs`, `mappingRule`, `mappingDomain`, and `active`. A realm name belongs to one tenant in the whole
+system. The keytab is encrypted at rest and never returned; the realm shows `hasKeytab` and `keytabEntries`. It must hold
+an AES key of an `nfs/` principal (for NFS) or a `cifs/` principal (for SMB); one keytab may hold both.
+
+| `mappingRule` | `alice@CORP.EXAMPLE` is |
+|---|---|
+| `explicit` (default) | Only the user of an explicit mapping |
+| `principalAsEmail` | The user whose email is `alice@corp.example` |
+| `nameAtDomain` | The user whose email is `alice@` followed by `mappingDomain` |
+
+An explicit mapping wins over the rule.
 
 ---
 
@@ -873,7 +1005,7 @@ curl -X POST http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/roles/r
 |---|---|
 | `name` | Free text |
 | `permissionType` | `Permit` or `Deny`. A matching deny wins over any permit. |
-| `resourceTypes` | Any of `All`, `Account`, `Tenant`, `Admin`, `User`, `Credential`, `Session`, `Role`, `Permission`, `Assignment`, `Audit`, `Container`, `Object`, `SearchIndex`, `Channel`, `Script`, `Backup`, `Analytics`, `RequestHistory`, `Node`, `Proxy`, `Settings`, `ObjectVersion` (`Delete` permits permanently deleting an object version; held by `TenantAdmin` and `ContainerAdmin` only; see "Object versions" in `WARDEN.md` for the operations that need it), `Snapshot` (snapshots of a container, their objects, rollback, restore, clones, and snapshot schedules; scopable to one container; held by `TenantAdmin` and `ContainerAdmin`; see "Snapshots and clones" in `WARDEN.md`) |
+| `resourceTypes` | Any of `All`, `Account`, `Tenant`, `Admin`, `User`, `Credential`, `Session`, `Role`, `Permission`, `Assignment`, `Audit`, `Container`, `Object`, `SearchIndex`, `Channel`, `Script`, `Backup`, `Analytics`, `RequestHistory`, `Node`, `Proxy`, `Settings`, `ObjectVersion` (`Delete` permits permanently deleting an object version; held by `TenantAdmin` and `ContainerAdmin` only; see "Object versions" in `WARDEN.md` for the operations that need it), `Snapshot` (which snapshots a container has, taking, deleting, rollback, restore, and snapshot schedules; scopable to one container; `TenantAdmin` and `ContainerAdmin` hold all of it, `Editor` and `Viewer` hold `Read`), `SnapshotContent` (`Read`: what is inside a snapshot, and clones made from it; scopable to one container; held by `TenantAdmin` and `ContainerAdmin`; see "Snapshots and clones" in `WARDEN.md`) |
 | `operationTypes` | Any of `All`, `Create`, `Read`, `Write` (Create, Update, and Delete), `Update`, `Delete`, `Execute`, `Admin` |
 | `active` | `true` or `false` |
 
@@ -1022,7 +1154,7 @@ routes see everything, including system records with no tenant, and are for syst
 
 The `GET` lists take the paging parameters plus `tenantId` (system routes only), `eventType` (comma-separated for
 several), `principalId`, `userId`, `credentialId`, `sessionId`, `resourceId`, `requestId`, `correlationId`,
-`protocol` (`Management`, `Rest`, `S3`, `WebSocket`, `McpHttp`, `McpTcp`, or `Resp`), `requestType`, `statusCode`,
+`protocol` (`Management`, `Rest`, `S3`, `WebSocket`, `McpHttp`, `McpTcp`, `Resp`, `Nfs`, or `Smb`), `requestType`, `statusCode`,
 `fromUtc`, and `toUtc`. `AuditQuery` has the same filters as properties, with `eventTypes` as an array, plus the
 `EnumerationQuery` properties. `requestType` matches the record's request type exactly: the logical operation the
 authorization decision named, shared by every protocol, so an S3 `PutObject` or `PostObject` is `ObjectWrite`,
@@ -1043,7 +1175,7 @@ Event types: `AuthSuccess`, `AuthFailure`, `AdminApiKeyUsed`, `RateLimited`, `Te
 `ReconcileFinding`, `AuditPurged`, `AccountCreated`, `AccountUpdated`, `AccountDeleted`, `TenantNuked`,
 `TenantNukeIncomplete`, `UserNuked`, `NodeDrained`, `NodeUndrained`, `ObjectVersionDeleted`, `ScriptManaged`,
 `ContainerPolicyChanged`, `ProtectionPolicyPublished`, `StorageNodeStateChanged`, `SnapshotCreated`, `SnapshotDeleted`,
-`SnapshotRolledBack`, `SnapshotRestored`, `ContainerCloned`. In a body, an unknown event type is a `400`; records return them in camelCase.
+`SnapshotRolledBack`, `SnapshotRestored`, `ContainerCloned`, `FileProtocolsUpdated`, `FileHoldsReleased`. In a body, an unknown event type is a `400`; records return them in camelCase.
 
 There is no event type for a successful object read or write: on every protocol (REST, WebSockets, RESP, MCP, and
 S3, `PutObject`, `CopyObject`, `DeleteObject`, `DeleteObjects`, `CompleteMultipartUpload`, and POST uploads
@@ -1129,7 +1261,7 @@ kept `requestHistory.retentionDays`: 30 by default, 60 in the Docker stack (`doc
 | `DELETE /v1.0/api/request-history` | `RequestHistory:Delete` | `{ "deletedCount": n }` for every match of the filter |
 
 Filters: `tenantId`, `userId`, `method`, `statusCode`, `pathContains` (case-insensitive), `protocol` (`Management`,
-`Rest`, `S3`, `WebSocket`, `McpHttp`, `McpTcp`, `Resp`), `fromUtc` (inclusive), `toUtc` (exclusive), plus
+`Rest`, `S3`, `WebSocket`, `McpHttp`, `McpTcp`, `Resp`, `Nfs`, `Smb`), `fromUtc` (inclusive), `toUtc` (exclusive), plus
 `maxResults`, `skip`, `continuationToken`, `search` (path or URL), and `ordering` (`CreatedDescending` or
 `CreatedAscending`; a name ordering is a `400`) on the lists. `POST .../enumerate` takes the same filters and paging
 as properties of its body. The summary needs `fromUtc`, `toUtc`, and `bucketMinutes`, and refuses a range of more
@@ -1239,6 +1371,7 @@ or a RESP `SELECT` of an index or name the tenant has not used); these routes re
 | `POST /v1.0/tenants/{tenantGuid}/containers/enumerate` | Same | Same |
 | `GET /v1.0/tenants/{tenantGuid}/containers/{containerGuid}` | `Container:Read` on it | ContainerRegistryEntry |
 | `PUT /v1.0/tenants/{tenantGuid}/containers/{containerGuid}/resp-index` | `Container:Update` on it | ContainerRegistryEntry |
+| `PUT /v1.0/tenants/{tenantGuid}/containers/{containerGuid}/file-access` | `Container:Update` on it | ContainerRegistryEntry |
 | `POST /v1.0/tenants/{tenantGuid}/containers/adopt` | System administrators | `201` ContainerRegistryEntry |
 | `POST /v1.0/tenants/{tenantGuid}/containers/{containerGuid}/release` | System administrators | `204` |
 | `GET /v1.0/containers/findings` | System administrators | `EnumerationResult<ReconcileFinding>` |
@@ -1252,6 +1385,7 @@ or a RESP `SELECT` of an index or name the tenant has not used); these routes re
   "createdBy": "usr_mxgodfiq_0RBmoxlnfur",
   "state": "active",
   "respIndex": 3,
+  "fileAccess": { "nfs": true, "smb": true, "readOnly": false },
   "active": true,
   "createdUtc": "2026-12-09T22:04:25.111138Z",
   "lastUpdateUtc": "2026-12-09T22:04:25.112113Z"
@@ -1268,6 +1402,24 @@ tenant's containers, not only those you can read; page by `continuationToken` an
 reaches it; `{ "index": null }` clears the mapping. It changes only the tenant's mapping and never reaches a controller.
 An index outside 0 to `namespace.respDatabasesPerTenant - 1` is `400 IndexOutOfRange`; an index another container
 holds is `409 IndexInUse`. The REST data port's `PUT /v1.0/containers/{name}/resp-index` does the same by name.
+
+### File access
+
+`PUT .../file-access` says how NFS and SMB clients may use the container. The body has at least one of `nfs`, `smb`, and
+`readOnly`; fields left out keep their values, and an unknown member is `400 BadRequest`. A new container is offered over both, to read and write by role.
+
+```json
+{ "smb": false, "readOnly": true }
+```
+
+With `nfs` or `smb` false the container is not offered over that protocol. With `readOnly` true every NFS and SMB client may only
+read it, administrators included. Neither ever grants anything: the tenant's settings and the caller's role still decide. REST,
+S3, and the other surfaces are not affected. Clients that are connected, on every Warden, follow within seconds
+([NFS](WARDEN_NFS.md#containers), [SMB](WARDEN_SMB.md#shares-and-tenants)).
+
+`TenantAdmin` can change it, and `ContainerAdmin` for its container; viewers and editors get `403`. A principal without
+any role cannot, also when `rbac` lets such principals through elsewhere. Audited as `ContainerFileAccessUpdated`.
+A clone or a restored backup is a new container and starts offered over both.
 
 ### Adopt and release
 
@@ -1405,6 +1557,9 @@ A new key that is not base64 of 32 bytes is refused the same way, with `field` s
 JSON object is a `400 BadRequest`. A field inside a nested section is named in full, for example
 `DataPlane.S3Protocol.BaseDomains`.
 
+An NFS or SMB port that another listener of Warden uses is refused too, naming both settings, because Warden would not start
+with it. Of `dataPlane.nfs` and `dataPlane.smb`, only `serverHostnames` applies live.
+
 ### S3 data plane settings
 
 `dataPlane.s3Protocol` holds the S3 data plane's settings, the same object as in `warden.json`
@@ -1524,7 +1679,7 @@ Every replica renews a heartbeat lease every 10 seconds, and the list is read fr
 {
   "id": "joels-mbp-dbad413f",
   "hostname": "joels-mbp",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "self": true,
   "alive": true,
   "draining": false,

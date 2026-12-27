@@ -21,7 +21,26 @@ namespace PepperX.Core
         /// <summary>
         /// Product version.
         /// </summary>
-        public const string ProductVersion = "0.6.0";
+        public const string ProductVersion = "0.7.0";
+
+        /// <summary>
+        /// The capability a controller reports in its heartbeat when it reads every content form (inline content and piece
+        /// lists, archive/FILE_PROTOCOLS_PLAN.md FP1.7). Multi-piece and inline content is written only once every live controller
+        /// reports it.
+        /// </summary>
+        public const string CapabilityContentForms = "content-forms-1";
+
+        /// <summary>
+        /// The cluster feature recorded (once, for good) when every live controller and storage node understands content
+        /// forms (FP1.7).
+        /// </summary>
+        public const string FeatureContentForms = "content-forms";
+
+        /// <summary>
+        /// The longest symbolic link target, in bytes, that a restore reads back to mark a restored link (PATH_MAX, 4096): a link
+        /// is a string whose content is its target (archive/FILE_PROTOCOLS_PLAN.md FP4.6).
+        /// </summary>
+        public const int MaxSymlinkTargetBytes = 4096;
 
         #endregion
 
@@ -46,6 +65,11 @@ namespace PepperX.Core
         /// Identifier prefix for read leases.
         /// </summary>
         public const string LeaseIdPrefix = "lse_";
+
+        /// <summary>
+        /// Prefix of an open handle a file protocol host records (archive/FILE_PROTOCOLS_PLAN.md F26).
+        /// </summary>
+        public const string HandleIdPrefix = "hdl_";
 
         /// <summary>
         /// Identifier prefix for request history entries.
@@ -73,6 +97,11 @@ namespace PepperX.Core
         public const string SubscriptionIdPrefix = "sub_";
 
         /// <summary>
+        /// NFS export identifier prefix (FP7.2).
+        /// </summary>
+        public const string NfsExportIdPrefix = "nfx_";
+
+        /// <summary>
         /// Backup identifier prefix.
         /// </summary>
         public const string BackupIdPrefix = "bkp_";
@@ -98,6 +127,11 @@ namespace PepperX.Core
         public const string StorageJobIdPrefix = "job_";
 
         /// <summary>
+        /// Job schedule identifier prefix (archive/FILE_PROTOCOLS_PLAN.md F27).
+        /// </summary>
+        public const string JobScheduleIdPrefix = "jsc_";
+
+        /// <summary>
         /// Rebalance plan identifier prefix.
         /// </summary>
         public const string RebalancePlanIdPrefix = "rbp_";
@@ -106,6 +140,11 @@ namespace PepperX.Core
         /// Rebalance move identifier prefix.
         /// </summary>
         public const string RebalanceMoveIdPrefix = "rbm_";
+
+        /// <summary>
+        /// Prefix for SMB share identifiers (archive/FILE_PROTOCOLS_PLAN.md FP8).
+        /// </summary>
+        public const string SmbShareIdPrefix = "shr_";
 
         /// <summary>
         /// Identifier of the protection policy that exists from the start.
@@ -175,6 +214,63 @@ namespace PepperX.Core
         /// Response header carrying the extent identifier.
         /// </summary>
         public const string ExtentIdHeader = "x-pepperx-extent-id";
+
+        /// <summary>
+        /// Response header carrying the object ID (archive/FILE_PROTOCOLS_PLAN.md FP1.6, design/files/DX.md).
+        /// </summary>
+        public const string ObjectIdHeader = "x-pepperx-object-id";
+
+        /// <summary>
+        /// Request and response header carrying the object's permission bits, four octal digits (FP1.6).
+        /// </summary>
+        public const string FileModeHeader = "x-pepperx-file-mode";
+
+        /// <summary>
+        /// Request and response header carrying the object's owner (FP1.6).
+        /// </summary>
+        public const string FileUidHeader = "x-pepperx-file-uid";
+
+        /// <summary>
+        /// Request and response header carrying the object's group (FP1.6).
+        /// </summary>
+        public const string FileGidHeader = "x-pepperx-file-gid";
+
+        /// <summary>
+        /// Request and response header carrying the object's modification time, ISO 8601 UTC (FP1.6).
+        /// </summary>
+        public const string FileMtimeHeader = "x-pepperx-file-mtime";
+
+        /// <summary>
+        /// Response header carrying the object's change counter (FP1.6).
+        /// </summary>
+        public const string ChangeCounterHeader = "x-pepperx-change-counter";
+
+        /// <summary>
+        /// Response header of a filesystem range read: <c>true</c> when the read reached the end of the file (FP6).
+        /// </summary>
+        public const string FileEofHeader = "x-pepperx-eof";
+
+        /// <summary>
+        /// Request header of the filesystem routes that read, write, remove, and rename: the client whose own opens do not refuse
+        /// the request with <c>ShareModeConflict</c>, or <see cref="FileClientEnforced"/> (FP6.7).
+        /// </summary>
+        public const string FileClientHeader = "x-pepperx-fs-client";
+
+        /// <summary>
+        /// Request header with the token of an instance of a server outside the cluster (<c>/v1.0/fs/state/instances</c>, FP9.8).
+        /// </summary>
+        public const string FileStateTokenHeader = "x-pepperx-state-token";
+
+        /// <summary>
+        /// Value of <see cref="FileClientHeader"/> from a caller that checks share modes itself when it opens files, as Warden's
+        /// file protocol servers do.
+        /// </summary>
+        public const string FileClientEnforced = "*";
+
+        /// <summary>
+        /// Response header of a filesystem range read and write: the controller's write verifier (FP6).
+        /// </summary>
+        public const string WriteVerifierHeader = "x-pepperx-write-verifier";
 
         /// <summary>
         /// Response header carrying the payload SHA-256 (hex).

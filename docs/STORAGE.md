@@ -26,6 +26,7 @@ holds the metadata, the members of structured values, and the record of where ev
 - [Threat model](#threat-model)
 - [Rotating the cluster key](#rotating-the-cluster-key)
 - [Performance checks](#performance-checks)
+- [Object content and manifests](#object-content-and-manifests)
 - [Settings](#settings)
 - [Converting data of earlier versions](#converting-data-of-earlier-versions)
 - [See also](#see-also)
@@ -338,6 +339,10 @@ curl 'http://127.0.0.1:8000/v1.0/admin/storage/health'
 All data is readable. 36 extents can lose no more shards. 1 of 4 storage nodes is down, and 38 extents are missing a shard.
 Repair starts at 2026-12-19T15:14:05Z.
 ```
+
+One controller counts for the cluster, as a `StorageHealth` job, and the others read its answer. It is kept for
+`Storage.Distributed.StorageNodeHealthIntervalSeconds`, or longer on a large cluster, where counting is expensive; `ComputedUtc` says how
+old it is.
 
 | `Status` | Meaning | What to do |
 |---|---|---|
@@ -679,6 +684,260 @@ The target for the slowest 1% of small writes is still missed on Linux: the old 
 
 ---
 
+## Object content and manifests
+
+An object's content takes one of three forms. Every object written by a whole-object write (REST, S3, RESP) is one extent, exactly as
+in 0.6.0. A range write or a resize (the file protocols' writes) makes a **piece list**: the object's bytes are ranges of immutable data
+extents (state `Piece`), and ranges no piece covers read as zeros. Content up to `Files.InlineMaxBytes`, where the writer allows it, is
+**inline** in the object's row; no protocol asks for that in this version, so new content is in extents. Reads through every protocol return the same bytes whatever the form. A data extent is held by every
+version whose piece list names it (and by snapshots of them); the database refuses to remove an extent something references, and the
+`extent-cleanup` schedule reclaims a data extent once nothing does. Content that a write replaced also stays while the manifest record
+of the new content is queued (see below), so a rebuild finds one of the two. This includes a file that was replaced by
+renaming another file over it ([how it works](MULTIPROTOCOL_STORAGE_LAYOUT.md#85-manifest-records-and-a-rebuild)).
+
+A database row is not enough to rebuild a piece list or inline content from the storage nodes, so every change to either, and every
+attribute change, queues a **manifest record** in the same transaction. Each controller writes queued records to the storage nodes in
+segments (system extents of kind `ObjectManifest`, kept under the container's protection policy), at most
+`Storage.StructuredSnapshotDelaySeconds` after the change. A write is answered before that, unless its writer asks to wait for the
+record, as every write of inline content would. That record is written after the database commit, which is safe: it is queued in the commit's own transaction, so it is already as durable
+as the row, and a record written before the commit could describe a version whose commit then failed. The wait covers a record another
+controller is writing, up to `Storage.Distributed.WriteTimeoutMs`. If the record cannot be written in that time the write is still
+committed and readable, and the answer is `503 StorageUnavailable` with `"Committed": true`, the object ID, and the change counter in
+the error's `Context`: the record is written in the background, and a client must not repeat a write that is not idempotent. After
+`Files.ManifestCheckpointEvery` segments a container gets a checkpoint segment with its whole state, and earlier segments are deleted. A
+rebuild (`POST /v1.0/admin/rehydrate`) reads the segments after the extent headers and restores piece lists, inline content, attribute
+changes, and object IDs; for each object the newer of the record and the header (by change counter) wins. The report counts
+`ManifestSegmentsRead`, `ManifestVersionsRestored`, `ManifestRenamesApplied`, `HardLinksRestored`, and `ObjectIdsRepaired`, and for
+[container snapshots](SNAPSHOTS.md#rebuilding-from-storage) `SnapshotsRestored`, `SnapshotObjectsMissing`, and `SnapshotObjectsAdded`. A `Repair` over a live database also reads the records
+still waiting in the queue, which are newer than every segment, so a delete that is committed but not yet in a segment is not undone.
+
+Renames are recorded too. Whenever a current file row takes another key in its container (a namespace rename or move, a RESP
+`RENAME`, or a [rename job](#folder-renames-and-rename-jobs) rewriting the keys under a moved folder), the database queues a manifest
+record of kind `Rename` with the object ID, the version row, and its new key, one per object and transaction. A rebuild gives each
+object the key of its last rename record (found by the version row, after object IDs are made unique, and only while that row is still
+the object's current one) and counts it in `ManifestRenamesApplied`; an object whose last recorded key another object already holds keeps its
+key, and the report lists it under `Drift`. A `Verify` pass changes nothing and lists the renames it would apply.
+
+**Hard links.** Whenever the names of a file that has, or had, more than one change (a link, a removed name, a rename of one name, a
+[rename job](#folder-renames-and-rename-jobs) that moves one with its folder), the database queues a manifest record of kind `Links`
+with every name of the file, and a checkpoint has one for each such file. A rebuild gives a file it restores exactly the names of its
+last `Links` record and counts the names it adds to the first in `HardLinksRestored`. A name that another object holds stays with that
+object and is listed under `Drift`. A file the database already has keeps the names the database gives it: names the manifests have
+beyond those are listed under `Drift`, and nothing changes. For that reason, if a `Rebuild` into an empty database is interrupted,
+start it again with an empty database.
+
+**What older manifests restore.** Extent headers, and manifests written before migration 43 (0.7.0), name one key of an object. A
+rebuild from them brings a hard-linked file back under one name; the file is listed under `Drift` when a record says that it had more.
+Migration 43 queues a `Links` record for every hard-linked file there is, so the names are in the segments
+`Storage.StructuredSnapshotDelaySeconds` after the upgrade at the latest. An object that takes another key is also in every later
+checkpoint with that key; before migration 43 a checkpoint could drop the rename of a file stored whole, and a rebuild then restored it
+under its old key. A rename recorded before migration 43 of a value that a backup restore had put back in place does not name the file
+the value shares, so a rebuild gives that value its old key until it is renamed again or its attributes change.
+
+Inline and multi-piece content is written only once every live controller and storage node runs a version that reads it (see the
+upgrade note in the changelog); until then such a write is `409 ClusterUpgradeRequired`.
+
+### File data path
+
+The file protocols (NFS and SMB, from FP4 and FP8) read and write byte ranges of an object named by its object ID, through one file
+data service per controller. A read maps the range to pieces; holes read as zeros. A write's bytes become one new data extent, cut into
+pieces at multiples of the container's piece size (each with its CRC-32C), and a commit replaces the object's piece list, size, times,
+and change counter in one transaction. Untouched ranges keep pointing at the extents they were in, so a 4 KiB write into a 5 GiB file
+writes 4 KiB.
+
+**Write-back buffer.** An unstable write (NFS `UNSTABLE`, SMB without write-through) waits in the controller's write-back buffer, keyed
+by object ID and offset; overlapping buffered writes replace each other in memory. The buffer is flushed for an object on NFS `COMMIT`,
+a `FILE_SYNC` or `DATA_SYNC` write, SMB `FLUSH`, write-through, or close (each waits for the commit before it answers), and on its own
+when its oldest dirty byte is older than `Files.WriteBackMaxAgeMs` or the buffer is over `Files.WriteBackMaxBytes` (a write then first
+flushes the objects with the oldest dirty bytes, which slows writers until the buffer drains; when it cannot, the write is refused
+with `503 WriteBufferFull`, counted by `pepperx.files.writes_refused`). Every flush is one commit, so a write
+becomes visible to S3, REST, and RESP at the latest at a commit or close, and earlier when age or pressure flushes it. A read on the
+controller that holds buffered writes sees them; every other controller and every object protocol sees committed content only.
+
+**What a crash can lose.** Committed data is in the database and on the storage nodes before `COMMIT`, `FLUSH`, or close answers. A
+controller crash loses its buffered writes: an NFS client sees a new write verifier and resends them, as NFS is designed to do; an SMB
+client does not resend, so up to `Files.WriteBackMaxAgeMs` of acknowledged SMB writes without write-through can be lost, as with Windows
+Server's cache (F22). The file data service can commit every write before answering (`WriteThroughAlways`); SMB has a
+[setting for it on each share](SMB.md#durability).
+
+**Size and holes.** Setting a smaller size drops the pieces past it and trims the last one (buffered writes past it are dropped
+too); a larger size adds a hole that reads as zeros, never old bytes. PepperX does not reserve storage ahead of
+writes, so a later write can still fail for lack of space. Clients cannot punch a hole into existing data or ask where the holes are:
+NFSv4.2 `DEALLOCATE`, `ALLOCATE`, and `SEEK` are answered `NFS4ERR_NOTSUPP`, and SMB `FSCTL_SET_ZERO_DATA` is refused. The file data
+service has these operations, but no protocol calls them yet.
+
+**Compaction.** Small range writes leave an object with many small pieces. Each controller's compactor queues an object when a
+range commit leaves it as a piece list, waits until nothing has written it for `Files.WriteBackMaxAgeMs`, then rewrites each window of
+the piece size that has more pieces than runs of data and whose pieces average under 1 MiB: it reads the window's bytes, writes them
+as new pieces of one new data extent (holes stay holes), and commits the new piece list. The commit keeps the version, entity tag,
+digests, times, attributes, and content; only the change counter moves, so manifest records of the object never tie. It applies only
+while the row it read is still current, so a concurrent write always wins and the object is queued again. A reader that opened the old
+piece list keeps reading it; its extents are reclaimed with the old row like any replaced version. Rewrites are paced to
+`Files.CompactionMaxBytesPerSecond` per controller (64 MiB at most per commit); 0 turns compaction off. Each compaction is a
+`Compaction` job. The queue is in memory, so the hourly `compaction-scan` schedule finds files whose controller stopped before it
+compacted them.
+
+**RESP and S3 on piece lists.** RESP `APPEND` and `SETRANGE` on a string larger than `Files.InlineMaxBytes` write only the new
+bytes, as a range commit: the rest of the value keeps its pieces. They take the data-type engine's path (which rewrites the value)
+inside `MULTI` and scripts, for keys with an expiry or a metadata object, for small strings, and while an older node cannot read piece
+lists. In Durable mode an S3 multipart part is written once, as a data extent with a CRC-32C per piece, and completion commits the
+parts' pieces in order as the object's piece list, keeping the S3 multipart entity tag; nothing is copied. When the object gets a
+full-object checksum over its bytes (the node's default checksum, or a `FULL_OBJECT` checksum type), completion reads the parts once to
+compute it. A part copied with `UploadPartCopy`, a part uploaded before 0.7.0, and every part in Memory mode is a staged blob, and an
+upload with any such part is assembled by copying, as before.
+
+**Server-side copy.** SMB copychunk within a container commits pieces that name the source
+range's data extents (an object stored as one extent is referenced as one piece); holes in the source range stay holes, and nothing is
+copied except an inline source's few bytes. Both objects' buffered writes are committed first. NFSv4.2 `COPY` and `CLONE` are answered
+`NFS4ERR_NOTSUPP`, and the Linux client then copies by reading and writing. S3 `CopyObject` within a bucket does the same when no checksum has to be computed
+over the copied bytes and the source has an MD5: the copy keeps the source's MD5 and SHA-256, so its ETag is what a byte copy would
+report. A referenced extent stays until no version of any object names it. Container clones (F23) remain full copies.
+
+**Versions and write sessions.** In a versioned container one save adds one version (F16), not one per flush. A write session
+starts with an object's first commit on a controller; its later commits replace the version the first one made (the replaced row is
+reclaimed like any replaced version). It ends when the last NFSv4 open or SMB handle on the object closes (close commits first), or,
+with no handle open (NFSv3), after `Files.WriteBackMaxAgeMs` without a write or commit. A commit by another writer in between ends
+the session's claim on that version, so the next commit adds a new one. Compaction never adds a version. In a container without
+versions every commit replaces the object, as always.
+
+**Costs.** Sequential small writes that reach the buffer unstable are coalesced and written once: 1 GiB in 4 KiB writes with
+`COMMIT` at the end or every 1 MiB writes 1 GiB of extents and compaction finds nothing to do. A client that makes every 4 KiB write
+`FILE_SYNC` (or SMB write-through) commits one 4 KiB piece per write, and compaction later rewrites those bytes once, so it writes
+about twice its bytes. Each commit also rewrites the object's whole piece list in the database, so many small commits to one large
+object cost more per commit as its piece list grows, until compaction merges it.
+
+**Write verifier.** Each controller has its own write verifier, 8 bytes derived from its node ID and its boot instance ID (made once
+per process start). Every write and commit answer carries it. It stays the same while the controller runs and changes when it
+restarts, so an NFS client that sees a new verifier resends the writes it has not seen committed.
+
+**Two controllers, one object.** Their buffers are independent. Commits of one object serialize on its key lock, and each lays its
+ranges over the piece list committed before it, so where two controllers wrote the same range the later commit wins and no
+acknowledged byte of either is lost elsewhere.
+
+### Files settings
+
+| Setting | Default | Range | Live | Variable |
+|---|---|---|:---:|---|
+| `Files.PieceBytes` | 4194304 | 1048576 to 67108864; a container's `PieceBytes` overrides it | yes | `PEPPERX_FILES_PIECE_BYTES` |
+| `Files.InlineMaxBytes` | 4096 | 0 to 65536 | yes | `PEPPERX_FILES_INLINE_MAX_BYTES` |
+| `Files.ManifestCheckpointEvery` | 64 | 1 to 4096 segments | yes | `PEPPERX_FILES_MANIFEST_CHECKPOINT_EVERY` |
+| `Files.DefaultFileMode` | 420 (0644) | 0 to 4095 | yes | `PEPPERX_FILES_DEFAULT_FILE_MODE` |
+| `Files.DefaultDirectoryMode` | 493 (0755) | 0 to 4095 | yes | `PEPPERX_FILES_DEFAULT_DIRECTORY_MODE` |
+| `Files.DefaultUid`, `Files.DefaultGid` | 0 | 0 to 4294967294 | yes | `PEPPERX_FILES_DEFAULT_UID`, `PEPPERX_FILES_DEFAULT_GID` |
+| `Files.FeatureCheckIntervalSeconds` | 30 | 1 to 3600 | yes | `PEPPERX_FILES_FEATURE_CHECK_INTERVAL_SECONDS` |
+| `Files.EntryCacheEntries` | 100000 | 0 to 10000000 (0 turns the per-node entry cache off) | yes | `PEPPERX_FILES_ENTRY_CACHE_ENTRIES` |
+| `Files.WriteBackMaxBytes` | 268435456 (256 MiB) | 16777216 to 17179869184 | yes | `PEPPERX_FILES_WRITE_BACK_MAX_BYTES` |
+| `Files.WriteBackMaxAgeMs` | 5000 | 100 to 60000 | yes | `PEPPERX_FILES_WRITE_BACK_MAX_AGE_MS` |
+| `Files.CompactionMaxBytesPerSecond` | 67108864 (64 MiB/s) | 0 (off) to 4294967296 | yes | `PEPPERX_FILES_COMPACTION_MAX_BYTES_PER_SECOND` |
+| `Files.LockLeaseSeconds` | 90 | 15 to 600 | yes, for instances registered after the change | `PEPPERX_FILES_LOCK_LEASE_SECONDS` |
+| `Files.RecallTimeoutSeconds` | 15 | 1 to 90; how long a change waits for a client to give up its SMB oplock or lease, or its NFS delegation, before it is revoked ([SMB.md](SMB.md#what-breaks-a-clients-cache), [NFS.md](NFS.md#delegations)) | yes; between SMB clients when the SMB server starts again | `PEPPERX_FILES_RECALL_TIMEOUT_SECONDS` |
+| `Files.DeferredDeleteIntervalSeconds` | 10 | 1 to 3600; how long a `DeferredDelete` job waits before it looks at a still-open object again | yes, at the job's next look | `PEPPERX_FILES_DEFERRED_DELETE_INTERVAL_SECONDS` |
+| `Files.DeferredDeleteBatchSize` | 100 | 1 to 10000 objects per batch of an on-demand reaper pass | yes | `PEPPERX_FILES_DEFERRED_DELETE_BATCH_SIZE` |
+| `Files.DeferredDeleteWorkers` | 1 | 0 to 16 `DeferredDelete` job workers on this controller (0 runs none here) | no, restart | `PEPPERX_FILES_DEFERRED_DELETE_WORKERS` |
+| `Nfs.GracePeriodSeconds` | 90 | 15 to 600 | yes | `PEPPERX_NFS_GRACE_PERIOD_SECONDS` |
+| `Files.MaxLinkCount` | 65000 | 2 to 4294967294 names (hard links) per file; one more is `409 TooManyLinks`, also for links made at the same moment | yes | `PEPPERX_FILES_MAX_LINK_COUNT` |
+| `Files.MaxSymlinkDepth` | 40 | 1 to 255 links one path may pass through | yes | `PEPPERX_FILES_MAX_SYMLINK_DEPTH` |
+| `Files.RenameBatchKeys` | 1000 | 10 to 100000 names per batch of a folder rename job | yes | `PEPPERX_FILES_RENAME_BATCH_KEYS` |
+| `Files.RenameWorkers` | 2 | 0 to 16 rename jobs run at once on this controller (0 runs none here) | no, restart | `PEPPERX_FILES_RENAME_WORKERS` |
+
+`PUT /v1.0/admin/settings` takes them without the dot: `FilesPieceBytes`, `FilesDefaultFileMode`. The two modes are decimal numbers here and in
+the settings file (420 is octal 0644), while a file's own `Mode` is an octal string (`"0644"`).
+
+The job framework's own settings (`Jobs.LeaseSeconds`, `Jobs.MaxAttempts`, the backoff, the retention, and the scheduler) are in
+[JOBS.md](JOBS.md#settings).
+
+### File protocol state
+
+The state NFS and SMB clients build up on a controller (byte-range locks, opens and their share reservations, NFS client records, NFS
+delegations, SMB oplocks and file and directory leases, SMB delete-pending flags) is kept for the whole cluster. In Durable mode it is in
+PostgreSQL (`fs_state_instances`, `fs_clients`, `fs_opens`, `fs_share_reservations`, `fs_locks`, `fs_lock_owners`, `fs_caching_grants`,
+`fs_smb_files`, `fs_break_requests`, `fs_grace`, `fs_reclaims`), so a client that moves to another controller, or two clients on two
+controllers, see the same locks and share modes. Every row names the object it is about (container and object ID), the controller that
+wrote it, and the protocol server instance that owns it. In Memory mode the state is in process memory and goes with the process.
+
+Each controller holds a lease for its protocol server instances and renews it every third of `Files.LockLeaseSeconds`. When a
+controller stops renewing (it died, or lost the database):
+
+- **SMB**: its opens, locks, oplocks, and leases stop counting as soon as its lease lapses, and the `cluster-cleanup` schedule removes them. A controller
+  whose lease lapsed is fenced: it must register again, with no state, before it can record anything.
+- **NFS**: its state is held, still conflicting, until the next `cluster-cleanup` pass. That pass turns it into reclaim records and starts
+  a grace period of `Nfs.GracePeriodSeconds`, during which the clients that held it may reclaim it through any controller, and
+  conflicting I/O from other clients is refused. When the grace period ends a later pass ends it and the records go. A dead controller's
+  NFS state is therefore released after the lock lease plus the grace period (plus at most one `Cluster.JanitorIntervalSeconds`).
+
+An NFS client whose own lease ends stops conflicting at once, and `cluster-cleanup` removes its state.
+
+### Unlink while open
+
+Removing the last name of a file that a client holds open (NFS `REMOVE` or a rename over it, SMB delete-on-close, or an S3, REST,
+WebSocket, or MCP delete of the key) removes the name at once on every protocol: the key no longer reads, lists, or matches a search,
+RESP `EXISTS`, `GET`, `SCAN`, `KEYS`, and `RANDOMKEY` do not see it, and the name can be created again at once as a new object. The
+content stays, keyed by the object ID, so reads and writes through the open handle keep working. It is freed when the last handle
+closes, or when the controller that holds the handle stops renewing its lease (`Files.LockLeaseSeconds`).
+
+- **Where it is kept.** In Durable mode the object's version row moves to the `Unlinked` state (no key-based reader selects it) and a
+  row in `fs_deferred_deletes` (migration 30) records the object ID, container, last name, size, and time. Any `fs_opens` row for the
+  object, of any protocol, holds it. Deleting a container frees its unlinked objects whatever handles remain. In Memory mode the object
+  is held in process memory, counts against the memory limit, and any open file over NFS or SMB, or handle of the filesystem API, holds it.
+- **Freeing.** A close frees its object at once when it was the last handle. Otherwise each unlinked object is a `DeferredDelete`
+  job ([JOBS.md](JOBS.md)), created with it and scoped to its container and object ID. A worker on any controller
+  (`Files.DeferredDeleteWorkers` per controller) frees it as soon as no live handle holds it, and otherwise looks again every
+  `Files.DeferredDeleteIntervalSeconds`. The job completes when the object is freed, whatever frees it: the last close, the job, or the
+  container's delete. Each controller's `files.handle-lease` liveness loop renews its handle lease every third of the lock lease and
+  removes the handles of controllers whose lease lapsed. Freed content goes through the ordinary delete path: its extents are
+  reclaimed and its shards released as for any delete.
+- **Versioned containers** do not defer: a delete is the ordinary versioned delete (a delete marker, the content kept as a noncurrent
+  version), so the content stays reachable by version ID, and the open handle's object ID no longer reads or writes (`ObjectNotFound`).
+- **Not deferred.** RESP `DEL`, `UNLINK`, `FLUSHDB`, and key expiry remove the key the way they always did, open or not.
+- **Telemetry.** `pepperx.files.deferred_deletes` (objects unlinked while open), `pepperx.files.deferred_freed` and
+  `pepperx.files.deferred_freed_bytes` (tagged `pepperx.reason` `close`, `reaper`, or `container`; `reaper` is a `DeferredDelete`
+  job or an on-demand pass), the gauge `pepperx.files.deferred_pending` (unlinked objects not yet freed, cluster-wide, as of the last
+  handle lease renewal), and the job metrics of the `DeferredDelete` kind.
+
+### Folder renames and rename jobs
+
+Renaming a folder is quick however much is under it. The folder's entry moves in the rename's transaction, and from the moment that
+transaction commits every protocol sees the new names: the old path is gone, the new one lists everything, and nothing in between is
+visible. The moved object's own rows (a file, a link, a structured value, or an explicit folder's key) take their new key in the same
+transaction. What stays behind is bookkeeping. Each object row also stores its full key (`extents.object_key`), and the keys of
+everything under the folder still carry the old prefix. A rename of a folder with children therefore records a **rename job** in the
+same transaction, and the job rewrites those stored keys in the background. A rename job is a `Rename` job of the
+[job framework](JOBS.md): a row of `storage_jobs` with the folder's object ID as its purpose key, its prefixes in its payload, and its
+cursor in `cursor_key`.
+
+Every controller runs `Files.RenameWorkers` workers (default 2). A worker claims the oldest due job with a lease of
+`Jobs.LeaseSeconds` (default 30), then walks the names under the folder in byte order relative to the folder,
+`Files.RenameBatchKeys` names at a time (default 1000). Each batch is one transaction that checks the claim's lease epoch, rewrites the
+stored keys of those names, their versions, and their delete markers, commits the job's cursor, and renews the lease. A controller
+that restarts takes its jobs back at once; one that stops for good stops renewing, and after the lease any controller takes the job
+over from the last committed batch under a new epoch, so a job always finishes and a stale worker's late batch changes nothing. A
+folder that moves again while its job is open restarts that job with its newest prefixes (`Moves` counts the moves). A batch that
+fails is tried again after the framework's backoff; after `Jobs.MaxAttempts` failures in a row (default 10) the job is `Failed`, keeps
+its cursor, and waits for `POST /v1.0/admin/jobs/{id}/retry`. A rename job cannot be cancelled. A completed job stays listed for
+`Jobs.RetentionHours` (default 168).
+
+Readers do not wait for jobs, and most of them never notice one. Point operations (GET, HEAD, PUT, DELETE, attribute changes, and
+namespace operations on every protocol) resolve a name through the entry tree and never read a stored key, so a rename job costs them
+nothing. Readers that select rows by stored key range are the exception: listings that do not walk the tree, version listings, `KEYS`
+and `RANDOMKEY`, search index refreshes, and backups. (`SCAN` walks entries, so it needs nothing.) Each of them first brings the range
+up to date. When the container has
+no open move this costs one probe of an empty index. When an old or new prefix of an open job meets the range, the reader runs that
+container's open jobs itself, 5000 names a batch, until they are done, and then reads. A listing that arrives right after a rename of a
+large folder can therefore take as long as the rewrite. Snapshot capture, expiry sweeps, and time series label queries do not wait:
+while a container has an open job they map each stored key through the entry tree to the name it has now.
+
+The container's old prefixes are kept in `fs_rename_prefixes` until none of its jobs is open (a `Failed` job counts as open), so a
+stored key under an old prefix is recognized as possibly stale for exactly as long as it can be. Memory mode renames synchronously and
+has no jobs.
+
+`GET /v1.0/admin/jobs?kind=Rename` lists rename jobs, `GET /v1.0/admin/jobs/summary` gives the counts and the lag of every kind, and
+the node dashboard's Jobs page shows both ([JOBS.md](JOBS.md), [REST_API.md](REST_API.md#jobs)). The job metrics tagged
+`pepperx_kind="Rename"` cover rename jobs: `pepperx_jobs_pending` (open jobs), `pepperx_jobs_failed` (waiting for a retry),
+`pepperx_jobs_lag` (how far stored keys lag behind names), `pepperx_jobs_units` (names visited), and `pepperx_jobs_steps` by outcome
+(`busy` is a batch that met a folder being changed and runs again shortly; `lost` is a job another controller holds now). A lag that
+grows while no batch completes means no controller runs workers (`Files.RenameWorkers` 0 everywhere) or every batch fails; the job's
+`Error` says why.
+
 ## Settings
 
 Controllers read `Storage.Distributed` from `pepperx.json`, and the variables override the file. Variables with a number must have a valid one: a bad value stops the process. The
@@ -753,6 +1012,7 @@ stopped, and the old files stay until you delete them. [OPERATIONS.md](OPERATION
 ## See also
 
 - [REST_API.md](REST_API.md#storage): every storage route of a controller
+- [MULTIPROTOCOL_STORAGE_LAYOUT.md](MULTIPROTOCOL_STORAGE_LAYOUT.md): what each protocol's writes and reads do to rows and files, step by step
 - [STORAGE_NODE_API.md](STORAGE_NODE_API.md): the internal API of a storage node
 - [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md): controllers behind a load balancer
 - [TELEMETRY.md](TELEMETRY.md): metrics, dashboards, and alerts

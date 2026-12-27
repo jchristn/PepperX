@@ -386,6 +386,333 @@ namespace PepperX.Core.Requests
         public int? SnapshotsStaleJobSeconds { get; set; } = null;
 
         /// <summary>
+        /// <c>Files.PieceBytes</c>: 1048576 to 67108864. Live (containers created afterwards).
+        /// </summary>
+        public int? FilesPieceBytes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.InlineMaxBytes</c>: 0 to 65536. Live (content committed afterwards).
+        /// </summary>
+        public int? FilesInlineMaxBytes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.ManifestCheckpointEvery</c>: 1 to 4096. Live.
+        /// </summary>
+        public int? FilesManifestCheckpointEvery { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.DefaultFileMode</c>: permission bits 0 to 4095 (octal 07777). Live (objects written afterwards).
+        /// </summary>
+        public int? FilesDefaultFileMode { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.DefaultDirectoryMode</c>: permission bits 0 to 4095 (octal 07777). Live (directories created afterwards).
+        /// </summary>
+        public int? FilesDefaultDirectoryMode { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.DefaultUid</c>: 0 to 4294967294. Live (objects written afterwards).
+        /// </summary>
+        public long? FilesDefaultUid { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.DefaultGid</c>: 0 to 4294967294. Live (objects written afterwards).
+        /// </summary>
+        public long? FilesDefaultGid { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.FeatureCheckIntervalSeconds</c>: 1 to 3600. Live.
+        /// </summary>
+        public int? FilesFeatureCheckIntervalSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.EntryCacheEntries</c>: 0 to 10,000,000. Live.
+        /// </summary>
+        public int? FilesEntryCacheEntries { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.WriteBackMaxBytes</c>: 16777216 to 17179869184. Live.
+        /// </summary>
+        public long? FilesWriteBackMaxBytes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.WriteBackMaxAgeMs</c>: 100 to 60000. Live.
+        /// </summary>
+        public int? FilesWriteBackMaxAgeMs { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.CompactionMaxBytesPerSecond</c>: 0 (off) to 4294967296. Live.
+        /// </summary>
+        public long? FilesCompactionMaxBytesPerSecond { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.LockLeaseSeconds</c>: 15 to 600. Live (renewals afterwards).
+        /// </summary>
+        public int? FilesLockLeaseSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.RecallTimeoutSeconds</c>: 1 to 90. Live.
+        /// </summary>
+        public int? FilesRecallTimeoutSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.RenameBatchKeys</c>: 10 to 100000. Live (the next batch).
+        /// </summary>
+        public int? FilesRenameBatchKeys { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.RenameWorkers</c>: 0 to 16. Restart.
+        /// </summary>
+        public int? FilesRenameWorkers { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.DeferredDeleteIntervalSeconds</c>: 1 to 3600. Live (next reaper pass).
+        /// </summary>
+        public int? FilesDeferredDeleteIntervalSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.DeferredDeleteBatchSize</c>: 1 to 10000. Live.
+        /// </summary>
+        public int? FilesDeferredDeleteBatchSize { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.MaxSymlinkDepth</c>: 1 to 255. Live.
+        /// </summary>
+        public int? FilesMaxSymlinkDepth { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.MaxLinkCount</c>: 2 to 4294967294. Live.
+        /// </summary>
+        public long? FilesMaxLinkCount { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.DeferredDeleteWorkers</c>: 0 to 16. Restart.
+        /// </summary>
+        public int? FilesDeferredDeleteWorkers { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.LeaseSeconds</c>: 5 to 600. Live.
+        /// </summary>
+        public int? JobsLeaseSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.PollMs</c>: 100 to 60000. Live.
+        /// </summary>
+        public int? JobsPollMs { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.MaxAttempts</c>: 1 to 100. Live.
+        /// </summary>
+        public int? JobsMaxAttempts { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.BackoffBaseSeconds</c>: 1 to 3600. Live.
+        /// </summary>
+        public int? JobsBackoffBaseSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.BackoffMaxSeconds</c>: 1 to 86400. Live.
+        /// </summary>
+        public int? JobsBackoffMaxSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.RetentionHours</c>: 1 to 8760. Live.
+        /// </summary>
+        public int? JobsRetentionHours { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.SchedulerIntervalMs</c>: 250 to 60000. Live.
+        /// </summary>
+        public int? JobsSchedulerIntervalMs { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.SummaryIntervalSeconds</c>: 1 to 3600. Live.
+        /// </summary>
+        public int? JobsSummaryIntervalSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.GracePeriodSeconds</c>: 15 to 600. Live (grace periods begun afterwards).
+        /// </summary>
+        public int? NfsGracePeriodSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.SnapshotDirectory</c>. Live.
+        /// </summary>
+        public bool? NfsSnapshotDirectory { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.EnforceModeBits</c>: check POSIX mode bits for file protocol requests. Live.
+        /// </summary>
+        public bool? FilesEnforceModeBits { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.Enabled</c>: start the NFS listeners. Restart.
+        /// </summary>
+        public bool? NfsEnabled { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.Hostname</c>: the address the NFS listeners bind. <c>*</c> (or an empty string) for every IPv4 address, an IP
+        /// address, or a host name. Restart.
+        /// </summary>
+        public string? NfsHostname { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.Port</c>: 1 to 65535. Restart.
+        /// </summary>
+        public int? NfsPort { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.MountPort</c>: 1 to 65535. Restart.
+        /// </summary>
+        public int? NfsMountPort { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.LockManagerPort</c>: 1 to 65535. Restart.
+        /// </summary>
+        public int? NfsLockManagerPort { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.RpcBindPort</c>: 0 (off) to 65535. Restart.
+        /// </summary>
+        public int? NfsRpcBindPort { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.NsmPort</c>: 0 (a free port) to 65535. Restart.
+        /// </summary>
+        public int? NfsNsmPort { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.EnableNsmUdp</c>: hear over UDP that an NFSv3 client restarted. Such a message can be forged, and releases the
+        /// client's locks. Restart.
+        /// </summary>
+        public bool? NfsEnableNsmUdp { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.ServerHostnames</c>: host names and addresses that clients mount by. Live.
+        /// </summary>
+        public List<string>? NfsServerHostnames { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.EnableV3</c>. Restart.
+        /// </summary>
+        public bool? NfsEnableV3 { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.EnableV40</c>. Restart.
+        /// </summary>
+        public bool? NfsEnableV40 { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.EnableV41</c>. Restart.
+        /// </summary>
+        public bool? NfsEnableV41 { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.EnableV42</c>. Restart.
+        /// </summary>
+        public bool? NfsEnableV42 { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.Tls.PemCertificateFile</c>: a readable PEM file, or an empty string for none. Restart.
+        /// </summary>
+        public string? NfsTlsPemCertificateFile { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.Tls.PemPrivateKeyFile</c>: a readable PEM file, or an empty string for none. Restart.
+        /// </summary>
+        public string? NfsTlsPemPrivateKeyFile { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.Tls.Required</c>: needs a certificate. Restart.
+        /// </summary>
+        public bool? NfsTlsRequired { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.ProxyProtocol.Enabled</c>. Restart.
+        /// </summary>
+        public bool? NfsProxyProtocolEnabled { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.ProxyProtocol.TrustedProxies</c>: addresses or CIDR ranges allowed to send a PROXY header. Restart.
+        /// </summary>
+        public List<string>? NfsTrustedProxies { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.ProxyProtocol.HeaderTimeoutMs</c>: time a PROXY header may take to arrive, 100 to 60000 ms. Restart.
+        /// </summary>
+        public int? NfsProxyProtocolHeaderTimeoutMs { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.MaxConnections</c>: 1 to 65536. Restart.
+        /// </summary>
+        public int? NfsMaxConnections { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.MaxIoBytes</c>: 65536 to 4194304. Restart.
+        /// </summary>
+        public int? NfsMaxIoBytes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.Enabled</c>. Restart.
+        /// </summary>
+        public bool? SmbEnabled { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.Port</c>: 1 to 65535. Restart.
+        /// </summary>
+        public int? SmbPort { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.MinDialect</c>: 2.0.2, 2.1, 3.0, 3.0.2, or 3.1.1, at most <c>Smb.MaxDialect</c>. Restart.
+        /// </summary>
+        public string? SmbMinDialect { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.MaxDialect</c>: 2.0.2, 2.1, 3.0, 3.0.2, or 3.1.1, at least <c>Smb.MinDialect</c>. Restart.
+        /// </summary>
+        public string? SmbMaxDialect { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.ServerName</c>: 1 to 15 letters, digits, and '-'; an empty string clears it (the host name). Restart.
+        /// </summary>
+        public string? SmbServerName { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.AllowGuest</c>. Live (new connections).
+        /// </summary>
+        public bool? SmbAllowGuest { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.PreviousVersions</c>. Live.
+        /// </summary>
+        public bool? SmbPreviousVersions { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.GuestUid</c>: 0 to 4294967294. Live.
+        /// </summary>
+        public long? SmbGuestUid { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.GuestGid</c>: 0 to 4294967294. Live.
+        /// </summary>
+        public long? SmbGuestGid { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.MinAccountPasswordLength</c>: 8 to 128. Live.
+        /// </summary>
+        public int? SmbMinAccountPasswordLength { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.MaxConnections</c>: 1 to 1000000. Restart.
+        /// </summary>
+        public int? SmbMaxConnections { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.MaxCredits</c>: 1 to 65535. Live, for new connections.
+        /// </summary>
+        public int? SmbMaxCredits { get; set; } = null;
+
+        /// <summary>
         /// <c>Storage.Distributed.Seeds</c>: host names of the separate storage nodes. Live between two lists that are not empty; otherwise at the next start.
         /// </summary>
         public List<string>? DistributedSeeds { get; set; } = null;
@@ -588,6 +915,71 @@ namespace PepperX.Core.Requests
             if (SnapshotsCloneCopyBatchSize.HasValue) settings.Snapshots.CloneCopyBatchSize = SnapshotsCloneCopyBatchSize.Value;
             if (SnapshotsExclusiveBytesIntervalSeconds.HasValue) settings.Snapshots.ExclusiveBytesIntervalSeconds = SnapshotsExclusiveBytesIntervalSeconds.Value;
             if (SnapshotsStaleJobSeconds.HasValue) settings.Snapshots.StaleJobSeconds = SnapshotsStaleJobSeconds.Value;
+            if (FilesPieceBytes.HasValue) settings.Files.PieceBytes = FilesPieceBytes.Value;
+            if (FilesInlineMaxBytes.HasValue) settings.Files.InlineMaxBytes = FilesInlineMaxBytes.Value;
+            if (FilesManifestCheckpointEvery.HasValue) settings.Files.ManifestCheckpointEvery = FilesManifestCheckpointEvery.Value;
+            if (FilesDefaultFileMode.HasValue) settings.Files.DefaultFileMode = FilesDefaultFileMode.Value;
+            if (FilesDefaultDirectoryMode.HasValue) settings.Files.DefaultDirectoryMode = FilesDefaultDirectoryMode.Value;
+            if (FilesDefaultUid.HasValue) settings.Files.DefaultUid = FilesDefaultUid.Value;
+            if (FilesDefaultGid.HasValue) settings.Files.DefaultGid = FilesDefaultGid.Value;
+            if (FilesFeatureCheckIntervalSeconds.HasValue) settings.Files.FeatureCheckIntervalSeconds = FilesFeatureCheckIntervalSeconds.Value;
+            if (FilesEntryCacheEntries.HasValue) settings.Files.EntryCacheEntries = FilesEntryCacheEntries.Value;
+            if (FilesWriteBackMaxBytes.HasValue) settings.Files.WriteBackMaxBytes = FilesWriteBackMaxBytes.Value;
+            if (FilesWriteBackMaxAgeMs.HasValue) settings.Files.WriteBackMaxAgeMs = FilesWriteBackMaxAgeMs.Value;
+            if (FilesCompactionMaxBytesPerSecond.HasValue) settings.Files.CompactionMaxBytesPerSecond = FilesCompactionMaxBytesPerSecond.Value;
+            if (FilesLockLeaseSeconds.HasValue) settings.Files.LockLeaseSeconds = FilesLockLeaseSeconds.Value;
+            if (FilesRecallTimeoutSeconds.HasValue) settings.Files.RecallTimeoutSeconds = FilesRecallTimeoutSeconds.Value;
+            if (FilesRenameBatchKeys.HasValue) settings.Files.RenameBatchKeys = FilesRenameBatchKeys.Value;
+            if (FilesRenameWorkers.HasValue) settings.Files.RenameWorkers = FilesRenameWorkers.Value;
+            if (FilesDeferredDeleteIntervalSeconds.HasValue) settings.Files.DeferredDeleteIntervalSeconds = FilesDeferredDeleteIntervalSeconds.Value;
+            if (FilesDeferredDeleteBatchSize.HasValue) settings.Files.DeferredDeleteBatchSize = FilesDeferredDeleteBatchSize.Value;
+            if (FilesMaxSymlinkDepth.HasValue) settings.Files.MaxSymlinkDepth = FilesMaxSymlinkDepth.Value;
+            if (FilesMaxLinkCount.HasValue) settings.Files.MaxLinkCount = FilesMaxLinkCount.Value;
+            if (FilesDeferredDeleteWorkers.HasValue) settings.Files.DeferredDeleteWorkers = FilesDeferredDeleteWorkers.Value;
+            if (JobsLeaseSeconds.HasValue) settings.Jobs.LeaseSeconds = JobsLeaseSeconds.Value;
+            if (JobsPollMs.HasValue) settings.Jobs.PollMs = JobsPollMs.Value;
+            if (JobsMaxAttempts.HasValue) settings.Jobs.MaxAttempts = JobsMaxAttempts.Value;
+            if (JobsBackoffBaseSeconds.HasValue) settings.Jobs.BackoffBaseSeconds = JobsBackoffBaseSeconds.Value;
+            if (JobsBackoffMaxSeconds.HasValue) settings.Jobs.BackoffMaxSeconds = JobsBackoffMaxSeconds.Value;
+            if (JobsRetentionHours.HasValue) settings.Jobs.RetentionHours = JobsRetentionHours.Value;
+            if (JobsSchedulerIntervalMs.HasValue) settings.Jobs.SchedulerIntervalMs = JobsSchedulerIntervalMs.Value;
+            if (JobsSummaryIntervalSeconds.HasValue) settings.Jobs.SummaryIntervalSeconds = JobsSummaryIntervalSeconds.Value;
+            if (NfsSnapshotDirectory.HasValue) settings.Nfs.SnapshotDirectory = NfsSnapshotDirectory.Value;
+            if (NfsGracePeriodSeconds.HasValue) settings.Nfs.GracePeriodSeconds = NfsGracePeriodSeconds.Value;
+            if (FilesEnforceModeBits.HasValue) settings.Files.EnforceModeBits = FilesEnforceModeBits.Value;
+            if (NfsEnabled.HasValue) settings.Nfs.Enabled = NfsEnabled.Value;
+            if (NfsHostname != null) settings.Nfs.Hostname = NfsHostname;
+            if (NfsPort.HasValue) settings.Nfs.Port = NfsPort.Value;
+            if (NfsMountPort.HasValue) settings.Nfs.MountPort = NfsMountPort.Value;
+            if (NfsLockManagerPort.HasValue) settings.Nfs.LockManagerPort = NfsLockManagerPort.Value;
+            if (NfsRpcBindPort.HasValue) settings.Nfs.RpcBindPort = NfsRpcBindPort.Value;
+            if (NfsNsmPort.HasValue) settings.Nfs.NsmPort = NfsNsmPort.Value;
+            if (NfsEnableNsmUdp.HasValue) settings.Nfs.EnableNsmUdp = NfsEnableNsmUdp.Value;
+            if (NfsServerHostnames != null) settings.Nfs.ServerHostnames = new List<string>(NfsServerHostnames);
+            if (NfsEnableV3.HasValue) settings.Nfs.EnableV3 = NfsEnableV3.Value;
+            if (NfsEnableV40.HasValue) settings.Nfs.EnableV40 = NfsEnableV40.Value;
+            if (NfsEnableV41.HasValue) settings.Nfs.EnableV41 = NfsEnableV41.Value;
+            if (NfsEnableV42.HasValue) settings.Nfs.EnableV42 = NfsEnableV42.Value;
+            if (NfsTlsPemCertificateFile != null) settings.Nfs.Tls.PemCertificateFile = NfsTlsPemCertificateFile.Length == 0 ? null : NfsTlsPemCertificateFile;
+            if (NfsTlsPemPrivateKeyFile != null) settings.Nfs.Tls.PemPrivateKeyFile = NfsTlsPemPrivateKeyFile.Length == 0 ? null : NfsTlsPemPrivateKeyFile;
+            if (NfsTlsRequired.HasValue) settings.Nfs.Tls.Required = NfsTlsRequired.Value;
+            if (NfsProxyProtocolEnabled.HasValue) settings.Nfs.ProxyProtocol.Enabled = NfsProxyProtocolEnabled.Value;
+            if (NfsTrustedProxies != null) settings.Nfs.ProxyProtocol.TrustedProxies = new List<string>(NfsTrustedProxies);
+            if (NfsProxyProtocolHeaderTimeoutMs.HasValue) settings.Nfs.ProxyProtocol.HeaderTimeoutMs = NfsProxyProtocolHeaderTimeoutMs.Value;
+            if (NfsMaxConnections.HasValue) settings.Nfs.MaxConnections = NfsMaxConnections.Value;
+            if (NfsMaxIoBytes.HasValue) settings.Nfs.MaxIoBytes = NfsMaxIoBytes.Value;
+            if (SmbEnabled.HasValue) settings.Smb.Enabled = SmbEnabled.Value;
+            if (SmbPort.HasValue) settings.Smb.Port = SmbPort.Value;
+            if (SmbMinDialect != null) settings.Smb.MinDialect = SmbMinDialect.Trim();
+            if (SmbMaxDialect != null) settings.Smb.MaxDialect = SmbMaxDialect.Trim();
+            if (SmbServerName != null) settings.Smb.ServerName = SmbServerName.Trim().Length == 0 ? null : SmbServerName.Trim();
+            if (SmbPreviousVersions.HasValue) settings.Smb.PreviousVersions = SmbPreviousVersions.Value;
+            if (SmbAllowGuest.HasValue) settings.Smb.AllowGuest = SmbAllowGuest.Value;
+            if (SmbGuestUid.HasValue) settings.Smb.GuestUid = SmbGuestUid.Value;
+            if (SmbGuestGid.HasValue) settings.Smb.GuestGid = SmbGuestGid.Value;
+            if (SmbMinAccountPasswordLength.HasValue) settings.Smb.MinAccountPasswordLength = SmbMinAccountPasswordLength.Value;
+            if (SmbMaxConnections.HasValue) settings.Smb.MaxConnections = SmbMaxConnections.Value;
+            if (SmbMaxCredits.HasValue) settings.Smb.MaxCredits = SmbMaxCredits.Value;
 
             Settings.DistributedStorageSettings distributed = settings.Storage.Distributed;
             if (DistributedSeeds != null) distributed.Seeds = DistributedSeeds.ConvertAll(seed => seed.Trim());

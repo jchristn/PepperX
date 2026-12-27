@@ -3,6 +3,7 @@ namespace PepperX.Core.Events
     using System;
     using System.Text.Json.Serialization;
     using PepperX.Core.Enums;
+    using PepperX.Core.Models;
     using PepperX.Core.Serialization;
 
     /// <summary>
@@ -70,6 +71,37 @@ namespace PepperX.Core.Events
         }
 
         /// <summary>
+        /// For <see cref="ObjectEventTypeEnum.Renamed"/>, the key the name had before the rename (a folder's ends in '/'); otherwise
+        /// null. In JSON it is null for a key that is not valid UTF-8, whose bytes are in <see cref="PreviousKeyBase64"/>.
+        /// </summary>
+        [JsonConverter(typeof(RedisKeyJsonConverter))]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? PreviousKey { get; set; } = null;
+
+        /// <summary>
+        /// The previous key's bytes in standard base64 when it is not valid UTF-8; absent (null) otherwise.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? PreviousKeyBase64
+        {
+            get
+            {
+                return _PreviousKeyBase64 ?? (PreviousKey == null ? null : RedisKeyJsonConverter.GetKeyBase64(PreviousKey));
+            }
+            set
+            {
+                _PreviousKeyBase64 = value;
+            }
+        }
+
+        /// <summary>
+        /// The changed object's ID (the filesystem API addresses objects by it, and it stays when the object is renamed). Null when it
+        /// is not known, and for events about no object.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public long? ObjectId { get; set; } = null;
+
+        /// <summary>
         /// Backing extent identifier: the new extent for <c>Written</c> and <c>MetadataUpdated</c>, the removed
         /// extent for <c>Deleted</c> and <c>Expired</c>. May be null.
         /// </summary>
@@ -93,9 +125,16 @@ namespace PepperX.Core.Events
 
         /// <summary>
         /// Why a key went away when the reason is not the caller's own delete: <c>Evicted</c> for a Memory-mode
-        /// eviction (with <see cref="ObjectEventTypeEnum.Deleted"/>), otherwise null.
+        /// eviction (with <see cref="ObjectEventTypeEnum.Deleted"/>). <c>FolderKept</c> with <see cref="ObjectEventTypeEnum.Written"/>
+        /// for a folder that existed as the parent of its files and got a key of its own (<c>name/</c>), because a file protocol
+        /// removed its last file or changed its attributes. Otherwise null.
         /// </summary>
         public string? Reason { get; set; } = null;
+
+        /// <summary>
+        /// The <see cref="Reason"/> of a folder that got a key of its own.
+        /// </summary>
+        internal const string FolderKept = "FolderKept";
 
         /// <summary>
         /// For a backup event (<see cref="ObjectEventTypeEnum.BackupCreated"/>, <see cref="ObjectEventTypeEnum.BackupDeleted"/>,
@@ -171,6 +210,7 @@ namespace PepperX.Core.Events
         private DateTime _TimestampUtc = DateTime.UtcNow;
         private string _Key = String.Empty;
         private string? _KeyBase64 = null;
+        private string? _PreviousKeyBase64 = null;
 
         #endregion
 
@@ -188,6 +228,36 @@ namespace PepperX.Core.Events
         #region Public-Methods
 
         /// <summary>
+        /// The event of a change to a name that no write of content made (archive/FILE_PROTOCOLS_PLAN.md FP4.4): a hard link gives an object
+        /// one more key (<c>Written</c>, created), and removing one of an object's names takes a key away (<c>Deleted</c>) while
+        /// the object lives on under its other names.
+        /// </summary>
+        /// <param name="eventType">Written or Deleted.</param>
+        /// <param name="container">Container.</param>
+        /// <param name="key">The full key of the name.</param>
+        /// <param name="row">The object's current row, or null when unknown.</param>
+        /// <returns>Event.</returns>
+        internal static ObjectEvent ForName(ObjectEventTypeEnum eventType, Container container, string key, Extent? row)
+        {
+            ArgumentNullException.ThrowIfNull(container);
+            return new ObjectEvent
+            {
+                EventType = eventType,
+                ContainerId = container.Id,
+                ContainerName = container.Name,
+                Key = key,
+                ExtentId = row?.Id,
+                ObjectId = row != null && row.ObjectId > 0 ? row.ObjectId : null,
+                SizeBytes = row?.SizeBytes,
+                ExpiresUtc = row?.ExpiresUtc,
+                ValueType = row?.ValueType ?? ValueTypeEnum.String,
+                Version = row?.Version,
+                Created = eventType == ObjectEventTypeEnum.Written,
+                TimestampUtc = DateTime.UtcNow
+            };
+        }
+
+        /// <summary>
         /// Apply <see cref="KeyBase64"/> in preference to <see cref="Key"/> once an event is read (an event from
         /// another node).
         /// </summary>
@@ -195,6 +265,8 @@ namespace PepperX.Core.Events
         {
             _Key = RedisKeyJsonConverter.ResolveKey(_Key, _KeyBase64) ?? String.Empty;
             _KeyBase64 = null;
+            if (PreviousKey != null || _PreviousKeyBase64 != null) PreviousKey = RedisKeyJsonConverter.ResolveKey(PreviousKey, _PreviousKeyBase64);
+            _PreviousKeyBase64 = null;
         }
 
         #endregion

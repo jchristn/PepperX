@@ -1,0 +1,206 @@
+namespace PepperX.Core.Nfs
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Diagnostics;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using OpenNFS.Server.Delegations;
+    using OpenNFS.Server.State;
+    using PepperX.Core.FileState;
+    using PepperX.Core.Telemetry;
+
+    /// <summary>
+    /// The NFS state store as OpenNFS sees it, recording what never reaches the file system: OPEN, CLOSE, LOCK, LOCKT, and
+    /// LOCKU as operations (analytics, metrics, and spans), refused locks and opens, delegation recalls, and reclaims (FP14).
+    /// Calls go to the store unchanged, except that the holder named in a refused lock is shortened (<see cref="NfsLockHolder"/>), and
+    /// that PepperX decides which delegations are given out and recalls those of other controllers itself (FP13).
+    /// </summary>
+    public sealed class NfsStateRecorder : NfsStateForwarder
+    {
+        #region Private-Members
+
+        private const int _Ok = 200;
+        private const int _Conflict = 409;
+        private const int _TooMany = 429;
+        private const int _Error = 500;
+        private readonly PepperXNfsFileSystem _Files;
+        private readonly object _RecallLock = new object();
+        private HashSet<string> _Recalls = new HashSet<string>(StringComparer.Ordinal);
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="inner">The store.</param>
+        /// <param name="files">The file system, whose recorder takes the operations.</param>
+        public NfsStateRecorder(INfsStateStore inner, PepperXNfsFileSystem files) : base(inner)
+        {
+            _Files = files ?? throw new ArgumentNullException(nameof(files));
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <inheritdoc />
+        public override Task<NfsStateOpenResult> TryAddOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            return RunAsync("OPEN", open?.FileKey, () => Inner.TryAddOpenAsync(open!, scope, now, cancellationToken), result =>
+            {
+                if (result.Succeeded) return _Ok;
+                FileStateTelemetry.RecordConflict(FileOperationTelemetry.Nfs, result.ConflictingDelegation != null ? FileStateTelemetry.KindDelegation : FileStateTelemetry.KindShare);
+                return _Conflict;
+            });
+        }
+
+        /// <inheritdoc />
+        public override Task RemoveOpenAsync(string openKey, CancellationToken cancellationToken)
+        {
+            return RunAsync("CLOSE", null, async () =>
+            {
+                await Inner.RemoveOpenAsync(openKey, cancellationToken).ConfigureAwait(false);
+                return true;
+            }, _ => _Ok);
+        }
+
+        /// <inheritdoc />
+        public override Task<NfsStateLockResult> TryAcquireLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            return RunAsync("LOCK", lockRequest?.FileKey, async () => NfsLockHolder.Readable(await Inner.TryAcquireLockAsync(lockRequest!, scope, now, cancellationToken).ConfigureAwait(false)), result =>
+            {
+                if (result.Granted) return _Ok;
+                if (result.LimitExceeded) return _TooMany;
+                FileStateTelemetry.RecordConflict(FileOperationTelemetry.Nfs, FileStateTelemetry.KindLock);
+                return _Conflict;
+            });
+        }
+
+        /// <inheritdoc />
+        public override Task<NfsStateLockResult> TestLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            // A question, not a refusal: a held range is an answer, so it is no conflict.
+            return RunAsync("LOCKT", lockRequest?.FileKey, async () => NfsLockHolder.Readable(await Inner.TestLockAsync(lockRequest!, scope, now, cancellationToken).ConfigureAwait(false)), _ => _Ok);
+        }
+
+        /// <inheritdoc />
+        public override Task ReleaseLockAsync(NfsStateLock lockRequest, CancellationToken cancellationToken)
+        {
+            return RunAsync("LOCKU", lockRequest?.FileKey, async () =>
+            {
+                await Inner.ReleaseLockAsync(lockRequest!, cancellationToken).ConfigureAwait(false);
+                return true;
+            }, _ => _Ok);
+        }
+
+        /// <inheritdoc />
+        public override async Task<bool> HasReclaimableOpenAsync(string identity, string ownerKey, string fileKey, uint shareAccess, uint shareDeny, CancellationToken cancellationToken)
+        {
+            bool held = await Inner.HasReclaimableOpenAsync(identity, ownerKey, fileKey, shareAccess, shareDeny, cancellationToken).ConfigureAwait(false);
+            FileStateTelemetry.RecordReclaim(held);
+            return held;
+        }
+
+        /// <inheritdoc />
+        public override async Task<bool> HasReclaimableLockAsync(string identity, string ownerKey, string fileKey, CancellationToken cancellationToken)
+        {
+            bool held = await Inner.HasReclaimableLockAsync(identity, ownerKey, fileKey, cancellationToken).ConfigureAwait(false);
+            FileStateTelemetry.RecordReclaim(held);
+            return held;
+        }
+
+        /// <inheritdoc />
+        public override Task<bool> TryAddDelegationAsync(NfsStateDelegation delegation, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(delegation);
+            // Read delegations only: a client that reclaims one after a failure may ask for the other kind, which the settings do not
+            // prevent.
+            FileStateObjectReference? file = NfsFrontend.ResolveStateFileKey(delegation.FileKey);
+            if (file == null || delegation.Kind != NfsDelegationKind.Read || !_Files.MayDelegate(file.ContainerId)) return Task.FromResult(false);
+            return Inner.TryAddDelegationAsync(delegation, now, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public override Task<IReadOnlyList<NfsStateDelegation>> RequestDelegationRecallAsync(string fileKey, string instanceId, NfsStateIoKind kind, DateTimeOffset now, CancellationToken token)
+        {
+            // OpenNFS asks before each change. The change itself recalls the delegations of other controllers and waits for them, for
+            // this protocol as for any other (CachingGrantService).
+            return Task.FromResult<IReadOnlyList<NfsStateDelegation>>(Array.Empty<NfsStateDelegation>());
+        }
+
+        /// <inheritdoc />
+        public override async Task<IReadOnlyList<NfsStateDelegation>> GetRecallRequestsAsync(string instanceId, CancellationToken cancellationToken)
+        {
+            // OpenNFS polls this for the delegations it must recall. A request stays listed until the client gives the delegation
+            // back, so each is counted when it first appears.
+            IReadOnlyList<NfsStateDelegation> requests = await Inner.GetRecallRequestsAsync(instanceId, cancellationToken).ConfigureAwait(false);
+            lock (_RecallLock)
+            {
+                if (requests.Count == 0 && _Recalls.Count == 0) return requests;
+                HashSet<string> current = new HashSet<string>(StringComparer.Ordinal);
+                foreach (NfsStateDelegation delegation in requests)
+                {
+                    if (current.Add(delegation.DelegationKey) && !_Recalls.Contains(delegation.DelegationKey))
+                        FileStateTelemetry.RecordRecall(FileOperationTelemetry.Nfs, FileStateTelemetry.KindDelegation);
+                }
+                _Recalls = current;
+            }
+            return requests;
+        }
+
+        /// <inheritdoc />
+        public override async Task<NfsGracePeriod> BeginGraceAsync(NfsGraceRequest request, CancellationToken cancellationToken)
+        {
+            NfsGracePeriod grace = await Inner.BeginGraceAsync(request, cancellationToken).ConfigureAwait(false);
+            FileStateTelemetry.RecordGracePeriod();
+            return grace;
+        }
+
+        /// <inheritdoc />
+        public override async Task<NfsStateOpenResult> CheckOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            // OpenNFS checks an NFS 4.0 open before it adds it. A refusal ends the OPEN; one that may go on is recorded then.
+            long start = Stopwatch.GetTimestamp();
+            NfsStateOpenResult result = await Inner.CheckOpenAsync(open, scope, now, cancellationToken).ConfigureAwait(false);
+            _Files.ForgetRead();
+            if (result.Succeeded) return result;
+            FileStateTelemetry.RecordConflict(FileOperationTelemetry.Nfs, result.ConflictingDelegation != null ? FileStateTelemetry.KindDelegation : FileStateTelemetry.KindShare);
+            _Files.RecordState("OPEN", _Conflict, start, open.FileKey, null, null);
+            return result;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private async Task<T> RunAsync<T>(string operation, string? fileKey, Func<Task<T>> body, Func<T, int> statusOf)
+        {
+            long start = Stopwatch.GetTimestamp();
+            Activity? span = FileOperationTelemetry.Start(FileOperationTelemetry.Nfs, operation);
+            int status = _Error;
+            Exception? error = null;
+            try
+            {
+                T result = await body().ConfigureAwait(false);
+                status = statusOf(result);
+                return result;
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+                throw;
+            }
+            finally
+            {
+                // It may have waited for another client.
+                _Files.ForgetRead();
+                _Files.RecordState(operation, status, start, fileKey, span, error);
+            }
+        }
+
+        #endregion
+    }
+}

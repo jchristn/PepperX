@@ -208,8 +208,54 @@ export function ObjectDetailModal({ detail, container, onClose, onDelete = null,
 }
 
 /**
- * The body of the object detail: identity, size, checksum, expiry (with its editor), labels, tags, and
- * the metadata object. Shared by the detail modal and the value modal's Details tab.
+ * An object's file attributes (archive/FILE_PROTOCOLS_PLAN.md FP1.6, FP4.7, FP4.9), read-only: object ID, mode, owner, group,
+ * times, link count, change counter, and Windows attributes; one that the server leaves out is not shown. Renders
+ * nothing when the metadata carries no `FileAttributes` block (a structured value, a delete marker, or an older server).
+ */
+export function FileAttributesDetail({ attributes }) {
+  const { t } = useTranslation();
+  const formatters = useFormatters();
+  if (!attributes) return null;
+
+  const time = (value) => (value ? formatters.dateTime(value) : null);
+  const windows = attributes.DosAttributes?.map((name) => t(`fileAttributes.windows.${name}`, { defaultValue: name })).join(', ');
+  const optional = [
+    ['accessed', time(attributes.AccessedUtc)],
+    ['changed', time(attributes.ChangedUtc)],
+    ['created', time(attributes.BirthUtc)],
+    ['linkCount', attributes.LinkCount],
+    ['changeCounter', attributes.ChangeCounter],
+    ['windowsAttributes', windows],
+  ].filter(([, value]) => value !== undefined && value !== null && value !== '');
+
+  return (
+    <>
+      <h3 className="detail-heading">{t('fileAttributes.section')}</h3>
+      <dl className="detail-grid" aria-label={t('fileAttributes.section')}>
+        <dt>{t('fileAttributes.objectId')}</dt>
+        <dd className="mono">{attributes.ObjectId}</dd>
+        <dt>{t('fileAttributes.mode')}</dt>
+        <dd className="mono">{attributes.Mode}</dd>
+        <dt>{t('fileAttributes.owner')}</dt>
+        <dd className="mono">{attributes.Uid}</dd>
+        <dt>{t('fileAttributes.group')}</dt>
+        <dd className="mono">{attributes.Gid}</dd>
+        <dt>{t('fileAttributes.modified')}</dt>
+        <dd>{time(attributes.ModifiedUtc)}</dd>
+        {optional.map(([name, value]) => (
+          <React.Fragment key={name}>
+            <dt>{t(`fileAttributes.${name}`)}</dt>
+            <dd>{value}</dd>
+          </React.Fragment>
+        ))}
+      </dl>
+    </>
+  );
+}
+
+/**
+ * The body of the object detail: identity, size, checksum, expiry (with its editor), file attributes, labels,
+ * tags, and the metadata object. Shared by the detail modal and the value modal's Details tab.
  */
 export function ObjectDetailBody({ detail, container, onExpiryChanged = null }) {
   const { t } = useTranslation();
@@ -236,6 +282,14 @@ export function ObjectDetailBody({ detail, container, onExpiryChanged = null }) 
         <dd>
           <CopyableId value={detail.Sha256} truncate={24} />
         </dd>
+        {(detail.Etag || detail.Md5) && (
+          <>
+            <dt>{t('objects.etag')}</dt>
+            <dd>
+              <CopyableId value={detail.Etag || detail.Md5} truncate={24} />
+            </dd>
+          </>
+        )}
         <dt>{t('objects.created')}</dt>
         <dd title={formatters.dateTime(detail.CreatedUtc)}>{formatters.dateTime(detail.CreatedUtc)}</dd>
         <dt>{t('expiry.label')}</dt>
@@ -243,6 +297,8 @@ export function ObjectDetailBody({ detail, container, onExpiryChanged = null }) 
           <ExpiryValue value={detail.ExpiresUtc} />
         </dd>
       </dl>
+
+      <FileAttributesDetail attributes={detail.FileAttributes} />
 
       <ObjectAttributesDetail detail={detail} />
 

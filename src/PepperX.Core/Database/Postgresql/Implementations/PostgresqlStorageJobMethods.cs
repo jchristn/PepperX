@@ -23,6 +23,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             "id, parent_job_id, kind, reason, state, priority, storage_node_id, volume_id, container_id, container_name, policy_id, rebalance_plan_id, extent_id, older_than_utc, plan_after, node_id, " +
             "total_extents, completed_extents, failed_extents, total_bytes, completed_bytes, planned, attempts, error, next_attempt_utc, created_utc, started_utc, completed_utc, last_update_utc, error_code, error_context";
         private const string _IsOpen = "state IN ('Queued', 'Running')";
+        // storage_jobs holds every job kind (archive/FILE_PROTOCOLS_PLAN.md F27); this type reads and changes only the data protection kinds.
+        private const string _IsStorage = "kind IN ('Repair', 'Drain', 'Reprotect', 'Rebalance', 'OrphanPurge')";
         private const string _Current = "state IN ('Durable', 'Missing', 'Corrupt')";
         // Whether too few shards of s.extent_id are left on storage that can return. Null when the extent is gone.
         private const string _IsLost = "(SELECT count(*) FILTER (WHERE o.state = 'Durable' AND NOT EXISTS (SELECT 1 FROM storage_volumes v JOIN storage_nodes n ON n.id = v.storage_node_id WHERE v.id = o.volume_id " +
@@ -90,7 +92,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// <inheritdoc />
         public async Task<StorageJobRow?> ReadAsync(string id, CancellationToken token = default)
         {
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT " + _Columns + " FROM storage_jobs WHERE id = @id;"))
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT " + _Columns + " FROM storage_jobs WHERE id = @id AND " + _IsStorage + ";"))
             {
                 cmd.Parameters.AddWithValue("id", id);
                 return await ReadOneAsync(cmd, token).ConfigureAwait(false);
@@ -101,7 +103,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         public Task<EnumerationResult<StorageJob>> EnumerateAsync(StorageJobQuery query, CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(query);
-            List<string> conditions = new List<string> { query.ParentJobId == null ? "parent_job_id IS NULL" : "parent_job_id = @parent" };
+            List<string> conditions = new List<string> { query.ParentJobId == null ? "parent_job_id IS NULL" : "parent_job_id = @parent", _IsStorage };
             List<NpgsqlParameter> parameters = new List<NpgsqlParameter>();
             if (query.ParentJobId != null) parameters.Add(new NpgsqlParameter("parent", query.ParentJobId));
             Filter(conditions, parameters, "kind", query.Kind?.ToString());
@@ -114,7 +116,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// <inheritdoc />
         public async Task<List<StorageJobRow>> ListOpenAsync(CancellationToken token = default)
         {
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT " + _Columns + " FROM storage_jobs WHERE parent_job_id IS NULL AND " + _IsOpen + " ORDER BY created_utc, id;"))
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT " + _Columns + " FROM storage_jobs WHERE parent_job_id IS NULL AND " + _IsStorage + " AND " + _IsOpen + " ORDER BY created_utc, id;"))
             {
                 return await ReadManyAsync(cmd, token).ConfigureAwait(false);
             }
@@ -347,7 +349,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             // What a cancelled job had planned is planned again if it is retried.
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
                 "WITH ended AS (UPDATE storage_jobs SET state = @state, error = @error, error_code = CASE WHEN @state = 'Completed' THEN NULL ELSE error_code END, error_context = CASE WHEN @state = 'Completed' THEN NULL ELSE error_context END, completed_utc = now(), last_update_utc = now(), " +
-                "planned = CASE WHEN @state = 'Cancelled' THEN false ELSE planned END, plan_after = NULL WHERE id = @id AND parent_job_id IS NULL AND " + _IsOpen + " RETURNING id), " +
+                "planned = CASE WHEN @state = 'Cancelled' THEN false ELSE planned END, plan_after = NULL WHERE id = @id AND parent_job_id IS NULL AND " + _IsStorage + " AND " + _IsOpen + " RETURNING id), " +
                 "gone AS (DELETE FROM storage_jobs c USING ended e WHERE c.parent_job_id = e.id AND c.state = 'Queued') SELECT count(*) FROM ended;"))
             {
                 cmd.Parameters.AddWithValue("id", id);
@@ -369,7 +371,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     await using (NpgsqlCommand cmd = new NpgsqlCommand(
                         "WITH again AS (UPDATE storage_jobs SET state = 'Running', error = NULL, error_code = NULL, error_context = NULL, completed_utc = NULL, failed_extents = 0, last_update_utc = now(), " +
                         "total_extents = CASE WHEN planned THEN total_extents ELSE completed_extents END, total_bytes = CASE WHEN planned THEN total_bytes ELSE completed_bytes END " +
-                        "WHERE id = @id AND parent_job_id IS NULL AND state IN ('Failed', 'Cancelled') RETURNING id) SELECT count(*) FROM again; " +
+                        "WHERE id = @id AND parent_job_id IS NULL AND " + _IsStorage + " AND state IN ('Failed', 'Cancelled') RETURNING id) SELECT count(*) FROM again; " +
                         "DELETE FROM storage_jobs c WHERE c.parent_job_id = @id AND c.state = 'Failed' AND EXISTS (SELECT 1 FROM storage_jobs o WHERE o.extent_id = c.extent_id AND o." + _IsOpen + "); " +
                         "UPDATE storage_jobs SET state = 'Queued', attempts = 0, error = NULL, error_code = NULL, error_context = NULL, completed_utc = NULL, next_attempt_utc = now(), last_update_utc = now() WHERE parent_job_id = @id AND state = 'Failed';", connection, tx))
                     {
@@ -403,7 +405,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         public async Task<int> PruneAsync(TimeSpan age, CancellationToken token = default)
         {
             await using (NpgsqlCommand cmd = _AsyncSource.CreateCommand(
-                "DELETE FROM storage_jobs WHERE parent_job_id IS NULL AND state IN ('Completed', 'Failed', 'Cancelled') AND completed_utc < now() - @age; " +
+                "DELETE FROM storage_jobs WHERE parent_job_id IS NULL AND " + _IsStorage + " AND state IN ('Completed', 'Failed', 'Cancelled') AND completed_utc < now() - @age; " +
                 "DELETE FROM rebalance_plans WHERE state NOT IN ('Running', 'Paused', 'Planning') AND last_update_utc < now() - @age;"))
             {
                 cmd.Parameters.AddWithValue("age", age);

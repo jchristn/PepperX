@@ -76,6 +76,7 @@ namespace PepperX.Warden.Core.Database.Sqlite.Implementations
             batch.Add(new SqlStatement(SqliteCredentialQueries.Cascade1).With("guid", id).With("tenantguid", tenantId));
             batch.Add(new SqlStatement(SqliteCredentialQueries.Cascade2).With("guid", id).With("tenantguid", tenantId));
             batch.Add(new SqlStatement(SqliteCredentialQueries.Cascade3).With("guid", id).With("tenantguid", tenantId));
+            batch.Add(new SqlStatement(SqliteCredentialQueries.Cascade4).With("guid", id).With("tenantguid", tenantId));
             batch.Add(new SqlStatement(SqliteCredentialQueries.Delete).With("guid", id).With("tenantguid", tenantId));
             batch.Add(SqliteAuthzVersionQueries.IncrementStatement(existing.TenantId));
             await _Database.ExecuteAsync(batch, true, token).ConfigureAwait(false);

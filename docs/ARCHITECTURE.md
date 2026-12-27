@@ -14,6 +14,7 @@ The API, the settings, the compose service, and the database table call a contro
 - [Components](#components)
 - [Where data lives](#where-data-lives)
 - [Deployment modes](#deployment-modes)
+- [Files: NFS, SMB, and the filesystem API](#files-nfs-smb-and-the-filesystem-api)
 - [Writes](#writes)
 - [Reads](#reads)
 - [Deletes and background work](#deletes-and-background-work)
@@ -24,11 +25,11 @@ The API, the settings, the compose service, and the database table call a contro
 
 | Component | What it does | Listens on (container ports) |
 |---|---|---|
-| Controller (`pepperx-server`) | Serves all client protocols, runs the data-type engine, decides where data goes, and does the background work and repairs | 8000 REST, 8001 S3, 8002 WebSockets, 8003 MCP over HTTP, 8004 MCP over TCP, 6379 RESP |
+| Controller (`pepperx-server`) | Serves all client protocols, runs the data-type engine, decides where data goes, and does the background work and repairs | 8000 REST, 8001 S3, 8002 WebSockets, 8003 MCP over HTTP, 8004 MCP over TCP, 6379 RESP. When turned on: 2049 NFS, with 20048 MOUNT, 32803 NLM, and 111 rpcbind for NFSv3, and 445 SMB |
 | Storage node (`pepperx-storage`) | Keeps shards (copies or coded pieces of objects) on its own volumes, and checks them. Takes signed requests from controllers only. A single controller can run one inside its process instead | 8010 |
 | PostgreSQL 17 | Metadata, structured values, shard locations, and coordination between controllers, in Durable mode only. Switchboard and Warden keep their own databases on the same server in the compose stacks | 5432 |
-| Switchboard | Load balancer. One listener per PepperX port, health checks, failover, draining, and the web interfaces | The six PepperX ports, 9000 management, 3000 to 3002 web |
-| Warden (`pepperx-warden`) | Authentication, tenants, access control, container name rewriting, and accounting, in front of the controllers. Embeds its own Switchboard for the data plane | The six PepperX ports, 9000 management |
+| Switchboard | Load balancer. One listener per PepperX port, health checks, failover, draining, and the web interfaces | The six PepperX ports, 9000 management, 3000 to 3002 web, and the five NFS and SMB ports |
+| Warden (`pepperx-warden`) | Authentication, tenants, access control, container name rewriting, and accounting, in front of the controllers. Embeds its own Switchboard for the six PepperX ports, and serves NFS and SMB itself | The six PepperX ports, 9000 management. When turned on: the five NFS and SMB ports |
 | PepperX dashboard | Static web console. The browser calls the controller's REST API directly | 80 |
 | Warden dashboard | Static web console for Warden. The browser calls the management, REST, and S3 ports | 80 |
 | Switchboard UI | Web console for Switchboard | 80 |
@@ -38,7 +39,8 @@ A controller has no authentication, except for optional S3 request signing. Whoe
 controller belongs on a private network or behind [Warden](WARDEN.md).
 
 All protocols reach the same objects. A string written with RESP `SET` is an object that S3 and REST can read, and a hash
-written over REST is a hash to a Redis client. Inside the controller, the protocol handlers are thin. REST, S3,
+written over REST is a hash to a Redis client. A container is also a folder tree, so the key `reports/q1.csv` is the
+file `q1.csv` in the folder `reports` over NFS, SMB, and the filesystem API ([FILES.md](FILES.md)). Inside the controller, the protocol handlers are thin. REST, S3,
 WebSockets, and MCP call the object services (`ObjectWriteService`, `ObjectReadService`, `ObjectDeleteService`), and
 commands go to a data-type engine. Below them are two interfaces, `IMetadataDatabaseDriver` and
 `IExtentStorageDriver`, and the mode decides which implementation of each is loaded.
@@ -47,23 +49,33 @@ commands go to a data-type engine. Below them are two interfaces, `IMetadataData
 flowchart TB
     subgraph node["Controller"]
         handlers["Protocol handlers: REST, S3, WebSockets, MCP, RESP"]
+        files["File frontends: NFS (OpenNFS), SMB (OpenCIFS),<br/>filesystem API on REST, WebSockets, and MCP"]
         services["Object services: write, read, delete, expiry, multipart, search, backup, snapshot"]
         engine["Data-type engine"]
-        workers["Background work: janitor (with snapshot schedules and expiry), sweepers, snapshot writer, retention, heartbeat"]
+        ns["Namespace: paths, folders, create, rename, link, remove"]
+        data["File data: range reads and writes, write-back buffer, commit, compaction"]
+        state["File state: opens, share modes, locks, oplocks, grace"]
+        workers["Background work: job host (jobs of every kind, and schedules), and hosted loops (heartbeat, leases, delivery, flushing)"]
         meta["IMetadataDatabaseDriver"]
         storage["IExtentStorageDriver"]
         handlers --> services
         handlers --> engine
+        files --> ns
+        files --> data
+        files --> state
         engine --> services
+        data --> services
         services --> meta
         services --> storage
         engine --> meta
         engine --> storage
+        ns --> meta
+        state --> meta
         workers --> meta
         workers --> storage
     end
     meta --> pg[("Durable: PostgreSQL")]
-    storage --> files["Durable: storage nodes"]
+    storage --> sn["Durable: storage nodes"]
     meta -.-> mem["Memory: MemoryStore, in process"]
     storage -.-> mem
 ```
@@ -77,9 +89,29 @@ Strings and objects are stored differently from structured values. A string has 
 list, set, sorted set, stream, JSON document, or other structured value lives in PostgreSQL rows, and its extent is
 only a snapshot, written a little later so that the value can be rebuilt if the database is lost.
 
+Every object has an object ID, allocated from one sequence and never reused, and file attributes (mode, owner, group,
+times, DOS attributes). Its content takes one of three forms, and every protocol reads the same bytes whatever the form
+([STORAGE.md](STORAGE.md#object-content-and-manifests)):
+
+| Form | Used for | The bytes are in |
+|---|---|---|
+| Single extent | A whole-object write (REST, S3 `PutObject`, RESP, WebSockets, MCP), and every object written before 0.7.0 | One extent, named by the object's row, as in 0.6.0 |
+| Piece list | A range write or a resize (NFS, SMB, the filesystem API, RESP `APPEND` and `SETRANGE` on larger strings), and a completed S3 multipart upload | Ranges of several immutable data extents (state `Piece`), named by rows of `content_pieces`. A range no piece covers reads as zeros |
+| Inline | Content up to `Files.InlineMaxBytes` (4096), where the writer allows it | The object's row |
+
+The inline form is built and read by every protocol, but no protocol asks for it in this version, so new content is in extents.
+
 | Data | Durable mode | Memory mode |
 |---|---|---|
 | Containers, keys, labels, tags, sizes, digests, versions | PostgreSQL | Process memory |
+| Names: which folder holds which name, and the object it stands for | `entries` in PostgreSQL | Process memory |
+| NFS and SMB opens, share modes, locks, and oplocks | The `fs_*` tables in PostgreSQL, under a lease of the controller that took them | Process memory |
+| NFS exports, SMB shares and accounts | `nfs_exports`, `smb_shares`, `smb_accounts` in PostgreSQL | Process memory |
+| File writes not committed yet | The write-back buffer of the controller that took them | The same |
+| Object IDs, file attributes, and each container's piece size, name case, and default attributes | PostgreSQL | Process memory |
+| Inline content | The object's row in PostgreSQL | Process memory |
+| Piece lists | `content_pieces` in PostgreSQL; the data extents they name are shards on storage nodes | Process memory |
+| Manifest records (piece lists, inline content, and attribute changes, for a rebuild) | Queued in `manifest_queue` in the transaction of the change, then written in segments as system extents of kind `ObjectManifest`, under the container's protection policy | None; nothing is rebuilt |
 | String and object payloads | Shard files on storage nodes, as copies or erasure coded. PostgreSQL records where each one is | Process memory |
 | The freeform metadata object | The header of the extent, in every shard. PostgreSQL records only that there is one | Process memory |
 | Structured values | PostgreSQL member tables, with a snapshot extent | Process memory |
@@ -91,19 +123,25 @@ only a snapshot, written a little later so that the value can be rebuilt if the 
 | Payloads a container snapshot holds | The container's own extents, kept as `Retained` once no live row uses them; structured values in snapshot files (extents) | Strings share the live payload; structured values are deep copies, counted against the memory limit |
 | Container snapshot manifests | System extents in the `_system` namespace on storage nodes, written through the storage driver | None; lost on restart |
 | Protection policies, storage nodes, repair and drain jobs | PostgreSQL | None |
-| Read leases, heartbeats, pub/sub between controllers | PostgreSQL | Not needed with one controller |
+| Read leases, heartbeats, pub/sub between controllers, and the features every controller supports (`nodes.capabilities`, `cluster_features`) | PostgreSQL | Not needed with one controller |
 | Object cache | Memory of each controller, checked against PostgreSQL before every hit | Not used |
 
-An extent is immutable. Replacing an object, or changing its labels, writes a new extent and retires the old one. Each
-shard carries the container, key, metadata, and digests of its extent, so `rehydrate` can rebuild the database from the storage nodes.
+An extent is immutable. Replacing an object, or changing its labels, writes a new extent and retires the old one. A
+change of file attributes alone is made in the row, in place, and recorded in a manifest record. Each
+shard carries the container, key, metadata, and digests of its extent, and the manifest records carry what a header
+cannot describe (piece lists, inline content, attribute changes, object IDs), so `rehydrate` can rebuild the database from the storage nodes.
 The reverse does not work: what is on no storage node any more is lost. How many may fail before that, and what PepperX repairs, is in
 [STORAGE.md](STORAGE.md).
+
+[MULTIPROTOCOL_STORAGE_LAYOUT.md](MULTIPROTOCOL_STORAGE_LAYOUT.md) follows single writes and reads of every protocol down to their rows and files.
 
 ## Deployment modes
 
 Four compose files are deployments, and a fifth (`compose.test.yaml`) only runs databases for the test suites. In the
 diagrams, a solid arrow is client or data traffic and a dotted arrow is telemetry. Ports on arrows from clients are the
-published defaults, all of which can be moved in `docker/.env`.
+published defaults, all of which can be moved in `docker/.env`. Ports marked "commented out" are in the compose file as comments:
+NFS and SMB are off until you turn them on ([FILES.md](FILES.md#turn-it-on)). The Memory and single-node files have no NFS or SMB ports;
+the controller in them can serve both once you add the ports and the settings.
 
 ### Memory
 
@@ -126,7 +164,9 @@ flowchart TB
             graf["grafana :3000<br/>volume grafana-data"]
         end
     end
+    fclients["NFS and SMB clients"]
     clients -->|"8100 REST, 8101 S3, 8102 WebSockets,<br/>8103 MCP HTTP, 8104 MCP TCP, 6381 RESP"| node
+    fclients -->|"commented out: 2049 NFS, 20048 MOUNT,<br/>32803 NLM, 111 rpcbind, 445 SMB"| node
     browser -->|3010| dash
     browser -->|8100| node
     browser -->|3011| graf
@@ -167,7 +207,9 @@ flowchart TB
             graf["grafana :3000<br/>volume grafana-data"]
         end
     end
+    fclients["NFS and SMB clients"]
     clients -->|"8200 REST, 8201 S3, 8202 WebSockets,<br/>8203 MCP HTTP, 8204 MCP TCP, 6382 RESP"| ctl
+    fclients -->|"commented out: 2049 NFS, 20048 MOUNT,<br/>32803 NLM, 111 rpcbind, 445 SMB"| ctl
     browser -->|3020| dash
     browser -->|8200| ctl
     browser -->|3021| graf
@@ -219,9 +261,11 @@ flowchart TB
             graf["grafana :3000<br/>volume grafana-data"]
         end
     end
+    fclients["NFS and SMB clients"]
     clients -->|"8000 REST, 8001 S3, 8002 WebSockets,<br/>8003 MCP HTTP, 8004 MCP TCP, 6379 RESP,<br/>9000 management, 3000 to 3002 web"| sb
-    sb -->|"six PepperX ports"| n1
-    sb -->|"six PepperX ports"| n2
+    fclients -->|"commented out: 2049 NFS, 20048 MOUNT,<br/>32803 NLM, 111 rpcbind, 445 SMB"| sb
+    sb -->|"six PepperX ports,<br/>five NFS and SMB ports"| n1
+    sb -->|"six PepperX ports,<br/>five NFS and SMB ports"| n2
     sb -->|3000| dash
     sb -->|3001| graf
     sb -->|3002| sbui
@@ -247,7 +291,8 @@ flowchart TB
 ```
 
 REST, S3, WebSockets, and MCP over HTTP are balanced round robin, with MCP sessions kept on the controller that issued them.
-RESP and MCP over TCP go to the controller with the fewest connections and stay there. PostgreSQL and Switchboard
+RESP, MCP over TCP, and SMB connections go to the controller with the fewest connections and stay there. NFS connections go to a controller
+chosen by the client's address, so a client that reconnects reaches the same one ([Balancing](#balancing-nfs-and-smb)). PostgreSQL and Switchboard
 are each single in this file. [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md) describes failover and what to change for
 production.
 
@@ -267,7 +312,7 @@ flowchart TB
         n1["controller 1"]
         n2["controller N"]
         pg[("postgres :5432<br/>databases pepperx, warden, edge<br/>volume postgres-data")]
-        sns["storage-1, storage-2, storage-3 :8010<br/>a volume each"]
+        sns["storage-1, storage-2, storage-3 :8010<br/>zones a, b, c, a volume each"]
         wdash["warden-dashboard :80"]
         eui["edge-ui :80"]
         subgraph tel["telemetry profile"]
@@ -282,9 +327,11 @@ flowchart TB
             bh["bench-harness<br/>volumes bench-nuget, bench-build"]
         end
     end
+    fclients["NFS and SMB clients"]
     clients -->|"8000 to 8004 and 6379 data plane,<br/>9000 Warden management, 9001 edge management,<br/>3000 to 3002 web"| edge
-    edge -->|"six PepperX ports, 9000"| w1
-    edge -->|"six PepperX ports, 9000"| w2
+    fclients -->|"commented out: 2049 NFS, 20048 MOUNT,<br/>32803 NLM, 111 rpcbind, 445 SMB"| edge
+    edge -->|"six PepperX ports, 9000,<br/>five NFS and SMB ports"| w1
+    edge -->|"six PepperX ports, 9000,<br/>five NFS and SMB ports"| w2
     edge -->|3000| wdash
     edge -->|3001| graf
     edge -->|3002| eui
@@ -313,6 +360,9 @@ flowchart TB
     graf -.-> loki
 ```
 
+Warden answers NFS and SMB itself and reaches the files through the controllers' filesystem API, on their REST port
+([The Warden path](#the-warden-path)). The controllers' own NFS and SMB listeners stay off.
+
 Prometheus and Tempo are also published here, on 127.0.0.1 only (9090 and 3200). Rate-limit counters and change messages
 that the replicas share are kept in a reserved PepperX container, `wx-system-state`, which Warden reaches over RESP. The
 file has a `bench` profile as well, with a second Switchboard (`bench-switchboard`) and a .NET SDK container
@@ -330,13 +380,262 @@ flowchart TB
     warden["Warden, one or more replicas"]
     wdb[("Warden database<br/>SQLite for one replica,<br/>MySQL, PostgreSQL, or SQL Server for more")]
     node["PepperX node in Memory mode<br/>all metadata, payloads, and snapshots in process memory"]
-    clients -->|"8000 to 8004 and 6379 data plane,<br/>9000 management"| warden
+    clients -->|"8000 to 8004 and 6379 data plane,<br/>9000 management, and NFS and SMB when turned on"| warden
     warden --> wdb
     warden -->|"six PepperX ports"| node
 ```
 
 A restart of the controller loses the tenants' data and the shared rate-limit counters. Accounts, roles, and the mapping of
 container names survive in Warden's database.
+
+## Files: NFS, SMB, and the filesystem API
+
+Every container is a folder tree, whichever protocol wrote it. [FILES.md](FILES.md) describes that for users; this section shows how it
+is built.
+
+### One storage model
+
+A name is a row of `entries` that points at its folder and at an object ID. The object's current row has its attributes and says where
+the bytes are. NFS, SMB, and the filesystem API resolve a path name by name through `entries`; the object protocols use the same rows by key.
+
+```mermaid
+flowchart LR
+    subgraph PG["PostgreSQL"]
+        ctr["containers<br/>root object ID, piece size, name case,<br/>default owner and modes"]
+        ent["entries<br/>(container, parent, name) to object ID"]
+        ver["extents: version rows<br/>object ID, attributes, change counter, content form"]
+        pcs["content_pieces<br/>object offset, length, extent, extent offset, CRC32C"]
+        dat["extents: data extents, state Piece"]
+        shd["extent_shards<br/>where every shard is"]
+        mq["manifest_queue"]
+    end
+    subgraph SN["Storage nodes"]
+        sf["shard files"]
+        ms["manifest segments"]
+    end
+    ctr --> ent
+    ent -->|"object ID"| ver
+    ver -->|"single extent: the row is the extent"| shd
+    ver -->|"piece list"| pcs
+    pcs --> dat
+    pcs -->|"ranges of an earlier version's extent"| ver
+    dat --> shd
+    shd --> sf
+    mq -->|"manifest writer"| ms
+```
+
+Extents never change. A new version names ranges of old extents and of new ones, so writing 4 KiB into a large file stores 4 KiB:
+
+```mermaid
+flowchart LR
+    subgraph v1["Version 1: S3 PutObject, 2 MiB"]
+        p1["single extent"]
+    end
+    subgraph v2["Version 2: NFS appends 96 KiB"]
+        q1["piece 0 to 2 MiB"]
+        q2["piece 2 MiB to 2 MiB + 96 KiB"]
+    end
+    subgraph v3["Version 3: NFS rewrites the first 4 KiB"]
+        r1["piece 0 to 4 KiB"]
+        r2["piece 4 KiB to 2 MiB"]
+        r3["piece 2 MiB to 2 MiB + 96 KiB"]
+    end
+    eo[("extent O, 2 MiB")]
+    en[("extent N, 96 KiB")]
+    ef[("extent F, 4 KiB")]
+    p1 --> eo
+    q1 --> eo
+    q2 --> en
+    r1 --> ef
+    r2 -->|"from offset 4 KiB"| eo
+    r3 --> en
+```
+
+A compaction job later merges small pieces ([STORAGE.md](STORAGE.md)).
+
+### A partial write
+
+An NFS client appends to a file in several `UNSTABLE` writes and commits. SMB takes the same path, with `FLUSH` and `CLOSE` in place of
+`COMMIT`. Nothing reaches PostgreSQL or a storage node before the commit, unless the buffered bytes grow old
+(`Files.WriteBackMaxAgeMs`) or the buffer fills (`Files.WriteBackMaxBytes`).
+
+```mermaid
+sequenceDiagram
+    participant C as NFS client
+    participant A as Controller
+    participant P as PostgreSQL
+    participant S as Storage nodes
+    participant O as Other controllers
+    C->>A: WRITE at 2 MiB, 32 KiB, UNSTABLE (three times)
+    A->>A: Keep the ranges in the write-back buffer
+    A-->>C: OK, UNSTABLE, write verifier V
+    C->>A: COMMIT
+    A->>P: Record one new extent of 96 KiB as Pending, and where its shards go
+    A->>S: PUT its shards
+    S-->>A: Stored
+    A->>P: In one transaction, lock the key and lay the new ranges over the committed piece list
+    A->>P: Set size, times, and change counter, and queue the manifest record
+    P-->>A: Committed
+    A-)O: Object changed
+    A-->>C: OK, verifier V
+```
+
+Two controllers that write one file have a buffer each. Their commits wait for each other on the key's lock, and each lays its ranges
+over what the other committed. A controller that restarts has a new verifier, which tells an NFS client to send its uncommitted writes
+again. An SMB client does not do that ([Durability](SMB.md#durability)).
+
+### Opens and locks across controllers
+
+Opens, share modes, byte-range locks, and SMB oplocks and leases are rows in PostgreSQL, owned by the controller that took them. A request on
+any controller, over either protocol, is checked against all of them.
+
+```mermaid
+flowchart TB
+    nc["NFS client"]
+    sc["SMB client"]
+    oc["S3 client"]
+    subgraph ctls["Controllers"]
+        c1["controller 1<br/>NFS"]
+        c2["controller 2<br/>SMB"]
+        c3["controller 3<br/>S3"]
+    end
+    subgraph pg["PostgreSQL"]
+        inst["fs_state_instances<br/>one per NFS or SMB server, with a lease"]
+        locks["fs_locks, fs_lock_owners"]
+        opens["fs_opens, fs_share_reservations, fs_smb_files"]
+        grants["fs_caching_grants, fs_break_requests<br/>SMB oplocks and leases, NFS delegations"]
+        grace["fs_grace, fs_reclaims"]
+    end
+    nc --> c1
+    sc --> c2
+    oc --> c3
+    c1 --> locks
+    c1 --> opens
+    c2 --> locks
+    c2 --> opens
+    c1 --> grants
+    c2 --> grants
+    c3 -->|"share modes"| opens
+    c3 -->|"a write asks who caches the object"| grants
+    c1 -.->|"renew"| inst
+    c2 -.->|"renew"| inst
+    inst -.->|"an NFS lease lapsed"| grace
+```
+
+When a controller stops renewing for `Files.LockLeaseSeconds` (90), its SMB state is released. Its NFS state is held for reclaim during a
+grace period of `Nfs.GracePeriodSeconds` (90). In Memory mode the same state is in the one controller's memory.
+
+A change over any protocol takes back what SMB and NFSv4 clients cache of the object, on every controller, before it is made. It looks again when it is
+committed, because a grant may have been given meanwhile:
+
+```mermaid
+sequenceDiagram
+    participant Z as S3 client
+    participant C3 as Controller 3
+    participant P as PostgreSQL
+    participant C2 as Controller 2
+    participant Y as SMB client Y
+    Z->>C3: PUT build/out.log
+    C3->>P: Who caches object 3002, or the listing of build/?
+    P-->>C3: Y holds a lease through controller 2
+    C3->>P: Break request, NOTIFY
+    P-->>C2: Break the lease on 3002
+    C2->>Y: Lease break
+    Y->>C2: Cached writes, then the acknowledgment
+    C2->>P: Commit Y's writes, lower the grant
+    P-->>C3: Given up (or Files.RecallTimeoutSeconds passed: revoked)
+    C3->>P: Commit the PUT under the object's lock
+    C3->>P: Who caches object 3002 now? Nobody
+    C3-->>Z: 200
+```
+
+`CachingGrantService` does this for every service that changes objects. It asks an `ICachingGrantIndex` who may hold a grant and each protocol's
+`ICachingGrantHolder` to take it back:
+
+```mermaid
+flowchart LR
+    w["A change over any protocol"] --> svc["CachingGrantService"]
+    svc -->|"who may hold a grant?"| index["ICachingGrantIndex<br/>containers with a share or an export: from memory<br/>grants: fs_caching_grants"]
+    svc --> smb["SmbCachingGrantHolder<br/>oplocks and leases"]
+    svc --> nfs["NfsCachingGrantHolder<br/>read delegations"]
+    smb -->|"lease or oplock break"| sc["SMB client"]
+    nfs -->|"CB_RECALL"| nc["NFSv4 client"]
+```
+
+- **An NFS delegation** is recalled in the same way. The controller that serves the client is told with NOTIFY and calls the client back: over its
+  own connection (v4.1, v4.2) or the address it gave (v4.0). Opens to write and exclusive locks of NFS, SMB, and the filesystem API recall
+  delegations too, in the state stores, and nothing is delegated while any such state exists.
+- **Containers without a share or an export** are known from memory (read once a second), so a write in one asks nothing.
+- **A dead controller's grants** end with its lease, or at the recall timeout when a change comes first.
+- **Warden** grants none, on purpose ([NFS](WARDEN_NFS.md#no-delegations), [SMB](WARDEN_SMB.md#locks-and-share-modes)). Changes made through it recall
+  what the controllers granted.
+
+### Balancing NFS and SMB
+
+```mermaid
+flowchart LR
+    a["NFS client 10.0.0.5"]
+    b["NFS client 10.0.0.9"]
+    c["SMB clients"]
+    subgraph sb["switchboard"]
+        h["2049, 20048, 32803, 111:<br/>Hash of the client's address"]
+        lc["445: LeastConnections"]
+    end
+    c1["controller 1"]
+    c2["controller 2"]
+    c3["controller 3"]
+    a --> h
+    b --> h
+    c --> lc
+    h -->|"10.0.0.5"| c1
+    h -->|"10.0.0.9"| c3
+    lc --> c1
+    lc --> c2
+    lc --> c3
+```
+
+- Each port hashes by itself, so an NFSv3 client's MOUNT, NLM, and rpcbind connections may reach other controllers than its NFS connection. That works, because
+  filehandles and locks are the cluster's.
+- When a controller stops, Switchboard sends its clients to another one at once. That suits SMB. It costs NFS clients that hold locks those
+  locks ([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#nfs-and-smb)).
+
+### The Warden path
+
+Warden ends NFS and SMB connections itself. Each operation passes the same three steps as every other Warden protocol, then becomes a call to
+the filesystem API.
+
+```mermaid
+flowchart TB
+    nfsi["NFS: client certificate over RPC-with-TLS"]
+    smbi["SMB: NTLMv2 with an access key and secret,<br/>or a user ID and SMB password;<br/>or a Kerberos ticket of the tenant's realm"]
+    sys["AUTH_SYS alone, SMB guests"]
+    refuse["Refused"]
+    subgraph w["Warden"]
+        id["1. Identity<br/>certificate thumbprint to its credential;<br/>access key or user to its principal;<br/>Kerberos principal to its user;<br/>the tenant has the protocol and method on"]
+        az["2. Authorization<br/>the operation's permission on the container, by role"]
+        map["3. Tenant mapping<br/>container name to its wx- backend name;<br/>new files take the caller's uid and gid"]
+        deny["Access denied, audited"]
+    end
+    subgraph n["Controllers"]
+        api["REST 8000: filesystem API<br/>/v1.0/containers/wx-.../fs/..."]
+        st["REST 8000: file state<br/>opens and locks"]
+        ev["WebSockets 8002: object events"]
+    end
+    nfsi --> id
+    smbi --> id
+    sys --> refuse
+    id -->|"unknown, or turned off"| refuse
+    id --> az
+    az -->|"not permitted"| deny
+    az --> map
+    map --> api
+    map --> st
+    ev -.->|"drop cached attributes,<br/>SMB change notification"| w
+```
+
+Warden keeps tenant settings, registered certificates, and SMB password hashes in its own database. Locks, opens, and buffered writes are on the
+controllers. A Warden replica sends its NFS calls to one controller at a time, and its SMB calls to one, because a file's buffered writes and
+their commit must reach the same one. It moves to another when that one cannot be reached. [WARDEN_NFS.md](WARDEN_NFS.md) and [WARDEN_SMB.md](WARDEN_SMB.md) have the rules.
 
 ## Writes
 
@@ -364,13 +663,19 @@ sequenceDiagram
 
 The client gets its answer when enough shards are on disk (two of three copies by default) and the transaction is committed. Shards that
 are missing then are added by repair. If the controller dies before the commit, the row is still `Pending`, and the
-janitor removes it with its shards after `Storage.PendingExtentTimeoutSeconds` (3,600). Writers of one key are serialized by a lock in
+`extent-cleanup` schedule removes it with its shards after `Storage.PendingExtentTimeoutSeconds` (3,600). Writers of one key are serialized by a lock in
 PostgreSQL, and the last one wins.
 
 String commands over RESP follow the same protocol inside the engine's transaction. The shards of a `MULTI` are written
 and flushed together just before the commit. Structured writes change member rows in PostgreSQL and touch no file. The
 snapshot writer saves the value to a new extent afterward, and records it as the current snapshot only if the value has
 not changed since it was read.
+
+A write that queues a manifest record (inline content, a piece list, or an attribute change) adds it to
+`manifest_queue` in the same transaction. The manifest writer puts queued records into segments on the storage nodes
+within `Storage.StructuredSnapshotDelaySeconds`. The content that the write replaced stays in storage until then. A writer can ask to
+wait for its record, as inline content does (decision F21 of the file protocols plan). Inline and multi-piece content is written only once every live controller and storage
+node supports it; until then such a write is `409 ClusterUpgradeRequired`.
 
 Multipart parts are staged on the storage nodes, where any controller can read them. Completing the upload concatenates them
 into a new extent through the same write path.
@@ -380,7 +685,9 @@ the entry under the key's lock.
 
 ## Reads
 
-Every read starts in PostgreSQL, which says which extent is current. The controller then takes one of four paths:
+Every read starts in PostgreSQL, which says which row is current and in which form its content is. Inline content is
+answered from the row. A piece list is read piece by piece, each a range of its extent, on the paths below. For a
+single extent the controller takes one of four paths:
 
 | Case | Path |
 |---|---|
@@ -400,16 +707,97 @@ when `Storage.VerifyChecksumOnRead` is on.
 A delete marks the row and returns. The shards go later, after the leases have drained, and under a lock on the row that
 also checks whether a backup, a container snapshot, or a restored object still refers to it. Such an extent is kept as `Retained`.
 
-Each Durable controller runs the same background work, and no controller is a leader. Where two controllers could collide, locks or claims
-in PostgreSQL decide. The janitor finishes deletes, reclaims abandoned writes and uploads, purges expired leases and
-dead controllers, and reports extents that no row names. It does not delete those. It also runs container snapshot
-maintenance: due schedules and their keep rules, expired snapshots, and exclusive bytes. The other loops sweep expired keys, write
-structured snapshots, apply version retention, and send heartbeats. A Memory controller expires keys on access and with a
+Each Durable controller runs the same background work, and no controller is a leader. The work is jobs, which one controller claims at a
+time and any other can finish ([JOBS.md](JOBS.md)). Schedules enqueue the recurring ones: they finish deletes, reclaim abandoned writes
+and uploads, purge expired leases and dead controllers, and report extents that no row names. They do not delete those. They also run
+container snapshot maintenance: due schedules and their keep rules, expired snapshots, and exclusive bytes. Others sweep expired keys, write
+structured snapshots, write queued manifest records to the storage nodes (with a checkpoint segment of the whole
+container every `Files.ManifestCheckpointEvery` segments, after which earlier segments are deleted), apply version
+retention, and send heartbeats. A Memory controller expires keys on access and with a
 sampling loop.
 
 Storage has background work of its own, which any controller with `Storage.Distributed.RunBackgroundJobs` may do: deleting old shards, repairing and
 re-protecting extents, drains, rebalancing, and comparing storage nodes with the database. Claims in PostgreSQL keep two controllers off the same
 extent, and another one goes on when the first stops. Storage nodes check their own files in the meantime and report damage when a controller asks.
+
+## Folder renames
+
+A folder rename has to be quick however much the folder holds, and every reader has to see the new names the moment it returns. Names
+live in the entry tree (`entries`, one row per name, pointing at its parent and its object), so moving a folder is one row update. Each
+object row also stores its full key (`extents.object_key`), though, and that key is what the range readers and the storage-level
+records use. Rewriting those keys for everything under a large folder in the rename's own transaction made a 100,000-name rename take
+two seconds. Decision F25 of the file protocols plan splits the work: the entry moves synchronously, and a durable job rewrites the
+stored keys afterwards.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant N as Controller
+    participant P as PostgreSQL
+    participant W as Rename worker (any controller)
+    C->>N: Rename folder a/ to b/
+    N->>P: In one transaction: move the entry, rekey the folder's own row, record the job and the old prefix a/
+    P-->>N: Committed
+    N-->>C: Success (every protocol sees b/ now)
+    N->>N: Publish one Renamed event for the folder
+    loop Until the walk ends
+        W->>P: Claim the Rename job with a lease of Jobs.LeaseSeconds and a new lease epoch (FOR UPDATE SKIP LOCKED)
+        W->>P: One transaction: check the epoch, rewrite the stored keys of the next Files.RenameBatchKeys names, commit the cursor, renew the lease
+    end
+    W->>P: Mark the job Completed, then release a/ once the container has no open job
+```
+
+The job is a `Rename` job of the [job framework](#background-jobs-and-schedules): a row of `storage_jobs` (migration 29) with the
+folder's object ID as its purpose key, and its old prefix is registered in `fs_rename_prefixes`. Workers (`Files.RenameWorkers` on
+every controller, 2 by default) walk the names under the folder in byte order relative to it, so the cursor of the last committed batch
+is enough to resume after a crash or a restart; a restarted controller takes its jobs back at once, and any controller takes over a job
+whose lease has lapsed, under a new lease epoch that fences the old holder's late batches off. A folder that moves again while its job
+is open restarts the job with the new prefixes. A batch that fails is retried with the framework's backoff, and after
+`Jobs.MaxAttempts` failures in a row the job is `Failed` until an operator retries it (`POST /v1.0/admin/jobs/{id}/retry`).
+
+Readers pay only where they read stored keys. Point reads and namespace operations resolve names through the entry tree and do not
+notice the job. Readers that select by stored key range (listings that do not walk the tree, version listings, `KEYS`, `RANDOMKEY`,
+search index refreshes, backups) call `pepperx_rename_catch_up` first: one index probe when the container has no move, and otherwise
+they run the container's open jobs to the end before they read. Snapshot capture, expiry sweeps, and time series label queries map
+each stored key through `pepperx_key_now` to its current name while the container has an open job. A job's rewrite, like any other
+change of a current file row's key, queues a `Rename` manifest record, so a rebuild from the storage nodes restores current names. Memory
+mode renames synchronously and has no rename jobs. [STORAGE.md](STORAGE.md#folder-renames-and-rename-jobs) has the settings and metrics.
+
+## Background jobs and schedules
+
+Background work that must survive a restart runs on one job framework (decision F27 of the file protocols plan; [JOBS.md](JOBS.md)).
+A job is a row of `storage_jobs` in Durable mode (an in-memory store in Memory mode) with a kind, a scope (tenant, container, object
+ID, node), a typed JSON payload, a cursor, generic progress, a lease with an owner and an epoch, attempts with backoff, a purpose key
+for deduplication, a parent, and a cancel flag. Each controller's job host runs the workers of every registered kind:
+
+```mermaid
+flowchart LR
+    subgraph Controller["Each controller"]
+        host["Job host: workers per kind (claim, step, save cursor, renew lease)"]
+        scheduler["jobs.scheduler loop: fire due schedules"]
+        monitor["jobs.monitor loop: summary metrics, retention"]
+        liveness["Liveness registry: loops report ticks"]
+    end
+    db[("storage_jobs, job_schedules")]
+    host -- "claim with FOR UPDATE SKIP LOCKED; writes fenced by lease epoch" --> db
+    scheduler -- "compare-and-set next run, insert the run" --> db
+    monitor --> db
+    scheduler -.-> liveness
+    monitor -.-> liveness
+```
+
+A handler does one idempotent step at a time from the saved cursor; the host saves the step with the lease epoch of its claim, so a
+worker whose lease was taken over writes nothing. A restarted controller releases the jobs it held; a stopped one's jobs are claimed
+by others after `Jobs.LeaseSeconds`. A schedule enqueues an ordinary job of its kind once for the cluster: the controller that wins the
+compare-and-set on the schedule's next run inserts the run, and the run's purpose key keeps a second one from being enqueued while it
+is open. The few loops that must tick on every controller at a short period (the scheduler, leases, event delivery) stay
+hosted services and report to the liveness registry.
+
+A job that a request waits for (a container delete, a backup, a restore) is created already claimed and runs at once on the controller
+that got the request, so it costs the caller no poll; if that controller dies, another one finishes it. Every transaction in which a job
+changes data checks its lease epoch, so a controller that was paused and lost the job cannot delete or write anything afterwards.
+
+[JOBS.md](JOBS.md#kinds) lists the kinds and schedules. The data protection jobs share the table and keep their own rules.
 
 ## Snapshots and clones
 
@@ -513,7 +901,8 @@ the snapshot file into member rows of its own.
 
 ### Rollback
 
-Rollback runs in the request. With `PreserveCurrent` it first takes a `Safety` snapshot through the capture above, so the
+A rollback is a `SnapshotRollback` job that the request waits for: each key is changed in one transaction with the job's cursor, so
+another controller goes on after the last of them when this one stops. With `PreserveCurrent` the request first takes a `Safety` snapshot through the capture above, so the
 container's state before the rollback can be rolled back to in turn. Then it deletes the live keys the snapshot does not
 hold and restores the keys whose value differs. It does not hold writers back.
 
@@ -548,40 +937,49 @@ In Memory mode both passes write through the ordinary write service and the data
 
 ### What a rebuild restores
 
-`rehydrate --mode Rebuild` (and `Repair`) rebuilds the database from the storage nodes. Snapshots come back from their
-manifests, after the live objects and before files that no row names are reported.
+`rehydrate --mode Rebuild` (and `Repair`) rebuilds the database from the storage nodes. Piece lists, inline content,
+attribute changes, and object IDs come back from the object manifest segments after the extent headers, and for each
+object the newer of the record and the header (by change counter) wins. Each object then takes the key of its last `Rename`
+record, so renames made after an object's content was written survive the rebuild. Snapshots come back from their manifests, after
+the live objects and before files that no row names are reported.
 
 ```mermaid
 flowchart TB
     subgraph sn["Storage nodes"]
         cm["Container and function manifests"]
         ext["Extent shards, each header naming container, key, and version"]
+        om["Object manifest segments: system extents of kind ObjectManifest"]
         sm["Snapshot manifests: system extents in _system"]
     end
     subgraph rh["RehydrationService"]
-        r1["1. Containers from their manifests"]
+        r1["1. Containers and function libraries from their manifests"]
         r2["2. Live objects and versions from extent headers"]
-        r3["3. SnapshotService.RegisterFromManifestsAsync:<br/>each manifest whose snapshot the database does not know"]
-        r4["4. Report files that no row names"]
+        r2b["3. Piece lists, inline content, attributes, object IDs,<br/>and last renames from object manifest segments"]
+        r3["4. SnapshotRegistrar: each manifest whose snapshot<br/>the database does not know, or knows without all its objects"]
+        r4["5. Report files that no row names"]
     end
     subgraph pg["PostgreSQL"]
         live["containers, extents: Active and Noncurrent"]
+        pieces["content_pieces, extents: Piece"]
         snaps["snapshots, Ready, and snapshot_entries"]
-        ret["extents: Retained, for files only snapshots hold"]
+        ret["extents: Retained and Piece, and content_pieces,<br/>for files only snapshots hold"]
         gone["Not rebuilt: snapshot_schedules, clones"]
     end
     cm --> r1 --> live
     ext --> r2 --> live
+    om --> r2b --> pieces
+    r2b --> live
     sm --> r3
     r3 --> snaps
     r3 -->|"a file a live row already has: shared"| live
     r3 -->|"a file only snapshots hold"| ret
-    r1 --> r2 --> r3 --> r4
+    r1 --> r2 --> r2b --> r3 --> r4
 ```
 
 A clone needs no step of its own: its files name it in their headers, so step 2 rebuilds it as an ordinary container.
-An entry whose file is missing from storage is left out with a warning, and the report counts registered snapshots in
-`SnapshotsRestored`.
+An entry whose data is missing from storage is left out; the report counts these in `SnapshotObjectsMissing` and names them under `Drift`.
+It counts registered snapshots in `SnapshotsRestored`, and objects that a later run adds to them in `SnapshotObjectsAdded`; manifest segments are counted in `ManifestSegmentsRead`, `ManifestVersionsRestored`,
+`ManifestRenamesApplied`, `HardLinksRestored` (the names of hard-linked files), and `ObjectIdsRepaired`.
 
 ## Telemetry
 

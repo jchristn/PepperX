@@ -8,6 +8,7 @@ namespace Test.Shared.Suites.Warden
     using System.Threading.Tasks;
     using Amazon.Runtime;
     using Amazon.S3;
+    using PepperX.Core.Settings;
     using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
@@ -99,6 +100,11 @@ namespace Test.Shared.Suites.Warden
         /// Warden. Replaced by <see cref="FailOverAsync"/>.
         /// </summary>
         public WardenServer Server { get; private set; }
+
+        /// <summary>
+        /// The nodes' database when they are one cluster (<see cref="WardenHarnessOptions.Cluster"/>), else null.
+        /// </summary>
+        public string? ClusterDatabase { get; private set; } = null;
 
         /// <summary>
         /// Every Warden instance the harness started, in order: the first one, then replicas from
@@ -236,6 +242,7 @@ namespace Test.Shared.Suites.Warden
         private readonly byte[] _SecretKey;
         private readonly HashSet<int> _StoppedNodes = new HashSet<int>();
         private readonly List<MirroredBackendClient> _Mirrors = new List<MirroredBackendClient>();
+        private string? _ClusterRoot = null;
         private bool _Disposed = false;
 
         private WardenHarness(List<RestTestServer> nodes, WardenHarnessOptions options, WardenSettings settings, int active)
@@ -269,10 +276,28 @@ namespace Test.Shared.Suites.Warden
             if (o.Balanced && o.ActiveNode != 0) throw new ArgumentOutOfRangeException(nameof(options), "ActiveNode does not apply to a balanced harness.");
             List<RestTestServer> nodes = new List<RestTestServer>();
             WardenHarness? harness = null;
+            string? clusterDatabase = null;
+            string? clusterRoot = null;
+            if (o.Cluster)
+            {
+                o.Balanced = true;
+                o.NodeTarget = TestTargetEnum.Durable;
+                clusterDatabase = await PostgresTestFixture.CreateDatabaseAsync(token).ConfigureAwait(false);
+                clusterRoot = StorageTestHelper.NewRoot();
+            }
+
             try
             {
                 for (int i = 0; i < o.NodeCount; i++)
                 {
+                    PepperXSettings? shared = null;
+                    if (o.Cluster)
+                    {
+                        shared = new PepperXSettings { Database = TestEnvironment.SettingsFor(clusterDatabase!) };
+                        await TestStorage.ShareAsync(shared, clusterRoot!, token).ConfigureAwait(false);
+                        shared.Cluster.NodeId = NodeName(i);
+                    }
+
                     RestTestServer node = await RestTestServer.StartAsync(o.NodeTarget, true, true, true, true, s =>
                     {
                         s.S3.BehindWarden = true;
@@ -280,6 +305,15 @@ namespace Test.Shared.Suites.Warden
                         s.Resp.ProxyProtocol.TrustedProxies = new List<string> { "127.0.0.1" };
                         s.Mcp.ProxyProtocol.Enabled = true;
                         s.Mcp.ProxyProtocol.TrustedProxies = new List<string> { "127.0.0.1" };
+                        if (shared != null)
+                        {
+                            s.Database = shared.Database;
+                            s.Storage.Disk.RootDirectory = shared.Storage.Disk.RootDirectory;
+                            s.Storage.Distributed.ClusterKey = shared.Storage.Distributed.ClusterKey;
+                            s.Storage.Distributed.Seeds = shared.Storage.Distributed.Seeds;
+                            s.Cluster.NodeId = shared.Cluster.NodeId;
+                        }
+
                         o.ConfigureNode?.Invoke(s);
                     }, token).ConfigureAwait(false);
                     nodes.Add(node);
@@ -290,6 +324,8 @@ namespace Test.Shared.Suites.Warden
                 else Point(settings, nodes[o.ActiveNode]);
                 o.Configure?.Invoke(settings);
                 harness = new WardenHarness(nodes, o, settings, o.ActiveNode);
+                harness.ClusterDatabase = clusterDatabase;
+                harness._ClusterRoot = clusterRoot;
                 harness.Server = await harness.RunAsync(settings, token).ConfigureAwait(false);
                 harness.BuildServices();
                 if (o.CreateAdministrator)
@@ -309,6 +345,8 @@ namespace Test.Shared.Suites.Warden
                 else
                 {
                     foreach (RestTestServer node in nodes) await node.DisposeAsync().ConfigureAwait(false);
+                    if (clusterDatabase != null) await PostgresTestFixture.DropDatabaseAsync(clusterDatabase).ConfigureAwait(false);
+                    if (clusterRoot != null) StorageTestHelper.Cleanup(clusterRoot);
                 }
 
                 throw;
@@ -353,6 +391,16 @@ namespace Test.Shared.Suites.Warden
             settings.Auth.SecretEncryptionKey = Settings.Auth.SecretEncryptionKey;
             await RunAsync(settings, token).ConfigureAwait(false);
             return settings;
+        }
+
+        /// <summary>
+        /// Stop a Warden instance the harness started, in order.
+        /// </summary>
+        /// <param name="index">Index in <see cref="Servers"/>.</param>
+        /// <returns>Task.</returns>
+        public Task StopWardenAsync(int index)
+        {
+            return StopAsync(index);
         }
 
         /// <summary>
@@ -770,6 +818,8 @@ namespace Test.Shared.Suites.Warden
 
             foreach (MirroredBackendClient mirror in _Mirrors) mirror.Dispose();
             Http.Dispose();
+            if (ClusterDatabase != null) await PostgresTestFixture.DropDatabaseAsync(ClusterDatabase).ConfigureAwait(false);
+            if (_ClusterRoot != null) StorageTestHelper.Cleanup(_ClusterRoot);
             await WardenTestDatabase.DropAsync(Settings.Database).ConfigureAwait(false);
         }
 
@@ -809,7 +859,7 @@ namespace Test.Shared.Suites.Warden
             LoggingModule logging = new LoggingModule();
             logging.Settings.EnableConsole = false;
             WardenServer server = new WardenServer(settings, logging);
-            if (Balanced)
+            if (Balanced && !_Options.Cluster)
             {
                 List<string> urls = new List<string>();
                 foreach (RestTestServer node in _Nodes) urls.Add(node.BaseUrl);

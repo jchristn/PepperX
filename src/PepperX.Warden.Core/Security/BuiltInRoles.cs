@@ -33,12 +33,12 @@ namespace PepperX.Warden.Core.Security
         public const string ContainerAdmin = "ContainerAdmin";
 
         /// <summary>
-        /// <c>Editor</c>: reads and writes container contents.
+        /// <c>Editor</c>: reads and writes container contents, and sees which snapshots there are (<c>Snapshot:Read</c>).
         /// </summary>
         public const string Editor = "Editor";
 
         /// <summary>
-        /// <c>Viewer</c>: reads container contents.
+        /// <c>Viewer</c>: reads container contents, and sees which snapshots there are (<c>Snapshot:Read</c>).
         /// </summary>
         public const string Viewer = "Viewer";
 
@@ -113,7 +113,7 @@ namespace PepperX.Warden.Core.Security
             ResourceTypeEnum[] containerTree = new ResourceTypeEnum[]
             {
                 ResourceTypeEnum.Container, ResourceTypeEnum.Object, ResourceTypeEnum.ObjectVersion, ResourceTypeEnum.SearchIndex,
-                ResourceTypeEnum.Backup, ResourceTypeEnum.Analytics, ResourceTypeEnum.Snapshot
+                ResourceTypeEnum.Backup, ResourceTypeEnum.Analytics, ResourceTypeEnum.Snapshot, ResourceTypeEnum.SnapshotContent
             };
             OperationTypeEnum[] read = new OperationTypeEnum[] { OperationTypeEnum.Read };
 
@@ -136,14 +136,16 @@ namespace PepperX.Warden.Core.Security
                 {
                     Permit("Container administration", containerTree, new OperationTypeEnum[] { OperationTypeEnum.All })
                 }),
-                new BuiltInRoleDefinition(Editor, "Reads the assigned container; reads, writes, and deletes its objects, search indexes, and channels, and, when assigned for the whole tenant, its scripts and functions.", ResourceScopeEnum.Resource, new List<BuiltInPermissionDefinition>
+                new BuiltInRoleDefinition(Editor, "Reads the assigned container; reads, writes, and deletes its objects, search indexes, and channels, and, when assigned for the whole tenant, its scripts and functions. Sees which snapshots and clones there are, but cannot open or change them.", ResourceScopeEnum.Resource, new List<BuiltInPermissionDefinition>
                 {
                     Permit("Edit container contents", contents, new OperationTypeEnum[] { OperationTypeEnum.Read, OperationTypeEnum.Write, OperationTypeEnum.Delete }),
-                    Permit("Edit container contents: read the container", new ResourceTypeEnum[] { ResourceTypeEnum.Container }, read)
+                    Permit("Edit container contents: read the container", new ResourceTypeEnum[] { ResourceTypeEnum.Container }, read),
+                    Permit("Edit container contents: see snapshots", new ResourceTypeEnum[] { ResourceTypeEnum.Snapshot }, read)
                 }),
-                new BuiltInRoleDefinition(Viewer, "Reads the assigned container and its objects, search indexes, and channels, and, when assigned for the whole tenant, runs scripts and functions that only read.", ResourceScopeEnum.Resource, new List<BuiltInPermissionDefinition>
+                new BuiltInRoleDefinition(Viewer, "Reads the assigned container and its objects, search indexes, and channels, and, when assigned for the whole tenant, runs scripts and functions that only read. Sees which snapshots and clones there are, but cannot open or change them.", ResourceScopeEnum.Resource, new List<BuiltInPermissionDefinition>
                 {
-                    Permit("View container contents", new ResourceTypeEnum[] { ResourceTypeEnum.Container, ResourceTypeEnum.Object, ResourceTypeEnum.SearchIndex, ResourceTypeEnum.Channel, ResourceTypeEnum.Script }, read)
+                    Permit("View container contents", new ResourceTypeEnum[] { ResourceTypeEnum.Container, ResourceTypeEnum.Object, ResourceTypeEnum.SearchIndex, ResourceTypeEnum.Channel, ResourceTypeEnum.Script }, read),
+                    Permit("View container contents: see snapshots", new ResourceTypeEnum[] { ResourceTypeEnum.Snapshot }, read)
                 }),
                 new BuiltInRoleDefinition(TenantMember, "Minimal tenant presence: reads tenant metadata.", ResourceScopeEnum.Tenant, new List<BuiltInPermissionDefinition>
                 {

@@ -33,6 +33,26 @@ namespace PepperX.Warden.Core.Enums
         /// <summary>
         /// <c>x-api-key</c> administrator key.
         /// </summary>
-        AdminApiKey
+        AdminApiKey,
+
+        /// <summary>
+        /// A TLS client certificate registered on a credential (NFS over RPC-with-TLS, FP9.2).
+        /// </summary>
+        ClientCertificate,
+
+        /// <summary>
+        /// A Kerberos principal of a tenant's realm, mapped to a user (NFS RPCSEC_GSS, FP9.2a).
+        /// </summary>
+        Kerberos,
+
+        /// <summary>
+        /// SMB: NTLMv2 with an access key and its secret.
+        /// </summary>
+        NtlmAccessKey,
+
+        /// <summary>
+        /// SMB: NTLMv2 with a user ID and the user's SMB password.
+        /// </summary>
+        NtlmSmbPassword
     }
 }

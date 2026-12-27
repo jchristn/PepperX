@@ -13,7 +13,9 @@ namespace Test.Shared
     /// target (the shared server of <see cref="TestTarget.Current"/>), under RESP2 and RESP3, and requires the same
     /// reply from both for every step, compared as the step says (M20-03). Both servers get the same fresh key
     /// prefix per run and both are cleaned of it afterwards. Steps run in database 9 on both servers; a script that
-    /// moves or copies keys to another database uses database 10, which is cleaned too.
+    /// moves or copies keys to another database uses database 10, which is cleaned too. A script flagged with
+    /// <see cref="RedisScript.KnownIncompatibility"/> (a key form PepperX refuses on purpose, F15) is not compared: its
+    /// case is listed as skipped with the reason.
     /// </summary>
     public static class RedisParityRunner
     {
@@ -49,7 +51,8 @@ namespace Test.Shared
         #region Public-Methods
 
         /// <summary>
-        /// A Touchstone case that runs scripts against Redis and the current target (skipped without Redis).
+        /// A Touchstone case that runs scripts against Redis and the current target (skipped without Redis, and skipped
+        /// as a known incompatibility when any script carries <see cref="RedisScript.KnownIncompatibility"/>).
         /// </summary>
         /// <param name="suiteId">Suite id.</param>
         /// <param name="caseId">Case id.</param>
@@ -58,6 +61,11 @@ namespace Test.Shared
         /// <returns>Case.</returns>
         public static TestCaseDescriptor Case(string suiteId, string caseId, string displayName, params RedisScript[] scripts)
         {
+            if (scripts == null) throw new ArgumentNullException(nameof(scripts));
+            foreach (RedisScript script in scripts)
+            {
+                if (script.KnownIncompatibility != null) return KnownIncompatibility(suiteId, caseId, displayName, script.KnownIncompatibility);
+            }
             if (!RedisReference.IsAvailable()) return new TestCaseDescriptor(suiteId, caseId, displayName, _ => Task.CompletedTask, skipReason: RedisReference.SkipReason);
             // Built for the Durable target; TestTarget.Retarget lifts this skip for the Memory target.
             if (!PostgresTestFixture.IsAvailable()) return new TestCaseDescriptor(suiteId, caseId, displayName, _ => Task.CompletedTask, skipReason: "PostgreSQL test database unavailable");
@@ -69,6 +77,36 @@ namespace Test.Shared
                     await CheckAsync(script, ct).ConfigureAwait(false);
                 }
             });
+        }
+
+        /// <summary>
+        /// The skip reason of a parity case that is a known incompatibility: it names a key form PepperX refuses on
+        /// purpose, because since 0.7.0 every key is a file path (archive/FILE_PROTOCOLS_PLAN.md F15; see the "Keys that are
+        /// not file paths" section of docs/RESP_COMPATIBILITY.md). Redis accepts the key, PepperX answers
+        /// <c>ERR invalid key '&lt;key&gt;': &lt;reason&gt;</c>, so the replies cannot agree.
+        /// </summary>
+        /// <param name="form">The key form, for example <c>the empty key</c> or <c>a key containing NUL</c>.</param>
+        /// <returns>Reason text.</returns>
+        public static string KnownIncompatibilityReason(string form)
+        {
+            if (String.IsNullOrEmpty(form)) throw new ArgumentNullException(nameof(form));
+            return "Known incompatibility (F15): " + form + " is not a valid key in PepperX";
+        }
+
+        /// <summary>
+        /// A parity case that is not run because it is a known incompatibility with Redis: it is listed and reported
+        /// as skipped with the reason, never as a failure. The refusal itself is tested by PepperX-only cases
+        /// (FsNamespace, T-BIN-13).
+        /// </summary>
+        /// <param name="suiteId">Suite id.</param>
+        /// <param name="caseId">Case id.</param>
+        /// <param name="displayName">Display name.</param>
+        /// <param name="reason">Reason, normally from <see cref="KnownIncompatibilityReason"/>.</param>
+        /// <returns>Case.</returns>
+        public static TestCaseDescriptor KnownIncompatibility(string suiteId, string caseId, string displayName, string reason)
+        {
+            if (String.IsNullOrEmpty(reason)) throw new ArgumentNullException(nameof(reason));
+            return new TestCaseDescriptor(suiteId, caseId, displayName, _ => Task.CompletedTask, skipReason: reason);
         }
 
         /// <summary>
@@ -93,6 +131,8 @@ namespace Test.Shared
         /// <returns>Task.</returns>
         public static async Task CheckAsync(RedisScript script, CancellationToken token)
         {
+            if (script == null) throw new ArgumentNullException(nameof(script));
+            if (script.KnownIncompatibility != null) throw new InvalidOperationException("Script " + script.Name + " is not compared with Redis: " + script.KnownIncompatibility);
             if (!script.EmptyKey)
             {
                 await CheckUnlockedAsync(script, token).ConfigureAwait(false);

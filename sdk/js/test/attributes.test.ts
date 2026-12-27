@@ -98,6 +98,45 @@ describe('object metadata fixtures', () => {
     const m = toObjectMetadata({ Key: 'k' });
     expect([m.userMetadata, m.contentDisposition, m.checksumAlgorithm, m.checksumType, m.partCount]).toEqual([{}, null, null, null, null]);
     expect(toObjectMetadata({ Key: 'k', ChecksumAlgorithm: 'Md5Future' }).checksumAlgorithm).toBe('Md5Future');
+    expect(m.fileAttributes).toBeNull();
+  });
+
+  it('parses the FileAttributes block', () => {
+    const a = toObjectMetadata(fixture('metadata-file-attributes.json')).fileAttributes;
+    expect(a).not.toBeNull();
+    expect([a!.objectId, a!.kind, a!.mode, a!.uid, a!.gid, a!.linkCount, a!.changeCounter]).toEqual([4182, 'File', '0644', 1000, 1000, 1, 43]);
+    expect(a!.birthUtc!.toISOString()).toBe('2026-12-22T08:00:11.000Z');
+    expect(a!.modifiedUtc).toBeInstanceOf(Date);
+    expect(a!.accessedUtc).toBeInstanceOf(Date);
+    expect(a!.changedUtc).toBeInstanceOf(Date);
+    expect(a!.dosAttributes).toEqual(['Archive']);
+  });
+
+  it('parses the FileAttributes of a write result', async () => {
+    const withAttributes = { ...WRITE_RESULT, FileAttributes: { ObjectId: 4182, Kind: 'File', Mode: '0640', LinkCount: 2 } };
+    const { client } = cannedClient(() => new Response(JSON.stringify(withAttributes), { status: 201 }));
+    const written = await client.writeObject('fixtures', 'report.pdf', 'pdf-bytes');
+    expect(written.fileAttributes!.mode).toBe('0640');
+    expect(written.fileAttributes!.linkCount).toBe(2);
+    const without = cannedClient(() => created()).client;
+    expect((await without.writeObject('fixtures', 'report.pdf', 'pdf-bytes')).fileAttributes).toBeNull();
+  });
+});
+
+describe('metadata updates', () => {
+  it('sends fileAttributes with only the fields set, in the wire shape', async () => {
+    const { client, sent } = cannedClient(() => new Response(JSON.stringify(WRITE_RESULT), { status: 200, headers: { 'content-type': 'application/json' } }));
+    await client.updateObjectMetadata('fixtures', 'report.pdf', {
+      fileAttributes: { mode: '0640', gid: 2000, modifiedUtc: new Date(Date.UTC(2026, 11, 23, 10, 0, 0)), dosAttributes: ['ReadOnly'] },
+    });
+    expect(sent[0]!.method).toBe('PUT');
+    expect(sent[0]!.url.pathname).toBe('/v1.0/containers/fixtures/object/metadata');
+    const body = JSON.parse(String(sent[0]!.body));
+    expect(body.FileAttributes).toEqual({ Mode: '0640', Gid: 2000, ModifiedUtc: '2026-12-23T10:00:00.000Z', DosAttributes: ['ReadOnly'] });
+    expect(body.Labels).toBeUndefined();
+
+    await client.updateObjectMetadata('fixtures', 'report.pdf', { labels: ['a'] });
+    expect(JSON.parse(String(sent[1]!.body)).FileAttributes).toBeUndefined();
   });
 });
 
@@ -313,7 +352,17 @@ describe('WebSocket attributes', () => {
         const reply =
           request.Operation === 'ObjectRead'
             ? { ...fixture('ws-read-attributes.json'), RequestId: request.RequestId }
-            : { RequestId: request.RequestId, Type: 'Response', Success: true, StatusCode: 201, Result: WRITE_RESULT };
+            : request.Operation === 'ObjectUpdateMetadata' && request.Key === 'missing'
+              ? {
+                  RequestId: request.RequestId,
+                  Type: 'Response',
+                  Success: false,
+                  StatusCode: 404,
+                  Error: { Error: 'NoSuchVersion', Message: 'No such version.' },
+                }
+              : request.Operation === 'ObjectUpdateMetadata'
+                ? { ...fixture('ws-update-metadata.json'), RequestId: request.RequestId }
+                : { RequestId: request.RequestId, Type: 'Response', Success: true, StatusCode: 201, Result: WRITE_RESULT };
         socket.send(JSON.stringify(reply));
       });
     });
@@ -365,6 +414,51 @@ describe('WebSocket attributes', () => {
       await expect(ws.writeObject('c', 'k', new Uint8Array(), { ifNoneMatch: '*' })).rejects.toThrow(/no conditions/);
       await expect(ws.writeValue('c', 'k', { Type: 'Hash', Value: { a: '1' } }, { ifNoneMatch: '*' })).rejects.toThrow(TypeError);
       expect(received.length).toBe(count);
+    } finally {
+      await ws.close();
+    }
+  });
+
+  it('sends ObjectUpdateMetadata with the body, Key or KeyBase64, and VersionId, and maps ws-update-metadata.json', async () => {
+    const ws = new PepperXWebsocketClient(url, { WebSocketImpl: WebSocket as unknown as new (url: string) => WebSocketLike });
+    await ws.connect();
+    try {
+      const result = await ws.updateObjectMetadata('c', 'report.pdf', {
+        labels: ['final'],
+        tags: { owner: 'ops' },
+        metadataObject: { pages: 3 },
+        fileAttributes: { mode: '0640', gid: 2000, modifiedUtc: new Date('2026-12-22T08:00:00Z'), dosAttributes: ['ReadOnly'] },
+      });
+      let sent = received.at(-1);
+      expect(sent.Operation).toBe('ObjectUpdateMetadata');
+      expect(sent.Container).toBe('c');
+      expect(sent.Key).toBe('report.pdf');
+      expect(sent.VersionId).toBeUndefined();
+      expect(sent.Body.Labels).toEqual(['final']);
+      expect(sent.Body.Tags).toEqual({ owner: 'ops' });
+      expect(sent.Body.Object).toEqual({ pages: 3 });
+      expect(sent.Body.ClearObject).toBe(false);
+      expect(Object.keys(sent.Body.FileAttributes).sort()).toEqual(['DosAttributes', 'Gid', 'Mode', 'ModifiedUtc']);
+      expect(sent.Body.FileAttributes.Mode).toBe('0640');
+      expect(sent.Body.FileAttributes.Gid).toBe(2000);
+      expect(new Date(sent.Body.FileAttributes.ModifiedUtc).toISOString()).toBe('2026-12-22T08:00:00.000Z');
+      expect(result.key).toBe('report.pdf');
+      expect(result.extentId).toBe('ext_mxm1q2r3_9hTxuX7phRJ');
+      expect(result.replaced).toBe(true);
+      expect(result.version).toBe(9);
+      expect(result.versionId).toBe('null');
+
+      await ws.updateObjectMetadata('c', new Uint8Array([0xff, 0x00, 0x41]), { clearObject: true, tags: {}, versionId: 'v1' });
+      sent = received.at(-1);
+      expect(sent.Key).toBeUndefined();
+      expect(sent.KeyBase64).toBe('/wBB');
+      expect(sent.VersionId).toBe('v1');
+      expect(sent.Body).toEqual({ ClearObject: true, Tags: {} });
+
+      await expect(ws.updateObjectMetadata('c', 'missing', { labels: [], versionId: 'v9' })).rejects.toMatchObject({
+        errorType: 'NoSuchVersion',
+        statusCode: 404,
+      });
     } finally {
       await ws.close();
     }

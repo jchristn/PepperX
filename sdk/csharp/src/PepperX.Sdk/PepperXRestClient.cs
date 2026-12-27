@@ -1611,6 +1611,10 @@ namespace PepperX.Sdk
                 notAllowed.IsDeleteMarker = String.Equals(Header(response, DeleteMarkerHeader), "true", StringComparison.OrdinalIgnoreCase);
                 notAllowed.VersionId = Header(response, VersionIdHeader);
             }
+            else if (exception is WriteBufferFullException bufferFull)
+            {
+                bufferFull.RetryAfter = RetryAfterOf(response);
+            }
 
             throw exception;
         }

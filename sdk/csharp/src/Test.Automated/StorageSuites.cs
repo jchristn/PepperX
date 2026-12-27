@@ -56,6 +56,7 @@ namespace PepperX.Sdk.Test.Automated
             cases.Add(Unit("WaitEnds", "Waiting returns the job in each final state and reports each read", WaitEndsAsync));
             cases.Add(Unit("WaitFails", "Waiting times out, and throws for a missing job", WaitFailsAsync));
             cases.Add(Unit("AllPages", "All-pages helpers follow tokens, or Skip without them, and keep the query", AllPagesAsync));
+            cases.Add(Unit("RenamedEvents", "events-renamed.json: Renamed events carry PreviousKey, PreviousKeyBase64, and PreviousKeyBytes; other events none", RenamedEventsAsync));
             return new TestSuiteDescriptor(U, "SDK: storage administration (unit)", cases);
         }
 
@@ -96,6 +97,65 @@ namespace PepperX.Sdk.Test.Automated
             throw new FileNotFoundException("Storage fixture not found.");
         }
 
+        private static JsonObject LoadEventFixture()
+        {
+            DirectoryInfo? directory = new DirectoryInfo(AppContext.BaseDirectory);
+            while (directory != null)
+            {
+                string candidate = Path.Combine(directory.FullName, "sdk", "fixtures", "objects", "events-renamed.json");
+                if (!File.Exists(candidate)) candidate = Path.Combine(directory.FullName, "fixtures", "objects", "events-renamed.json");
+                if (File.Exists(candidate)) return JsonNode.Parse(File.ReadAllText(candidate))!.AsObject();
+                directory = directory.Parent;
+            }
+            throw new FileNotFoundException("Renamed event fixture not found.");
+        }
+
+        private static async Task RenamedEventsAsync()
+        {
+            JsonArray cases = LoadEventFixture()["Events"]!.AsArray();
+            List<JsonObject> pushes = new List<JsonObject>();
+            foreach (JsonNode? item in cases)
+            {
+                pushes.Add(new JsonObject { ["Type"] = "Notification", ["SubscriptionId"] = "sub_1", ["Event"] = item!["Event"]!.DeepClone() });
+            }
+            using (VersioningSuites.FakeWebsocketServer server = new VersioningSuites.FakeWebsocketServer(
+                request => new JsonObject
+                {
+                    ["RequestId"] = request["RequestId"]!.DeepClone(),
+                    ["Type"] = "Response",
+                    ["Success"] = true,
+                    ["StatusCode"] = 200,
+                    ["Result"] = new JsonObject { ["SubscriptionId"] = "sub_1" }
+                },
+                request => request["Operation"]!.GetValue<string>() == "Subscribe" ? pushes : new List<JsonObject>()))
+            await using (PepperXWebsocketClient client = new PepperXWebsocketClient(server.Url))
+            {
+                List<ObjectEvent> events = new List<ObjectEvent>();
+                object gate = new object();
+                client.NotificationReceived += (sender, args) => { lock (gate) events.Add(args.Event); };
+                await client.ConnectAsync(CancellationToken.None).ConfigureAwait(false);
+                await client.SubscribeAsync(new ObjectEventFilter { EventTypes = new List<ObjectEventTypeEnum> { ObjectEventTypeEnum.Renamed } }).ConfigureAwait(false);
+                SdkSuites.AssertEqual("[\"Renamed\"]", server.Last!["Body"]!["EventTypes"]!.ToJsonString(), "filter names Renamed");
+                await SdkSuites.WaitUntilAsync(() => { lock (gate) return events.Count >= cases.Count; }, TimeSpan.FromSeconds(10), "every event", CancellationToken.None).ConfigureAwait(false);
+                lock (gate)
+                {
+                    for (int i = 0; i < cases.Count; i++)
+                    {
+                        JsonObject expected = cases[i]!.AsObject();
+                        ObjectEvent actual = events[i];
+                        string what = expected["Name"]!.GetValue<string>() + " ";
+                        SdkSuites.AssertEqual(expected["Event"]!["EventType"]!.GetValue<string>(), actual.EventType.ToString(), what + "EventType");
+                        SdkSuites.AssertEqual(expected["ExpectedKeyHex"]!.GetValue<string>(), Convert.ToHexString(actual.KeyBytes!).ToLowerInvariant(), what + "KeyBytes");
+                        SdkSuites.AssertEqual(expected["ExpectedPreviousKey"]?.GetValue<string>(), actual.PreviousKey, what + "PreviousKey");
+                        SdkSuites.AssertEqual(expected["Event"]!["PreviousKeyBase64"]?.GetValue<string>(), actual.PreviousKeyBase64, what + "PreviousKeyBase64");
+                        SdkSuites.AssertEqual(expected["Event"]!["ObjectId"]?.GetValue<long>(), actual.ObjectId, what + "ObjectId");
+                        string? hex = actual.PreviousKeyBytes == null ? null : Convert.ToHexString(actual.PreviousKeyBytes).ToLowerInvariant();
+                        SdkSuites.AssertEqual(expected["ExpectedPreviousKeyHex"]?.GetValue<string>(), hex, what + "PreviousKeyBytes");
+                    }
+                }
+            }
+        }
+
         private static JsonSerializerOptions CreateOptions()
         {
             JsonSerializerOptions options = new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
@@ -115,10 +175,11 @@ namespace PepperX.Sdk.Test.Automated
             return job;
         }
 
-        private static JsonObject? Answer(JsonObject call)
+        private static JsonNode? Answer(JsonObject call)
         {
             if (call["Returns"] == null) return null;
             JsonObject record = _Fixture["Records"]![call["Returns"]!.GetValue<string>()]!.DeepClone().AsObject();
+            if (call["Array"]?.GetValue<bool>() == true) return new JsonArray { record };
             if (!call["Page"]!.GetValue<bool>()) return record;
             return new JsonObject { ["Success"] = true, ["MaxResults"] = 25, ["EndOfResults"] = true, ["TotalRecords"] = 1, ["Objects"] = new JsonArray { record } };
         }
@@ -134,11 +195,12 @@ namespace PepperX.Sdk.Test.Automated
                 {
                     case "container": arguments.Add(call["Container"]!.GetValue<string>()); break;
                     case "id":
+                    case "idOrName":
                     case "planId": arguments.Add(call["Id"]!.GetValue<string>()); break;
                     case "confirmDataLoss": arguments.Add(true); break;
                     case "tolerancePercent": arguments.Add(call["Request"]!["TolerancePercent"]!.GetValue<int>()); break;
                     case "token": arguments.Add(CancellationToken.None); break;
-                    default: arguments.Add(call["Request"].Deserialize(parameter.ParameterType, _Json)); break;
+                    default: arguments.Add((call["Request"] ?? call["Query"]).Deserialize(parameter.ParameterType, _Json)); break;
                 }
             }
             Task task = (Task)method.Invoke(client, arguments.ToArray())!;
@@ -164,6 +226,11 @@ namespace PepperX.Sdk.Test.Automated
             }
             JsonNode wire = JsonSerializer.SerializeToNode(result, result!.GetType(), _Json)!;
             if (call["Page"]!.GetValue<bool>()) wire = wire["Objects"]![0]!;
+            if (call["Array"]?.GetValue<bool>() == true)
+            {
+                SdkSuites.AssertEqual(1, wire.AsArray().Count, "records of the result");
+                wire = wire[0]!;
+            }
             JsonObject record = _Fixture["Records"]![call["Returns"]!.GetValue<string>()]!.AsObject();
             CheckContains(record, wire, "result");
             SdkSuites.AssertEqual(record.Count, wire.AsObject().Count, "fields of the result");

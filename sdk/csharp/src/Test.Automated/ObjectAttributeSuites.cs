@@ -30,7 +30,7 @@ namespace PepperX.Sdk.Test.Automated
 
         private const string U = "SdkObjectAttributes";
         private const string L = "SdkObjectAttributesLive";
-        private const string WriteResponse = "{\"ExtentId\":\"ext_1\",\"Key\":\"report.pdf\",\"ContainerId\":\"ctr_1\",\"SizeBytes\":9,\"Sha256\":\"ab\",\"Md5\":\"cd\",\"Replaced\":false,\"ValueType\":\"String\",\"Version\":1,\"VersionId\":\"null\"}";
+        private const string WriteResponse = "{\"ExtentId\":\"ext_1\",\"Key\":\"report.pdf\",\"ContainerId\":\"ctr_1\",\"SizeBytes\":9,\"Sha256\":\"ab\",\"Md5\":\"cd\",\"Replaced\":false,\"ValueType\":\"String\",\"Version\":1,\"VersionId\":\"null\",\"FileAttributes\":{\"ObjectId\":4182,\"Kind\":\"File\",\"Mode\":\"0640\",\"LinkCount\":2}}";
         private const string Quoted = "\"ccddd5b3b30a96131e643da414673113\"";
 
         #endregion
@@ -78,6 +78,50 @@ namespace PepperX.Sdk.Test.Automated
 
                     ObjectMetadata bare = JsonSerializer.Deserialize<ObjectMetadata>("{\"Key\":\"k\",\"UserMetadata\":null}")!;
                     SdkSuites.Assert(bare.UserMetadata != null && bare.UserMetadata.Count == 0, "UserMetadata is never null");
+                    SdkSuites.Assert(attributes.FileAttributes == null, "no FileAttributes block parses as null");
+                }),
+
+                Unit("FileAttributesModel", "metadata-file-attributes.json parses the FileAttributes block", async () =>
+                {
+                    ObjectMetadata metadata = await ReadMetadataFixtureAsync("metadata-file-attributes.json").ConfigureAwait(false);
+                    SdkSuites.Assert(metadata.FileAttributes != null, "FileAttributes present");
+                    Models.FileAttributes attributes = metadata.FileAttributes!;
+                    SdkSuites.AssertEqual(4182L, attributes.ObjectId, "object ID");
+                    SdkSuites.AssertEqual("File", attributes.Kind, "kind");
+                    SdkSuites.AssertEqual("0644", attributes.Mode, "mode");
+                    SdkSuites.AssertEqual(1000L, attributes.Uid, "uid");
+                    SdkSuites.AssertEqual(1000L, attributes.Gid, "gid");
+                    SdkSuites.AssertEqual(1, attributes.LinkCount, "link count");
+                    SdkSuites.AssertEqual(new DateTime(2026, 12, 22, 8, 0, 11, DateTimeKind.Utc), attributes.BirthUtc!.Value.ToUniversalTime(), "birth");
+                    SdkSuites.Assert(attributes.ModifiedUtc.HasValue && attributes.AccessedUtc.HasValue && attributes.ChangedUtc.HasValue, "timestamps");
+                    SdkSuites.AssertEqual(43L, attributes.ChangeCounter, "change counter");
+                    SdkSuites.AssertEqual(1, attributes.DosAttributes!.Count, "one Windows attribute");
+                    SdkSuites.AssertEqual("Archive", attributes.DosAttributes[0], "Archive");
+                }),
+
+                Unit("FileAttributesUpdate", "UpdateMetadataRequest.FileAttributes sends only the fields set", async () =>
+                {
+                    FixtureExchangeHandler handler = new FixtureExchangeHandler(200, null, WriteResponse);
+                    using (HttpClient http = new HttpClient(handler))
+                    using (PepperXRestClient client = new PepperXRestClient("http://test", http))
+                    {
+                        UpdateMetadataRequest update = new UpdateMetadataRequest
+                        {
+                            FileAttributes = new Models.FileAttributes { Mode = "0640", Gid = 2000, DosAttributes = new List<string> { "ReadOnly" } }
+                        };
+                        await client.UpdateObjectMetadataAsync("fixtures", "report.pdf", update).ConfigureAwait(false);
+                        SdkSuites.AssertEqual("PUT", handler.LastMethod, "method");
+                        JsonObject body = JsonNode.Parse(handler.LastBody)!.AsObject();
+                        JsonObject sent = body["FileAttributes"]!.AsObject();
+                        SdkSuites.AssertEqual(3, sent.Count, "only the three fields set");
+                        SdkSuites.AssertEqual("0640", sent["Mode"]!.GetValue<string>(), "mode");
+                        SdkSuites.AssertEqual(2000L, sent["Gid"]!.GetValue<long>(), "gid");
+                        SdkSuites.AssertEqual("ReadOnly", sent["DosAttributes"]![0]!.GetValue<string>(), "Windows attributes");
+                        SdkSuites.Assert(body["Labels"] == null, "labels not sent");
+
+                        await client.UpdateObjectMetadataAsync("fixtures", "report.pdf", new UpdateMetadataRequest { Labels = new List<string>() }).ConfigureAwait(false);
+                        SdkSuites.Assert(JsonNode.Parse(handler.LastBody)!.AsObject()["FileAttributes"] == null, "no FileAttributes when not set");
+                    }
                 }),
 
                 Unit("ReadAttributes", "read-attributes.json: the REST read result carries user metadata and the content headers", async () =>
@@ -185,6 +229,8 @@ namespace PepperX.Sdk.Test.Automated
                             IfMatch = Quoted
                         }).ConfigureAwait(false);
                         SdkSuites.AssertEqual("ext_1", write.ExtentId, "write result");
+                        SdkSuites.AssertEqual("0640", write.FileAttributes!.Mode, "the write result's mode");
+                        SdkSuites.AssertEqual(2, write.FileAttributes!.LinkCount, "the write result's link count");
                         SdkSuites.AssertEqual("PUT", handler.LastMethod, "a raw PUT");
                         SdkSuites.AssertEqual("pdf-bytes", handler.LastBody, "raw body");
                         SdkSuites.AssertEqual("application/pdf", handler.LastHeaders["Content-Type"], "content type");
@@ -339,6 +385,54 @@ namespace PepperX.Sdk.Test.Automated
                         await ExpectAsync<NotSupportedException>(() => ws.WriteObjectAsync("fixtures", "k", Encoding.UTF8.GetBytes("x"), new WriteObjectRequest { IfNoneMatch = "*" }), "If-None-Match over WebSockets").ConfigureAwait(false);
                         await ExpectAsync<NotSupportedException>(() => ws.WriteValueAsync("fixtures", "h", Hash(), new WriteObjectRequest { IfNoneMatch = "*" }), "a structured value's condition over WebSockets").ConfigureAwait(false);
                         await ExpectAsync<ArgumentException>(() => ws.WriteValueAsync("fixtures", "h", Hash(), new WriteObjectRequest { UserMetadata = new Dictionary<string, string> { { "a", "b" } } }), "attributes on a structured value over WebSockets").ConfigureAwait(false);
+                    }
+                }),
+
+                Unit("WebsocketMetadataUpdate", "ws-update-metadata.json: ObjectUpdateMetadata sends the body, Key or KeyBase64, and VersionId, and parses the write result", async () =>
+                {
+                    using (VersioningSuites.FakeWebsocketServer server = new VersioningSuites.FakeWebsocketServer(MetadataUpdateAnswer))
+                    await using (PepperXWebsocketClient ws = new PepperXWebsocketClient(server.Url))
+                    {
+                        await ws.ConnectAsync().ConfigureAwait(false);
+                        UpdateMetadataRequest update = new UpdateMetadataRequest
+                        {
+                            Labels = new List<string> { "final" },
+                            Tags = new Dictionary<string, string> { { "owner", "ops" } },
+                            Object = new Dictionary<string, object> { { "pages", 3 } },
+                            FileAttributes = new Models.FileAttributes { Mode = "0640", Gid = 2000, DosAttributes = new List<string> { "ReadOnly" } }
+                        };
+                        ObjectWriteResponse result = await ws.UpdateObjectMetadataAsync("fixtures", "report.pdf", update).ConfigureAwait(false);
+                        JsonObject sent = server.Last!;
+                        SdkSuites.AssertEqual("ObjectUpdateMetadata", sent["Operation"]!.GetValue<string>(), "operation");
+                        SdkSuites.AssertEqual("fixtures", sent["Container"]!.GetValue<string>(), "container");
+                        SdkSuites.AssertEqual("report.pdf", sent["Key"]!.GetValue<string>(), "key");
+                        SdkSuites.Assert(sent["VersionId"] == null && sent["KeyBase64"] == null, "no VersionId or KeyBase64");
+                        JsonObject body = sent["Body"]!.AsObject();
+                        SdkSuites.AssertEqual("final", body["Labels"]![0]!.GetValue<string>(), "labels");
+                        SdkSuites.AssertEqual("ops", body["Tags"]!["owner"]!.GetValue<string>(), "tags");
+                        SdkSuites.AssertEqual(3, body["Object"]!["pages"]!.GetValue<int>(), "metadata object");
+                        SdkSuites.Assert(!body["ClearObject"]!.GetValue<bool>(), "clear object false");
+                        JsonObject attributes = body["FileAttributes"]!.AsObject();
+                        SdkSuites.AssertEqual(3, attributes.Count, "only the three attributes set");
+                        SdkSuites.AssertEqual("0640", attributes["Mode"]!.GetValue<string>(), "mode");
+                        SdkSuites.AssertEqual(2000L, attributes["Gid"]!.GetValue<long>(), "gid");
+                        SdkSuites.AssertEqual("report.pdf", result.Key, "result key");
+                        SdkSuites.AssertEqual("ext_mxm1q2r3_9hTxuX7phRJ", result.ExtentId, "result extent");
+                        SdkSuites.Assert(result.Replaced, "replaced");
+                        SdkSuites.AssertEqual(9L, result.Version, "version");
+                        SdkSuites.AssertEqual("null", result.VersionId, "version ID");
+
+                        await ws.UpdateObjectMetadataAsync("fixtures", new byte[] { 0xFF, 0x00, 0x41 }, new UpdateMetadataRequest { Tags = new Dictionary<string, string>(), ClearObject = true }, "v1").ConfigureAwait(false);
+                        sent = server.Last!;
+                        SdkSuites.Assert(sent["Key"] == null, "a binary key sends no Key");
+                        SdkSuites.AssertEqual("/wBB", sent["KeyBase64"]!.GetValue<string>(), "KeyBase64");
+                        SdkSuites.AssertEqual("v1", sent["VersionId"]!.GetValue<string>(), "VersionId");
+                        body = sent["Body"]!.AsObject();
+                        SdkSuites.Assert(body["ClearObject"]!.GetValue<bool>(), "clear object");
+                        SdkSuites.AssertEqual(0, body["Tags"]!.AsObject().Count, "empty tags replace the set");
+                        SdkSuites.Assert(body["Labels"] == null && body["FileAttributes"] == null, "unset fields are absent");
+
+                        await ExpectAsync<NoSuchVersionException>(() => ws.UpdateObjectMetadataAsync("fixtures", "missing", new UpdateMetadataRequest { Labels = new List<string>() }, "v9"), "an unknown version").ConfigureAwait(false);
                     }
                 }),
 
@@ -743,6 +837,27 @@ namespace PepperX.Sdk.Test.Automated
             }
 
             throw new Exception("Assertion failed: " + what + " must throw " + typeof(T).Name);
+        }
+
+        private static JsonObject MetadataUpdateAnswer(JsonObject request)
+        {
+            string operation = request["Operation"]!.GetValue<string>();
+            if (request["Key"]?.GetValue<string>() == "missing")
+            {
+                return new JsonObject
+                {
+                    ["RequestId"] = request["RequestId"]!.GetValue<string>(),
+                    ["Operation"] = operation,
+                    ["Success"] = false,
+                    ["StatusCode"] = 404,
+                    ["Error"] = new JsonObject { ["Error"] = "NoSuchVersion", ["Message"] = "No such version." }
+                };
+            }
+
+            JsonObject recorded = JsonNode.Parse(FixtureExchangeHandler.FixtureText("objects", "ws-update-metadata.json"))!.AsObject();
+            recorded["RequestId"] = request["RequestId"]!.GetValue<string>();
+            recorded["Operation"] = operation;
+            return recorded;
         }
 
         private static JsonObject WebsocketAnswer(JsonObject request)

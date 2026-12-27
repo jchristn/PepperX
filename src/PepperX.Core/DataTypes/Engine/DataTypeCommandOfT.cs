@@ -6,6 +6,7 @@ namespace PepperX.Core.DataTypes.Engine
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes.Parsing;
     using PepperX.Core.Enums;
+    using PepperX.Core.Memory;
     using PepperX.Core.Telemetry;
 
     /// <summary>
@@ -91,6 +92,10 @@ namespace PepperX.Core.DataTypes.Engine
         {
             if (engine == null && (Spec.Flags & DataTypeCommandFlagsEnum.NoEngine) == 0) throw new ArgumentNullException(nameof(engine));
             if (context == null) throw new ArgumentNullException(nameof(context));
+            // FP6.8. The Durable engine checks in the command's transaction.
+            if (context.ShareClient != null && engine is MemoryDataTypeEngine memory) memory.Store.ShareModes?.Require(context, Spec, TypedRequest);
+            PepperX.Core.FileState.CachingGrantService? caching = Spec.IsWrite ? engine?.CachingGrants : null;
+            if (caching != null) return CommandCaching.ExecuteAsync(caching, this, context, engine!.Mode == ServerModeEnum.Memory, () => _Execute(engine!, context, TypedRequest, token), token);
             return _Execute(engine!, context, TypedRequest, token);
         }
 

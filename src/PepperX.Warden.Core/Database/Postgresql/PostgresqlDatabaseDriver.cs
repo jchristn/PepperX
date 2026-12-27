@@ -71,6 +71,7 @@ namespace PepperX.Warden.Core.Database.Postgresql
             AuthzVersions = new PostgresqlAuthzVersionMethods(this);
             RequestNonces = new PostgresqlRequestNonceMethods(this);
             Leases = new PostgresqlLeaseMethods(this);
+            FileInstances = new PostgresqlFileInstanceMethods(this);
             McpSessions = new PostgresqlMcpSessionMethods(this);
             AuditRecords = new PostgresqlAuditRecordMethods(this);
             RequestHistory = new PostgresqlRequestHistoryMethods(this);
@@ -78,6 +79,10 @@ namespace PepperX.Warden.Core.Database.Postgresql
             ContainerRespIndexes = new PostgresqlContainerRespIndexMethods(this);
             ProtectionPolicyPublications = new PostgresqlProtectionPolicyPublicationMethods(this);
             Ownership = new PostgresqlOwnershipMethods(this);
+            TenantFileProtocols = new PostgresqlTenantFileProtocolMethods(this);
+            PosixIds = new PostgresqlPosixIdMethods(this);
+            ClientCertificates = new PostgresqlClientCertificateMethods(this);
+            KerberosRealms = new PostgresqlKerberosRealmMethods(this);
         }
 
         /// <inheritdoc />

@@ -63,6 +63,12 @@ namespace Test.Shared.Suites.Warden
         public bool Balanced { get; set; } = false;
 
         /// <summary>
+        /// The nodes are one Durable cluster: one database and one storage, and Warden balances across them
+        /// (<see cref="Balanced"/>, without copying containers). Needs the PostgreSQL test server. Default false.
+        /// </summary>
+        public bool Cluster { get; set; } = false;
+
+        /// <summary>
         /// Warden's REST data plane. Default true.
         /// </summary>
         public bool Rest { get; set; } = true;

@@ -8,6 +8,7 @@ namespace PepperX.Core.Services
     using System.IO;
     using System.Text;
     using System.Text.RegularExpressions;
+    using System.Text.Json.Nodes;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Caching;
@@ -20,6 +21,8 @@ namespace PepperX.Core.Services
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Jobs;
+    using PepperX.Core.Jobs.Handlers;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
@@ -35,7 +38,7 @@ namespace PepperX.Core.Services
     /// instant that holds the container's payloads by reference; a clone is a new, independent container copied from a snapshot.
     /// Rollback makes a container match one of its snapshots, after taking a safety snapshot of what it replaces.
     /// </summary>
-    public sealed class SnapshotService
+    public sealed partial class SnapshotService
     {
         #region Public-Members
 
@@ -70,6 +73,7 @@ namespace PepperX.Core.Services
         private readonly SemaphoreSlim? _HoldSlots;
         private readonly ISnapshotMethods? _Methods;
         private readonly IExtentStorageDriver _Storage;
+        private readonly ContentResolver _Content;
         private readonly PepperXSettings _AllSettings;
         private readonly ContainerService _Containers;
         private readonly BackupService _Backups;
@@ -79,10 +83,23 @@ namespace PepperX.Core.Services
         private readonly string? _NodeId;
         private readonly LoggingModule? _Logging;
         private readonly PepperXSerializer _Serializer = new PepperXSerializer();
-        private readonly ConcurrentDictionary<string, Task> _Jobs = new ConcurrentDictionary<string, Task>(StringComparer.Ordinal);
+        // Requests run their own jobs; a worker only takes over what a stopped controller left, and retries.
+        private const int _WorkersPerKind = 1;
+        private const string _NotLinkedField = "NotLinked";
+        private const int _MaxFailedKeysNamed = 5;
+        private readonly JobHostService _Jobs;
+        private readonly ServiceJobHandler _CloneJobs;
+        private readonly ServiceJobHandler _RollbackJobs;
+        private readonly ServiceJobHandler _RestoreJobs;
+        private readonly ServiceJobHandler _ScheduleJobs;
+        private readonly ServiceJobHandler _DeleteJobs;
+        private readonly PassJobHandler _ManifestJobs;
         private readonly bool _IsMemory;
         private readonly ConcurrentDictionary<string, string> _CopyingFrom = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         private const int _MaxRollbackChanges = 1000;
+        private const int _ManifestBatch = 100;
+        private const int _ManifestContentBatch = 100;
+        private const int _ManifestPassSeconds = 300;
         private readonly ConcurrentDictionary<SnapshotUse, string> _InUse = new ConcurrentDictionary<SnapshotUse, string>();
 
         private SnapshotSettings _Settings => _AllSettings.Snapshots;
@@ -104,12 +121,14 @@ namespace PepperX.Core.Services
         /// <param name="events">Event bus, or null.</param>
         /// <param name="nodeId">This node's identifier, or null.</param>
         /// <param name="logging">Logging, or null.</param>
+        /// <param name="jobs">The controller's job host, or null to run this service's jobs in its own calls only.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public SnapshotService(IMetadataDatabaseDriver db, IExtentStorageDriver storage, PepperXSettings settings, ContainerService containers, BackupService backups, ObjectDeleteService deletes, ContainerCacheManager cache, ObjectEventBus? events = null, string? nodeId = null, LoggingModule? logging = null)
+        public SnapshotService(IMetadataDatabaseDriver db, IExtentStorageDriver storage, PepperXSettings settings, ContainerService containers, BackupService backups, ObjectDeleteService deletes, ContainerCacheManager cache, ObjectEventBus? events = null, string? nodeId = null, LoggingModule? logging = null, JobHostService? jobs = null)
         {
             _Db = db ?? throw new ArgumentNullException(nameof(db));
             _Methods = db.Snapshots;
             _Storage = storage ?? throw new ArgumentNullException(nameof(storage));
+            _Content = new ContentResolver(db, storage);
             _AllSettings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Containers = containers ?? throw new ArgumentNullException(nameof(containers));
             _Backups = backups ?? throw new ArgumentNullException(nameof(backups));
@@ -120,6 +139,44 @@ namespace PepperX.Core.Services
             _Logging = logging;
             _IsMemory = db.DatabaseType == DatabaseTypeEnum.Memory;
             _HoldSlots = _IsMemory ? null : new SemaphoreSlim(Math.Max(1, settings.Database.MaxPoolSize / 4));
+            _Jobs = jobs ?? new JobHostService(db, settings, String.IsNullOrEmpty(nodeId) ? Environment.MachineName : nodeId, null, logging);
+            _CloneJobs = new ServiceJobHandler(
+                new JobKindInfo { Kind = JobKinds.Clone, Description = "Copies a snapshot into a new container.", Unit = "objects", Cancellable = true, Retryable = false },
+                _ => _WorkersPerKind, RunCloneStepAsync, EndCloneAsync);
+            _DeleteJobs = new ServiceJobHandler(
+                new JobKindInfo { Kind = JobKinds.SnapshotDelete, Description = "Frees the manifest and extents of a deleted snapshot.", Unit = "extents" },
+                _ => _WorkersPerKind, (context, ct) => RunDeleteStepAsync(context, null, ct));
+            _ManifestJobs = new PassJobHandler(JobKinds.SnapshotManifests, "snapshot-manifests", "Writes the manifests of snapshots that have none in the current format, once each.", "snapshots",
+                _ => _ManifestPassSeconds, _ => true, async (context, ct) =>
+                {
+                    await WriteOldManifestsAsync(async count =>
+                    {
+                        await context.ReportAsync(count, null, 0, ct).ConfigureAwait(false);
+                        await context.CheckpointAsync("snapshot-manifest").ConfigureAwait(false);
+                    }, ct).ConfigureAwait(false);
+                    return JobStepResult.Done(0);
+                });
+            _RollbackJobs = new ServiceJobHandler(
+                new JobKindInfo { Kind = JobKinds.SnapshotRollback, Description = "Makes a container match one of its snapshots.", Unit = "keys", Retryable = false },
+                _ => _WorkersPerKind, RunRollbackStepAsync);
+            _RestoreJobs = new ServiceJobHandler(
+                new JobKindInfo { Kind = JobKinds.SnapshotRestore, Description = "Restores a snapshot's objects into a container.", Unit = "objects", Cancellable = true, Retryable = false },
+                _ => _WorkersPerKind, RunRestoreStepAsync);
+            _ScheduleJobs = new ServiceJobHandler(
+                new JobKindInfo { Kind = JobKinds.SnapshotSchedule, Description = "Takes the snapshot a snapshot schedule asks for and applies the schedule's keep rules.", Unit = "snapshots", Cancellable = true },
+                _ => _WorkersPerKind, (context, ct) => RunScheduleStepAsync(context, null, ct));
+            if (db.Snapshots != null)
+            {
+                _Jobs.RegisterOnce(_ScheduleJobs);
+                _Jobs.RegisterOnce(_CloneJobs);
+                _Jobs.RegisterOnce(_RollbackJobs);
+                _Jobs.RegisterOnce(_RestoreJobs);
+                if (!_IsMemory)
+                {
+                    _Jobs.RegisterOnce(_DeleteJobs);
+                    _Jobs.RegisterOnce(_ManifestJobs);
+                }
+            }
         }
 
         #endregion
@@ -317,11 +374,13 @@ namespace PepperX.Core.Services
             snapshot.CaptureStallMs = Math.Round(captured.StallMs, 3);
 
             // A Memory-mode snapshot does not outlive the process, so it has no manifest to rebuild from.
-            string? manifest = _IsMemory ? null : await WriteManifestAsync(snapshot, catalogJson, token).ConfigureAwait(false);
+            string? manifest = _IsMemory ? null : await WriteManifestAsync(snapshot, catalogJson, null, token).ConfigureAwait(false);
             Snapshot? ready = await methods.CompleteAsync(snapshot, manifest, token).ConfigureAwait(false);
             if (captured.Released.Count > 0) await _Deletes.Reclaimer.ReclaimManyAsync(captured.Released, token).ConfigureAwait(false);
             if (ready == null)
             {
+                // A rebuild would bring the snapshot back from it.
+                if (manifest != null) await _Storage.DeleteSnapshotManifestAsync(snapshot.Id, CancellationToken.None).ConfigureAwait(false);
                 Snapshot? now = await methods.ReadAsync(snapshot.Id, token).ConfigureAwait(false);
                 if (now != null)
                 {
@@ -586,11 +645,11 @@ namespace PepperX.Core.Services
             {
                 if (record.ValueType != ValueTypeEnum.String) throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Key '" + RedisKeyCodec.Display(record.Key) + "' holds a " + record.ValueType + ", not a string.");
                 long length = count ?? Math.Max(0, record.SizeBytes - offset.Value);
-                ExtentPayloadStream ranged = await DriverOf(record).OpenReadRangeAsync(record.StorageLocation, offset.Value, length, token).ConfigureAwait(false);
+                ExtentPayloadStream ranged = await _Content.OpenRecordAsync(record, offset.Value, length, true, token).ConfigureAwait(false);
                 return new ObjectReadHandle(ToExtent(record), ranged, () => ValueTask.CompletedTask);
             }
             if (record.ValueType != ValueTypeEnum.String) throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Key '" + RedisKeyCodec.Display(record.Key) + "' holds a " + record.ValueType + ", not a string.");
-            ExtentPayloadStream payload = await DriverOf(record).OpenReadAsync(record.StorageLocation, true, token).ConfigureAwait(false);
+            ExtentPayloadStream payload = await _Content.OpenRecordAsync(record, null, null, true, token).ConfigureAwait(false);
             return new ObjectReadHandle(ToExtent(record), payload, () => ValueTask.CompletedTask);
         }
 
@@ -646,6 +705,9 @@ namespace PepperX.Core.Services
         /// it does not hold is deleted. With <see cref="SnapshotRollbackRequest.PreserveCurrent"/> (the default) a safety
         /// snapshot of the container is taken first, so the rollback can itself be undone. Writes made while the rollback runs
         /// are not held back; a key written meanwhile can end with either value.
+        /// The work is a <c>SnapshotRollback</c> job (FP27.8): this controller runs it while the caller waits, it goes on when the
+        /// caller gives up, and another controller finishes it when this one stops. Asking again for the same snapshot while the job
+        /// is open waits for that job.
         /// </summary>
         /// <param name="containerName">Container.</param>
         /// <param name="nameOrId">Snapshot.</param>
@@ -670,151 +732,28 @@ namespace PepperX.Core.Services
             return RollbackCoreAsync(containerName, nameOrId, null, true, token);
         }
 
-        private async Task<SnapshotRollbackResult> RollbackCoreAsync(string containerName, string nameOrId, SnapshotRollbackRequest? request, bool dryRun, CancellationToken token)
+        /// <summary>
+        /// Whether a live name the snapshot does not hold is another name (a hard link) of an object the snapshot holds, and the
+        /// snapshot cannot say whether that name existed: its record counts several names but lists none (a snapshot taken before
+        /// names were recorded, archive/FILE_PROTOCOLS_PLAN.md FP4.9). A rollback keeps such a name rather than deleting it.
+        /// </summary>
+        private async Task<bool> IsLinkToHeldObjectAsync(ISnapshotMethods methods, Container container, Snapshot snapshot, Extent live, string key, CancellationToken token)
         {
-            ISnapshotMethods methods = Require();
-            request ??= new SnapshotRollbackRequest();
-            long ts = Stopwatch.GetTimestamp();
-            Container container = await _Containers.RequireAsync(containerName, token).ConfigureAwait(false);
-            await using SnapshotUse use = await UseAsync(containerName, nameOrId, token).ConfigureAwait(false);
-            Snapshot snapshot = use.Snapshot;
-            if (!String.Equals(snapshot.ContainerId, container.Id, StringComparison.Ordinal))
+            if (_Db.Namespace == null || live.ObjectId <= 0 || live.Posix == null || live.Posix.LinkCount <= 1) return false;
+            List<string> names = await _Db.Namespace.NamesOfAsync(container.Id, live.ObjectId, token).ConfigureAwait(false);
+            names.RemoveAll(n => String.Equals(n, key, StringComparison.Ordinal));
+            if (names.Count == 0) return false;
+            List<BackupObjectRecord> held = await methods.ReadEntriesOfKeysAsync(snapshot.Id, names, token).ConfigureAwait(false);
+            foreach (BackupObjectRecord r in held)
             {
-                throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Snapshot '" + snapshot.Name + "' was taken of an earlier container named '" + containerName
-                    + "'; restore it into this one with POST .../restore instead.");
+                if (r.State == ExtentStateEnum.Active && !r.IsDeleteMarker && r.ObjectId == live.ObjectId && r.Links == null && r.Posix != null && r.Posix.LinkCount > 1) return true;
             }
-
-            SnapshotRollbackResult result = new SnapshotRollbackResult { ContainerName = container.Name, SnapshotId = snapshot.Id, DryRun = dryRun };
-            if (dryRun) result.Changes = new List<SnapshotRollbackChange>();
-            if (request.PreserveCurrent && !dryRun)
-            {
-                SnapshotCreateRequest safety = new SnapshotCreateRequest
-                {
-                    Name = String.IsNullOrWhiteSpace(request.SafetySnapshotName) ? DefaultName("pre-rollback") : request.SafetySnapshotName,
-                    Description = "Taken before rolling back to snapshot '" + snapshot.Name + "' (" + snapshot.Id + ")."
-                };
-                Snapshot taken = await CreateAsync(container.Name, safety, SnapshotKindEnum.Safety, null, token).ConfigureAwait(false);
-                result.SafetySnapshotId = taken.Id;
-                result.SafetySnapshotName = taken.Name;
-            }
-
-            // From here on a caller that gives up does not stop the work: a container left half rolled back is worse than one
-            // that finishes unwatched. A preview changes nothing, so it stops.
-            try
-            {
-                return await ApplyRollbackAsync(methods, container, snapshot, result, ts, dryRun ? token : CancellationToken.None).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (!dryRun)
-            {
-                _Logging?.Warn(_Header + "rollback of container '" + container.Name + "' to snapshot " + snapshot.Id + " stopped part way: " + result.KeysRestored + " restored, "
-                    + result.KeysDeleted + " deleted" + (result.SafetySnapshotId == null ? String.Empty : "; safety snapshot " + result.SafetySnapshotId) + ": " + ex.Message);
-                throw;
-            }
-        }
-
-        private async Task<SnapshotRollbackResult> ApplyRollbackAsync(ISnapshotMethods methods, Container container, Snapshot snapshot, SnapshotRollbackResult result, long ts, CancellationToken token)
-        {
-            bool dryRun = result.DryRun;
-            DateTime now = DateTime.UtcNow;
-
-            // Pass 1: live keys the snapshot does not hold (or holds expired) are deleted.
-            string? after = null;
-            while (true)
-            {
-                token.ThrowIfCancellationRequested();
-                EnumerationQuery query = new EnumerationQuery { MaxResults = 1000, Ordering = EnumerationOrderEnum.KeyAscending, KeyAfter = after };
-                EnumerationResult<Extent> live = await _Db.Extents.EnumerateAsync(container.Id, query, token).ConfigureAwait(false);
-                if (live.Objects.Count == 0) break;
-                List<string> keys = new List<string>(live.Objects.Count);
-                foreach (Extent e in live.Objects) keys.Add(e.Key);
-                List<BackupObjectRecord> held = await methods.ReadEntriesOfKeysAsync(snapshot.Id, keys, token).ConfigureAwait(false);
-                await RequireStillThereAsync(methods, snapshot, token).ConfigureAwait(false);
-                HashSet<string> current = new HashSet<string>(StringComparer.Ordinal);
-                foreach (BackupObjectRecord r in held)
-                {
-                    if (r.State == ExtentStateEnum.Active && !r.IsDeleteMarker && !IsExpired(r, now)) current.Add(r.Key);
-                }
-                foreach (string key in keys)
-                {
-                    if (current.Contains(key)) continue;
-                    if (dryRun)
-                    {
-                        result.KeysDeleted++;
-                        AddChange(result, key, SnapshotRollbackChangeEnum.Delete);
-                        continue;
-                    }
-                    try
-                    {
-                        if (await _Deletes.DeleteAsync(container.Name, key, token).ConfigureAwait(false)) result.KeysDeleted++;
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        result.Failed++;
-                        Warn(result.Warnings, "Key '" + RedisKeyCodec.Display(key) + "' could not be deleted: " + ex.Message);
-                    }
-                }
-                after = keys[keys.Count - 1];
-                if (live.EndOfResults) break;
-            }
-
-            // Pass 2: the snapshot's current objects are restored where the live value differs.
-            string? afterKey = null;
-            long afterSeq = 0;
-            while (true)
-            {
-                token.ThrowIfCancellationRequested();
-                List<BackupObjectRecord> batch = await methods.ReadEntriesBatchAsync(snapshot.Id, null, afterKey, afterSeq, _Settings.CloneCopyBatchSize, token).ConfigureAwait(false);
-                await RequireStillThereAsync(methods, snapshot, token).ConfigureAwait(false);
-                if (batch.Count == 0) break;
-                foreach (BackupObjectRecord record in batch)
-                {
-                    if (record.State != ExtentStateEnum.Active || record.IsDeleteMarker) continue;
-                    if (IsExpired(record, now))
-                    {
-                        result.ExpiredSkipped++;
-                        continue;
-                    }
-                    try
-                    {
-                        Extent? live = await _Db.Extents.ReadActiveAsync(container.Id, record.Key, token).ConfigureAwait(false);
-                        if (live != null && (Same(live, record) || SameContent(live, record)))
-                        {
-                            result.KeysUnchanged++;
-                            continue;
-                        }
-                        if (dryRun) AddChange(result, record.Key, SnapshotRollbackChangeEnum.Restore);
-                        else await RestoreRecordAsync(record, container, token).ConfigureAwait(false);
-                        result.KeysRestored++;
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        result.Failed++;
-                        Warn(result.Warnings, "Key '" + RedisKeyCodec.Display(record.Key) + "' could not be restored: " + ex.Message);
-                    }
-                }
-                BackupObjectRecord last = batch[batch.Count - 1];
-                afterKey = last.Key;
-                afterSeq = last.VersionSequence;
-                if (batch.Count < _Settings.CloneCopyBatchSize) break;
-            }
-
-            result.DurationMs = Stopwatch.GetElapsedTime(ts).TotalMilliseconds;
-            if (dryRun) return result;
-            await RequireContainerStillThereAsync(container).ConfigureAwait(false);
-            _Logging?.Info(_Header + "rolled container '" + container.Name + "' back to snapshot " + snapshot.Id + ": " + result.KeysRestored + " restored, "
-                + result.KeysDeleted + " deleted, " + result.KeysUnchanged + " unchanged, " + result.Failed + " failed");
-            Publish(ObjectEventTypeEnum.SnapshotRolledBack, container.Id, container.Name, snapshot.Id, snapshot.Name, null);
-            return result;
-        }
-
-        private static void AddChange(SnapshotRollbackResult result, string key, SnapshotRollbackChangeEnum change)
-        {
-            if (result.Changes!.Count >= _MaxRollbackChanges) result.ChangesTruncated = true;
-            else result.Changes.Add(new SnapshotRollbackChange { Key = key, Change = change });
+            return false;
         }
 
         /// <summary>
         /// Restore some or all of a snapshot's current objects, into its own container or another (created when missing).
+        /// The work is a <c>SnapshotRestore</c> job (FP27.8), which runs as a rollback's does.
         /// </summary>
         /// <param name="containerName">Container of the snapshot.</param>
         /// <param name="nameOrId">Snapshot.</param>
@@ -824,132 +763,6 @@ namespace PepperX.Core.Services
         public Task<SnapshotRestoreResult> RestoreAsync(string containerName, string nameOrId, SnapshotRestoreRequest? request, CancellationToken token = default)
         {
             return MeasureAsync("restore", () => RestoreCoreAsync(containerName, nameOrId, request, token), r => r.Failed == 0);
-        }
-
-        private async Task<SnapshotRestoreResult> RestoreCoreAsync(string containerName, string nameOrId, SnapshotRestoreRequest? request, CancellationToken token)
-        {
-            ISnapshotMethods methods = Require();
-            request ??= new SnapshotRestoreRequest();
-            long ts = Stopwatch.GetTimestamp();
-            List<string> named = new List<string>();
-            if (request.Keys != null) named.AddRange(request.Keys);
-            if (request.KeysBase64 != null)
-            {
-                foreach (string encoded in request.KeysBase64)
-                {
-                    if (!RedisKeyCodec.TryFromBase64(encoded, out string? decoded) || decoded == null)
-                        throw new PepperXException(ApiErrorEnum.BadRequest, 400, "KeysBase64 holds '" + encoded + "', which is not base64.");
-                    named.Add(decoded);
-                }
-            }
-            if (named.Count > 1000) throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Keys and KeysBase64 together name at most 1000 keys per call.");
-            if (named.Count == 0 && String.IsNullOrEmpty(request.Prefix) && !request.All)
-                throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Name Keys, KeysBase64, or Prefix, or set All to restore every object; to make the container match the snapshot, roll back instead.");
-
-            await using SnapshotUse use = await UseAsync(containerName, nameOrId, token).ConfigureAwait(false);
-            Snapshot snapshot = use.Snapshot;
-            string targetName = String.IsNullOrWhiteSpace(request.TargetContainer) ? containerName : request.TargetContainer!;
-            bool created = await _Db.Containers.ReadByNameAsync(targetName, token).ConfigureAwait(false) == null;
-            Container target = await EnsureContainerAsync(targetName, token).ConfigureAwait(false);
-            SnapshotRestoreResult result = new SnapshotRestoreResult { SnapshotId = snapshot.Id, TargetContainer = target.Name };
-            try
-            {
-                // Finishes when the caller gives up, as a rollback does.
-                return await ApplyRestoreAsync(methods, request, named, snapshot, target, created, result, ts, CancellationToken.None).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                _Logging?.Warn(_Header + "restore of snapshot " + snapshot.Id + " into '" + target.Name + "' stopped part way, " + result.KeysRestored + " object(s) restored: " + ex.Message);
-                throw;
-            }
-        }
-
-        private async Task<SnapshotRestoreResult> ApplyRestoreAsync(ISnapshotMethods methods, SnapshotRestoreRequest request, List<string> named, Snapshot snapshot, Container target, bool created, SnapshotRestoreResult result, long ts, CancellationToken token)
-        {
-            DateTime now = DateTime.UtcNow;
-
-            async Task RestoreOneAsync(BackupObjectRecord record)
-            {
-                if (IsExpired(record, now))
-                {
-                    result.ExpiredSkipped++;
-                    return;
-                }
-                try
-                {
-                    Extent? live = await _Db.Extents.ReadActiveAsync(target.Id, record.Key, token).ConfigureAwait(false);
-                    if (live != null && !request.Overwrite)
-                    {
-                        result.Skipped++;
-                        return;
-                    }
-                    if (live != null && String.Equals(target.Id, snapshot.ContainerId, StringComparison.Ordinal) && (Same(live, record) || SameContent(live, record)))
-                    {
-                        result.Skipped++;
-                        return;
-                    }
-                    await RestoreRecordAsync(record, target, token).ConfigureAwait(false);
-                    result.KeysRestored++;
-                    result.BytesRestored += record.SizeBytes;
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    result.Failed++;
-                    Warn(result.Warnings, "Key '" + RedisKeyCodec.Display(record.Key) + "' could not be restored into '" + target.Name + "': " + ex.Message);
-                }
-            }
-
-
-            if (named.Count > 0)
-            {
-                List<string> keys = new List<string>(new HashSet<string>(named, StringComparer.Ordinal));
-                for (int i = 0; i < keys.Count; i += 1000)
-                {
-                    List<string> chunk = keys.GetRange(i, Math.Min(1000, keys.Count - i));
-                    List<BackupObjectRecord> held = await methods.ReadEntriesOfKeysAsync(snapshot.Id, chunk, token).ConfigureAwait(false);
-                    await RequireStillThereAsync(methods, snapshot, token).ConfigureAwait(false);
-                    HashSet<string> found = new HashSet<string>(StringComparer.Ordinal);
-                    foreach (BackupObjectRecord record in held)
-                    {
-                        if (record.State != ExtentStateEnum.Active || record.IsDeleteMarker) continue;
-                        found.Add(record.Key);
-                        await RestoreOneAsync(record).ConfigureAwait(false);
-                    }
-                    result.NotFound += chunk.Count - found.Count;
-                }
-            }
-            else
-            {
-                string? afterKey = null;
-                long afterSeq = 0;
-                while (true)
-                {
-                    token.ThrowIfCancellationRequested();
-                    List<BackupObjectRecord> batch = await methods.ReadEntriesBatchAsync(snapshot.Id, request.Prefix, afterKey, afterSeq, _Settings.CloneCopyBatchSize, token).ConfigureAwait(false);
-                    await RequireStillThereAsync(methods, snapshot, token).ConfigureAwait(false);
-                    if (batch.Count == 0) break;
-                    foreach (BackupObjectRecord record in batch)
-                    {
-                        if (record.State != ExtentStateEnum.Active || record.IsDeleteMarker) continue;
-                        await RestoreOneAsync(record).ConfigureAwait(false);
-                    }
-                    BackupObjectRecord last = batch[batch.Count - 1];
-                    afterKey = last.Key;
-                    afterSeq = last.VersionSequence;
-                    if (batch.Count < _Settings.CloneCopyBatchSize) break;
-                }
-            }
-
-            // A container the restore made gets the snapshot's indexes; one that existed keeps its own definitions.
-            if (created)
-            {
-                foreach (string warning in await ImportSearchCatalogAsync(snapshot, target, token).ConfigureAwait(false)) Warn(result.Warnings, warning);
-            }
-
-            await RequireContainerStillThereAsync(target).ConfigureAwait(false);
-            result.DurationMs = Stopwatch.GetElapsedTime(ts).TotalMilliseconds;
-            _Logging?.Info(_Header + "restored " + result.KeysRestored + " object(s) of snapshot " + snapshot.Id + " into '" + target.Name + "'");
-            return result;
         }
 
         #endregion
@@ -1024,30 +837,48 @@ namespace PepperX.Core.Services
                 NodeId = _NodeId,
                 CreatedUtc = DateTime.UtcNow
             };
+            JobCreateResult job;
+            _CopyingFrom[target.Id] = snapshot.Id;
             try
             {
-                await methods.CreateCloneAsync(clone, token).ConfigureAwait(false);
+                JobCreate create = new JobCreate
+                {
+                    Kind = JobKinds.Clone,
+                    PurposeKey = target.Id,
+                    ContainerId = target.Id,
+                    Unit = "objects",
+                    UnitsTotal = clone.TotalObjects,
+                    Payload = new JsonObject { ["SourceContainer"] = clone.SourceContainerName, ["SnapshotId"] = snapshot.Id, ["Snapshot"] = snapshot.Name, ["DropSnapshot"] = clone.ImplicitSnapshot && !clone.KeepSnapshot, ["Failed"] = 0L, ["FailedKeys"] = new JsonArray() }
+                };
+                await _Jobs.PrepareRunAsync(create).ConfigureAwait(false);
+                job = await methods.CreateCloneAsync(clone, create, token).ConfigureAwait(false) ?? await _Db.Jobs!.CreateAsync(create, token).ConfigureAwait(false);
             }
             catch (Exception)
             {
+                _CopyingFrom.TryRemove(target.Id, out string? _);
                 await use.DisposeAsync().ConfigureAwait(false);
                 if (implicitSnapshot) await DeleteQuietlyAsync(snapshot).ConfigureAwait(false);
                 await RemoveUnfilledAsync(name).ConfigureAwait(false);
                 throw;
             }
+            // From here on the open job keeps the snapshot from being deleted, on every controller and between two of them.
+            await use.DisposeAsync().ConfigureAwait(false);
             Publish(ObjectEventTypeEnum.CloneCreated, target.Id, target.Name, snapshot.Id, snapshot.Name, null);
-            _CopyingFrom[target.Id] = snapshot.Id;
 
-            Task job = Task.Run(() => CopyTrackedAsync(clone, snapshot, use, target, replayHistory));
-            _Jobs[target.Id] = job;
-            _ = job.ContinueWith(t => _Jobs.TryRemove(target.Id, out Task? _), TaskScheduler.Default);
+            Task<JobRun> run = _Jobs.StartHere(job, _CloneJobs);
             if (request.Wait)
             {
-                await job.WaitAsync(token).ConfigureAwait(false);
-                CloneRecord ended = await methods.ReadCloneAsync(target.Id, token).ConfigureAwait(false) ?? clone;
-                // A caller that waited is told plainly when the copy failed: the container holds only part of the snapshot.
-                if (ended.State == CloneStateEnum.Failed) throw new CloneFailedException(ended);
-                return ended;
+                while (true)
+                {
+                    await run.WaitAsync(token).ConfigureAwait(false);
+                    CloneRecord ended = await methods.ReadCloneAsync(target.Id, token).ConfigureAwait(false) ?? clone;
+                    // A caller that waited is told plainly when the copy failed: the container holds only part of the snapshot.
+                    if (ended.State == CloneStateEnum.Failed) throw new CloneFailedException(ended);
+                    if (ended.State == CloneStateEnum.Ready) return ended;
+                    // A step failed on a lost connection and the job is tried again; go on waiting for it.
+                    if (await _Db.Jobs!.ReadOpenAsync(JobKinds.Clone, target.Id, token).ConfigureAwait(false) == null) return ended;
+                    run = _Jobs.StartHere(new JobCreateResult { Job = job.Job, Created = false }, _CloneJobs);
+                }
             }
             return clone;
         }
@@ -1062,7 +893,7 @@ namespace PepperX.Core.Services
         {
             ISnapshotMethods methods = RequireMethods();
             Container container = await _Containers.RequireAsync(containerName, token).ConfigureAwait(false);
-            return await methods.ReadCloneAsync(container.Id, token).ConfigureAwait(false);
+            return await WithProgressAsync(await methods.ReadCloneAsync(container.Id, token).ConfigureAwait(false), token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1076,8 +907,9 @@ namespace PepperX.Core.Services
             ISnapshotMethods methods = RequireMethods();
             Container container = await _Containers.RequireAsync(containerName, token).ConfigureAwait(false);
             ContainerLineage lineage = new ContainerLineage { ContainerName = container.Name };
-            lineage.ClonedFrom = await methods.ReadCloneAsync(container.Id, token).ConfigureAwait(false);
+            lineage.ClonedFrom = await WithProgressAsync(await methods.ReadCloneAsync(container.Id, token).ConfigureAwait(false), token).ConfigureAwait(false);
             lineage.Clones = new List<CloneRecord>(await methods.ListClonesOfAsync(container.Id, token).ConfigureAwait(false));
+            foreach (CloneRecord clone in lineage.Clones) await WithProgressAsync(clone, token).ConfigureAwait(false);
             return lineage;
         }
 
@@ -1085,17 +917,9 @@ namespace PepperX.Core.Services
         /// Wait for the clone copies this node is running (tests and shutdown).
         /// </summary>
         /// <returns>Task.</returns>
-        public async Task WaitForRunningAsync()
+        public Task WaitForRunningAsync()
         {
-            Task[] running = new List<Task>(_Jobs.Values).ToArray();
-            try
-            {
-                await Task.WhenAll(running).ConfigureAwait(false);
-            }
-            catch (Exception)
-            {
-                // Each job records its own outcome.
-            }
+            return _Jobs.WaitForRunsAsync();
         }
 
         #endregion
@@ -1128,7 +952,7 @@ namespace PepperX.Core.Services
             Container container = await _Containers.RequireAsync(containerName, token).ConfigureAwait(false);
             if (String.IsNullOrWhiteSpace(request.Name)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Name the schedule.");
             string name = request.Name.Trim();
-            CronSchedule cron = ValidateSchedule(name, request);
+            PepperX.Core.Helpers.CronSchedule cron = ValidateSchedule(name, request);
 
             SnapshotSchedule? existing = await methods.ReadScheduleByNameAsync(container.Id, name, token).ConfigureAwait(false);
             if (existing != null && request.CreateOnly)
@@ -1160,7 +984,7 @@ namespace PepperX.Core.Services
             Container container = await _Containers.RequireAsync(containerName, token).ConfigureAwait(false);
             if (String.IsNullOrWhiteSpace(request.Name)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Name the schedule.");
             string name = request.Name.Trim();
-            CronSchedule cron = ValidateSchedule(name, request);
+            PepperX.Core.Helpers.CronSchedule cron = ValidateSchedule(name, request);
 
             // The run's own snapshot counts against the rules.
             List<Snapshot> taken = new List<Snapshot> { new Snapshot { Id = "next", AsOfUtc = cron.Next(DateTime.UtcNow) ?? DateTime.UtcNow } };
@@ -1184,10 +1008,10 @@ namespace PepperX.Core.Services
             return preview;
         }
 
-        private static CronSchedule ValidateSchedule(string name, SnapshotScheduleRequest request)
+        private static PepperX.Core.Helpers.CronSchedule ValidateSchedule(string name, SnapshotScheduleRequest request)
         {
             ValidateName(name, "schedule", _MaxScheduleNameLength);
-            if (!CronSchedule.TryParse(request.Cron, out CronSchedule? cron, out string? error)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, error ?? "The cron expression is not valid.");
+            if (!PepperX.Core.Helpers.CronSchedule.TryParse(request.Cron, out PepperX.Core.Helpers.CronSchedule? cron, out string? error)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, error ?? "The cron expression is not valid.");
             if (!cron!.Next(DateTime.UtcNow).HasValue) throw new PepperXException(ApiErrorEnum.BadRequest, 400, "The cron expression '" + request.Cron + "' names a time that never comes, so the schedule would never run.");
             ValidateKeep(request.KeepLast, "KeepLast");
             ValidateKeep(request.KeepHourly, "KeepHourly");
@@ -1300,12 +1124,13 @@ namespace PepperX.Core.Services
             {
                 IReadOnlyList<Extent> released = await methods.FailAsync(id, "The node taking it stopped; delete it and take another.", token).ConfigureAwait(false);
                 await _Deletes.Reclaimer.ReclaimManyAsync(released, token).ConfigureAwait(false);
+                // Its node may have stopped between the manifest and the end of the capture; a rebuild would bring the snapshot back from it.
+                await _Storage.DeleteSnapshotManifestAsync(id, token).ConfigureAwait(false);
                 _Logging?.Warn(_Header + "failed stale capture " + id);
             }
 
             foreach (CloneRecord clone in await methods.ListStaleClonesAsync(stale, token).ConfigureAwait(false))
             {
-                if (_Jobs.ContainsKey(clone.ContainerId)) continue;
                 clone.State = CloneStateEnum.Failed;
                 clone.Error = "The node copying it stopped";
                 clone.CompletedUtc = DateTime.UtcNow;
@@ -1323,6 +1148,18 @@ namespace PepperX.Core.Services
             SnapshotTelemetry.SetSummary(await methods.ReadSummaryAsync(token).ConfigureAwait(false));
             SnapshotTelemetry.SetStallLimit(_Settings.MaxCaptureStallMs);
             return deleted;
+        }
+
+        /// <summary>
+        /// Refresh the snapshot gauges that this controller reports.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public async Task RefreshGaugesAsync(CancellationToken token = default)
+        {
+            if (_Methods == null) return;
+            SnapshotTelemetry.SetSummary(await _Methods.ReadSummaryAsync(token).ConfigureAwait(false));
+            SnapshotTelemetry.SetStallLimit(_Settings.MaxCaptureStallMs);
         }
 
         /// <summary>
@@ -1395,80 +1232,44 @@ namespace PepperX.Core.Services
         {
             if (db == null) throw new ArgumentNullException(nameof(db));
             if (storage == null) throw new ArgumentNullException(nameof(storage));
-            SnapshotRegistration result = new SnapshotRegistration();
-            ISnapshotMethods? methods = db.Snapshots;
-            if (methods == null) return result;
-            PepperXSerializer serializer = new PepperXSerializer();
-            IReadOnlyList<string> ids = await storage.ListSnapshotManifestsAsync(token).ConfigureAwait(false);
-            foreach (string id in ids)
+            return db.Snapshots == null ? new SnapshotRegistration() : await new SnapshotRegistrar(db, db.Snapshots, storage, logging).RunAsync(token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Write the manifests of snapshots that have none in the current format: those taken before manifests had the pieces of files,
+        /// those an older controller took, and those whose manifest could not be written. Each is written once; a snapshot whose
+        /// manifest needs nothing more is only marked. What fails stays for the next pass.
+        /// </summary>
+        /// <param name="report">Called with the number of snapshots handled since the last call, or null.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Snapshots handled.</returns>
+        public async Task<int> WriteOldManifestsAsync(Func<int, Task>? report, CancellationToken token = default)
+        {
+            ISnapshotMethods? methods = _Methods;
+            if (methods == null || _IsMemory) return 0;
+            int handled = 0;
+            string? after = null;
+            while (true)
             {
-                token.ThrowIfCancellationRequested();
-                if (await methods.ReadAsync(id, token).ConfigureAwait(false) != null) continue;
-                try
+                IReadOnlyList<string> ids = await methods.ListOldManifestsAsync(after, _ManifestBatch, token).ConfigureAwait(false);
+                if (ids.Count == 0) return handled;
+                foreach (string id in ids)
                 {
-                    SnapshotManifest? manifest = await ReadManifestAsync(storage, serializer, id, token).ConfigureAwait(false);
-                    if (manifest == null || manifest.Snapshot == null) continue;
-                    Dictionary<string, Extent> extents = new Dictionary<string, Extent>(StringComparer.Ordinal);
-                    List<BackupObjectRecord> entries = new List<BackupObjectRecord>();
-                    foreach (BackupObjectRecord obj in manifest.Objects)
+                    token.ThrowIfCancellationRequested();
+                    after = id;
+                    try
                     {
-                        if (obj.IsDeleteMarker)
-                        {
-                            entries.Add(obj);
-                            continue;
-                        }
-                        string fileId = String.IsNullOrEmpty(obj.FileExtentId) ? obj.ExtentId : obj.FileExtentId;
-                        if (String.IsNullOrEmpty(fileId)) continue;
-                        IExtentStorageDriver driver = obj.StorageDriver.HasValue ? storage.For(obj.StorageDriver.Value) : storage;
-                        if (!extents.ContainsKey(fileId))
-                        {
-                            if (!await driver.ExistsAsync(obj.StorageLocation, token).ConfigureAwait(false))
-                            {
-                                logging?.Warn(_Header + "snapshot " + id + ": the file of key '" + RedisKeyCodec.Display(obj.Key) + "' is missing from storage; it is left out");
-                                continue;
-                            }
-                            extents[fileId] = new Extent
-                            {
-                                Id = fileId,
-                                ContainerId = obj.ContainerId,
-                                Key = obj.Key,
-                                State = ExtentStateEnum.Retained,
-                                SizeBytes = obj.FileBytes,
-                                Sha256 = obj.Sha256,
-                                Md5 = obj.ValueType == ValueTypeEnum.String ? obj.Md5 : null,
-                                Etag = obj.Etag,
-                                ContentType = obj.ContentType,
-                                StorageDriver = driver.Type,
-                                StorageLocation = obj.StorageLocation,
-                                HasMetadataObject = obj.HasMetadataObject,
-                                CreatedUtc = obj.CreatedUtc,
-                                ValueType = obj.ValueType,
-                                Version = obj.Version,
-                                SourceExtentId = obj.LiveExtentId,
-                                Attributes = obj.ValueType == ValueTypeEnum.String ? ObjectAttributes.CloneOrNull(obj.Attributes) : null
-                            };
-                        }
-                        // The entry references the row that owns the file, the only one a rebuild is sure to have.
-                        obj.ExtentId = fileId;
-                        obj.FileExtentId = fileId;
-                        entries.Add(obj);
+                        if (!await WriteOldManifestAsync(methods, id, token).ConfigureAwait(false)) continue;
                     }
-                    Snapshot snapshot = manifest.Snapshot;
-                    snapshot.State = SnapshotStateEnum.Ready;
-                    await methods.RegisterAsync(snapshot, new List<Extent>(extents.Values), entries, token).ConfigureAwait(false);
-                    if (manifest.SearchCatalog != null && !manifest.SearchCatalog.IsEmpty)
-                        await methods.WriteSearchCatalogAsync(snapshot.Id, serializer.SerializeJson(manifest.SearchCatalog), token).ConfigureAwait(false);
-                    result.Snapshots++;
-                    foreach (Extent extent in extents.Values) result.Extents[extent.Id] = extent.SizeBytes;
-                    logging?.Info(_Header + "registered snapshot " + id + " (" + snapshot.Name + ") of container '" + snapshot.ContainerName + "' from its manifest");
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    result.Failed++;
-                    logging?.Warn(_Header + "could not register snapshot " + id + " from its manifest: " + ex.Message);
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        _Logging?.Warn(_Header + "could not bring the manifest of snapshot " + id + " up to date; it is tried again: " + ex.Message);
+                        continue;
+                    }
+                    handled++;
+                    if (report != null) await report(1).ConfigureAwait(false);
                 }
             }
-            return result;
         }
 
         #endregion
@@ -1486,6 +1287,14 @@ namespace PepperX.Core.Services
             ISnapshotMethods methods = RequireMethods();
             if (!_Settings.Enabled) throw new PepperXException(ApiErrorEnum.SnapshotsDisabled, 409, "Snapshots are disabled on this node (Snapshots.Enabled); turn them on with PUT /v1.0/admin/settings and SnapshotsEnabled true.");
             return methods;
+        }
+
+        // FP4.9: a record written over a file that also has a name the snapshot does not know would change that name too.
+        private async Task RestoreRecordAsync(BackupObjectRecord record, Container target, HardLinkRestorer links, CancellationToken token)
+        {
+            await links.SeparateAsync(record, token).ConfigureAwait(false);
+            await RestoreRecordAsync(record, target, token).ConfigureAwait(false);
+            if (record.State == ExtentStateEnum.Active) links.Restored(record);
         }
 
         /// <summary>
@@ -1507,7 +1316,8 @@ namespace PepperX.Core.Services
             }
 
             object? metadataObject = null;
-            if (record.HasMetadataObject)
+            if (record.MetadataObjectJson != null) metadataObject = MetadataObjectCodec.Decode(record.MetadataObjectJson);
+            else if (record.HasMetadataObject)
             {
                 ExtentHeader header = await DriverOf(record).ReadHeaderAsync(record.StorageLocation, token).ConfigureAwait(false);
                 metadataObject = header.Object;
@@ -1519,9 +1329,11 @@ namespace PepperX.Core.Services
             {
                 ObjectWriteService writes = MemoryWrites ?? throw new InvalidOperationException("Memory-mode restores need SnapshotService.MemoryWrites.");
                 ObjectExpiry expiry = ObjectExpiry.FromRequest(null, record.ExpiresUtc, !record.ExpiresUtc.HasValue);
-                await using (ExtentPayloadStream stream = await DriverOf(record).OpenReadAsync(record.StorageLocation, true, token).ConfigureAwait(false))
+                await using (ExtentPayloadStream stream = await _Content.OpenRecordAsync(record, null, null, true, token).ConfigureAwait(false))
                 {
-                    await writes.WriteAsync(target.Name, record.Key, stream, record.ContentType, labels, tags, metadataObject, false, token, null, expiry, ObjectAttributes.CloneOrNull(record.Attributes)).ConfigureAwait(false);
+                    // FP1.9: the clone or restored object takes the record's file attributes.
+                    await writes.WriteAsync(target.Name, record.Key, stream, record.ContentType, labels, tags, metadataObject, false, token, null, expiry, ObjectAttributes.CloneOrNull(record.Attributes),
+                        null, null, null, PepperX.Core.Models.FileAttributes.Settable(record.Posix)).ConfigureAwait(false);
                 }
                 return;
             }
@@ -1720,6 +1532,7 @@ namespace PepperX.Core.Services
                 StorageDriver = record.StorageDriver ?? default,
                 StorageLocation = record.StorageLocation,
                 HasMetadataObject = record.HasMetadataObject,
+                MetadataObjectJson = record.MetadataObjectJson,
                 Labels = new List<string>(record.Labels),
                 Tags = new Dictionary<string, string>(record.Tags),
                 CreatedUtc = record.CreatedUtc,
@@ -1798,29 +1611,38 @@ namespace PepperX.Core.Services
             ISnapshotMethods methods = RequireMethods();
             if (IsCopying(snapshot.Id)) throw BeingCloned(snapshot);
             if (IsInUse(snapshot.Id)) throw new SnapshotInUseException(snapshot.Name);
-            IReadOnlyList<Extent>? released;
+            JobCreate create = new JobCreate
+            {
+                Kind = JobKinds.SnapshotDelete,
+                PurposeKey = snapshot.Id,
+                ContainerId = snapshot.ContainerId,
+                Unit = "extents",
+                Payload = new JsonObject { ["SnapshotId"] = snapshot.Id, ["Name"] = snapshot.Name, ["Expired"] = expired }
+            };
+            await _Jobs.PrepareRunAsync(create).ConfigureAwait(false);
+            ReleasedDelete? deleted;
             try
             {
-                released = await methods.DeleteAsync(snapshot.Id, token).ConfigureAwait(false);
+                deleted = await methods.DeleteAsync(snapshot.Id, create, token).ConfigureAwait(false);
             }
             catch (SnapshotInUseException)
             {
-                // Another node reads it: a clone, or a rollback or restore.
+                // Another controller reads it, or an open job will: a clone, or a rollback or restore.
                 foreach (CloneRecord clone in await methods.ListClonesOfAsync(snapshot.ContainerId, token).ConfigureAwait(false))
                 {
                     if (clone.State == CloneStateEnum.Copying && String.Equals(clone.SourceSnapshotId, snapshot.Id, StringComparison.Ordinal)) throw BeingCloned(snapshot);
                 }
                 throw new SnapshotInUseException(snapshot.Name);
             }
-            if (released == null) throw new SnapshotNotFoundException(snapshot.ContainerName, snapshot.Id);
-            if (released.Count > 0) await _Deletes.Reclaimer.ReclaimManyAsync(released, token).ConfigureAwait(false);
-            try
+            if (deleted == null) throw new SnapshotNotFoundException(snapshot.ContainerName, snapshot.Id);
+            if (deleted.Job != null)
             {
-                await _Storage.DeleteSnapshotManifestAsync(snapshot.Id, token).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _Logging?.Debug(_Header + "could not delete the manifest of snapshot " + snapshot.Id + ": " + ex.Message);
+                // The snapshot is gone; the job frees what it held, here and now, or on another controller if this one stops.
+                ServiceJobHandler handler = new ServiceJobHandler(_DeleteJobs.Describe(_AllSettings), _ => _WorkersPerKind, (context, ct) => RunDeleteStepAsync(context, deleted.Released, ct));
+                Task<JobRun> freeing = _Jobs.StartHere(deleted.Job, handler);
+                // With nothing to free, only the manifest is left, which nobody waits for. A job that could not free everything is
+                // tried again and says why; the snapshot is gone all the same.
+                if (deleted.Released.Count > 0) await freeing.WaitAsync(token).ConfigureAwait(false);
             }
             _Logging?.Info(_Header + (expired ? "expired" : "deleted") + " snapshot " + snapshot.Id + " (" + snapshot.Name + ") of container '" + snapshot.ContainerName + "'");
             Publish(ObjectEventTypeEnum.SnapshotDeleted, snapshot.ContainerId, snapshot.ContainerName, snapshot.Id, snapshot.Name, null);
@@ -1904,24 +1726,6 @@ namespace PepperX.Core.Services
             if (await _Db.Containers.ReadByIdAsync(container.Id, CancellationToken.None).ConfigureAwait(false) == null) throw new ContainerNotFoundException(container.Name);
         }
 
-        private async Task CopyTrackedAsync(CloneRecord clone, Snapshot snapshot, SnapshotUse use, Container target, bool replayHistory)
-        {
-            SnapshotTelemetry.CopyStarted(clone);
-            using (Activity? span = SnapshotTelemetry.Start("clone"))
-            {
-                try
-                {
-                    await CopyAsync(clone, snapshot, use, target, replayHistory).ConfigureAwait(false);
-                    span?.SetTag("pepperx.clone.objects", clone.CopiedObjects);
-                    if (clone.State != CloneStateEnum.Ready) span?.SetStatus(ActivityStatusCode.Error, clone.Error);
-                }
-                finally
-                {
-                    SnapshotTelemetry.CopyEnded(clone);
-                }
-            }
-        }
-
         /// <summary>
         /// A node from before snapshots writes through the capture fence, so no snapshot is taken while a live peer (one that
         /// heartbeated within <c>Cluster.NodeDeadAfterSeconds</c>) runs an older version. The answer is cached briefly.
@@ -1984,143 +1788,296 @@ namespace PepperX.Core.Services
             }
         }
 
-        private async Task CopyAsync(CloneRecord clone, Snapshot snapshot, SnapshotUse use, Container target, bool replayHistory)
+        // The clone's record keeps what it is of and how it ended; while it copies, how far it is comes from its job.
+        private async Task<CloneRecord?> WithProgressAsync(CloneRecord? clone, CancellationToken token)
+        {
+            if (clone == null || clone.State != CloneStateEnum.Copying || _Db.Jobs == null) return clone;
+            Job? job = await _Db.Jobs.ReadOpenAsync(JobKinds.Clone, clone.ContainerId, token).ConfigureAwait(false);
+            if (job == null) return clone;
+            Fill(clone, job);
+            clone.LastUpdateUtc = job.LastUpdateUtc;
+            if (job.OwnerNodeId != null) clone.NodeId = job.OwnerNodeId;
+            return clone;
+        }
+
+        private static void Fill(CloneRecord clone, Job job)
+        {
+            clone.CopiedObjects = job.UnitsDone;
+            clone.CopiedBytes = job.BytesDone;
+            clone.FailedObjects = (long?)job.Payload?["Failed"] ?? 0;
+        }
+
+        // Steps: the objects in batches (each saved with the cursor in its own transaction, so a takeover writes none twice), then
+        // the search indexes, the implicit snapshot, and the clone's final state, each of which may be repeated.
+        private async Task<JobStepResult> RunCloneStepAsync(JobStepContext context, CancellationToken token)
         {
             ISnapshotMethods methods = RequireMethods();
-            CancellationToken token = CancellationToken.None;
-            DateTime now = DateTime.UtcNow;
-            DateTime lastUpdate = DateTime.UtcNow;
-            string? afterKey = null;
-            long afterSeq = 0;
-            string? currentKey = null;
-            bool skipKey = false;
-            List<string> failedKeys = new List<string>();
-            bool released = false;
             try
             {
-                while (true)
+                CloneCopy? copy = context.State as CloneCopy;
+                if (copy == null)
                 {
-                    List<BackupObjectRecord> batch = await methods.ReadEntriesBatchAsync(snapshot.Id, null, afterKey, afterSeq, _Settings.CloneCopyBatchSize, token).ConfigureAwait(false);
-                    await RequireStillThereAsync(methods, snapshot, token).ConfigureAwait(false);
-                    if (batch.Count == 0) break;
-                    foreach (BackupObjectRecord record in batch)
+                    CloneRecord? clone = await methods.ReadCloneAsync(context.Job.PurposeKey!, token).ConfigureAwait(false);
+                    // Deleted with its container, or ended just before its controller died.
+                    if (clone == null) await ReleaseSourceAsync(methods, context.Job, token).ConfigureAwait(false);
+                    if (clone == null || clone.State != CloneStateEnum.Copying) return JobStepResult.Done(0);
+                    Fill(clone, context.Job);
+                    Container? target = await _Db.Containers.ReadByIdAsync(clone.ContainerId, token).ConfigureAwait(false);
+                    if (target == null) return JobStepResult.Fail(new ContainerNotFoundException(clone.ContainerName));
+                    copy = new CloneCopy(this, clone, target, await methods.ReadAsync(clone.SourceSnapshotId, token).ConfigureAwait(false));
+                    if (context.Job.Payload?["FailedKeys"] is JsonArray failed)
                     {
-                        if (DateTime.UtcNow - lastUpdate > _ProgressInterval)
-                        {
-                            lastUpdate = DateTime.UtcNow;
-                            await methods.UpdateCloneAsync(clone, token).ConfigureAwait(false);
-                        }
-                        if (!replayHistory && (record.State != ExtentStateEnum.Active || record.IsDeleteMarker)) continue;
-                        if (!String.Equals(record.Key, currentKey, StringComparison.Ordinal))
-                        {
-                            // A key the clone already has was written there while the copy ran: it is kept.
-                            currentKey = record.Key;
-                            skipKey = await _Db.Extents.ReadActiveAsync(target.Id, record.Key, token).ConfigureAwait(false) != null;
-                        }
-                        if (skipKey) continue;
-                        if (!record.IsDeleteMarker && IsExpired(record, now))
-                        {
-                            clone.CopiedObjects++;
-                            continue;
-                        }
-                        try
-                        {
-                            await RestoreRecordAsync(record, target, token).ConfigureAwait(false);
-                            clone.CopiedObjects++;
-                            if (!record.IsDeleteMarker) clone.CopiedBytes += record.SizeBytes;
-                        }
-                        catch (Exception ex) when (ex is ContainerNotFoundException)
-                        {
-                            throw;
-                        }
-                        catch (Exception ex)
-                        {
-                            clone.FailedObjects++;
-                            if (failedKeys.Count < 5) failedKeys.Add(RedisKeyCodec.Display(record.Key) + " (" + ex.Message.TrimEnd('.') + ")");
-                            _Logging?.Warn(_Header + "clone '" + target.Name + "': key '" + RedisKeyCodec.Display(record.Key) + "' could not be copied: " + ex.Message);
-                        }
+                        foreach (JsonNode? key in failed) copy.FailedKeys.Add((string)key!);
                     }
-                    BackupObjectRecord last = batch[batch.Count - 1];
-                    afterKey = last.Key;
-                    afterSeq = last.VersionSequence;
-                    if (batch.Count < _Settings.CloneCopyBatchSize) break;
+                    if (context.Job.Payload?[_NotLinkedField] is JsonArray notLinked)
+                    {
+                        foreach (JsonNode? key in notLinked) copy.NotLinked.Add(RedisKeyCodec.FromBase64((string)key!));
+                    }
+                    context.State = copy;
                 }
 
-                // The indexes are made once the objects are there, so each builds from what the clone holds.
-                List<string> searchWarnings = await ImportSearchCatalogAsync(snapshot, target, token).ConfigureAwait(false);
-                foreach (string warning in searchWarnings) _Logging?.Warn(_Header + "clone '" + target.Name + "': " + warning);
-
-                // Released before the record says that the copy ended: who waits for that may then delete the snapshot.
-                await ReleaseAsync().ConfigureAwait(false);
-
-                clone.State = clone.FailedObjects > 0 ? CloneStateEnum.Failed : CloneStateEnum.Ready;
-                if (clone.FailedObjects > 0)
-                {
-                    clone.Error = clone.FailedObjects + " object(s) could not be copied, among them " + String.Join(", ", failedKeys);
-                }
-                clone.CompletedUtc = DateTime.UtcNow;
-                await methods.UpdateCloneAsync(clone, token).ConfigureAwait(false);
-                _Logging?.Info(_Header + "clone '" + target.Name + "' of snapshot " + snapshot.Id + " is " + clone.State + ": " + clone.CopiedObjects + " object(s), " + clone.CopiedBytes + " byte(s)");
-                Publish(clone.State == CloneStateEnum.Ready ? ObjectEventTypeEnum.CloneReady : ObjectEventTypeEnum.CloneFailed, target.Id, target.Name, snapshot.Id, snapshot.Name, clone.CopiedBytes);
+                CloneCursor cursor = CloneCursor.Decode(context.Cursor);
+                if (!cursor.Copied) return await CopyBatchAsync(context, methods, copy, cursor, token).ConfigureAwait(false);
+                return await FinishCloneAsync(context, methods, copy, token).ConfigureAwait(false);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException && !IsTransient(ex))
             {
-                await ReleaseAsync().ConfigureAwait(false);
-                clone.State = CloneStateEnum.Failed;
-                clone.Error = ex.Message;
-                clone.CompletedUtc = DateTime.UtcNow;
+                return JobStepResult.Fail(ex);
+            }
+        }
+
+        private async Task<JobStepResult> CopyBatchAsync(JobStepContext context, ISnapshotMethods methods, CloneCopy copy, CloneCursor cursor, CancellationToken token)
+        {
+            Container target = copy.Target;
+            Snapshot snapshot = copy.Snapshot ?? throw new PepperXException(ApiErrorEnum.Conflict, 409, "The source snapshot of clone '" + target.Name + "' was deleted before the copy finished.");
+            bool replayHistory = target.VersioningState != ContainerVersioningStateEnum.Unversioned;
+            int limit = context.BatchSize > 0 ? context.BatchSize : _Settings.CloneCopyBatchSize;
+            List<BackupObjectRecord> batch = await methods.ReadEntriesBatchAsync(snapshot.Id, null, cursor.Key, cursor.Sequence, limit, token).ConfigureAwait(false);
+            await RequireStillThereAsync(methods, snapshot, token).ConfigureAwait(false);
+            // FP4.9: the names of a file follow each other in key order, possibly with others between them and on another controller.
+            // The names before this one were copied, except those that the job's payload lists.
+            HardLinkRestorer links = new HardLinkRestorer(_Db, _Deletes, target, (record, name) => RedisKeyComparer.Instance.Compare(name, record.Key) < 0 && !copy.NotLinked.Contains(name));
+            long units = 0;
+            bool changed = false;
+            foreach (BackupObjectRecord record in batch)
+            {
+                token.ThrowIfCancellationRequested();
+                // A key the clone already has when the copy comes to it was written there meanwhile: it is kept, with every version
+                // the snapshot has of it left out. The decision is part of the cursor, since a takeover may resume inside a key.
+                bool skipped = !replayHistory && (record.State != ExtentStateEnum.Active || record.IsDeleteMarker);
+                bool skipKey = cursor.SkipKey;
+                if (!skipped && !String.Equals(record.Key, cursor.DecidedKey, StringComparison.Ordinal))
+                {
+                    skipKey = await _Db.Extents.ReadActiveAsync(target.Id, record.Key, token).ConfigureAwait(false) != null;
+                    cursor = cursor.Decide(record.Key, skipKey);
+                    if (skipKey && record.Links != null && copy.NotLinked.Add(record.Key)) changed = true;
+                }
+                cursor = cursor.MoveTo(record.Key, record.VersionSequence);
+                if (skipped || skipKey) continue;
+                units++;
+                // Against the time the clone was asked for, so a takeover leaves out the same objects.
+                if (!record.IsDeleteMarker && IsExpired(record, context.Job.CreatedUtc)) continue;
                 try
                 {
-                    await methods.UpdateCloneAsync(clone, token).ConfigureAwait(false);
+                    string? source = await links.SourceOfAsync(record, token).ConfigureAwait(false);
+                    await context.WriteAsync(cursor.Encode(), units, record.IsDeleteMarker || source != null ? 0 : record.SizeBytes, changed ? copy.Payload(context.Job) : null,
+                        () => source != null ? links.LinkAsync(source, record, token) : RestoreRecordAsync(record, target, links, token), token).ConfigureAwait(false);
+                    units = 0;
+                    changed = false;
+                    copy.Clone.CopiedObjects = context.Job.UnitsDone;
+                    copy.Clone.CopiedBytes = context.Job.BytesDone;
                 }
-                catch (Exception inner)
+                catch (Exception ex) when (ex is not OperationCanceledException && ex is not ContainerNotFoundException)
                 {
-                    _Logging?.Warn(_Header + "could not record the failure of clone '" + target.Name + "': " + inner.Message);
+                    units--;
+                    copy.Clone.FailedObjects++;
+                    changed = true;
+                    if (record.Links != null) copy.NotLinked.Add(record.Key);
+                    if (copy.FailedKeys.Count < _MaxFailedKeysNamed) copy.FailedKeys.Add(RedisKeyCodec.Display(record.Key) + " (" + ex.Message.TrimEnd('.') + ")");
+                    _Logging?.Warn(_Header + "clone '" + target.Name + "': key '" + RedisKeyCodec.Display(record.Key) + "' could not be copied: " + ex.Message);
                 }
-                _Logging?.Warn(_Header + "clone '" + target.Name + "' failed: " + ex.Message);
-                Publish(ObjectEventTypeEnum.CloneFailed, target.Id, target.Name, snapshot.Id, snapshot.Name, clone.CopiedBytes);
+                await context.CheckpointAsync("clone-object").ConfigureAwait(false);
             }
+            if (batch.Count < limit) cursor = cursor.End();
+            JobStepResult more = JobStepResult.More(cursor.Encode(), units);
+            if (changed) more.Payload = copy.Payload(context.Job);
+            return more;
+        }
 
-            async Task ReleaseAsync()
+        private async Task<JobStepResult> FinishCloneAsync(JobStepContext context, ISnapshotMethods methods, CloneCopy copy, CancellationToken token)
+        {
+            CloneRecord clone = copy.Clone;
+            Fill(clone, context.Job);
+            await context.CheckpointAsync("clone-copied").ConfigureAwait(false);
+            // The indexes are made once the objects are there, so each builds from what the clone holds.
+            if (copy.Snapshot != null)
             {
-                if (released) return;
-                released = true;
-                _CopyingFrom.TryRemove(target.Id, out string? _);
-                await use.DisposeAsync().ConfigureAwait(false);
-                if (clone.ImplicitSnapshot && !clone.KeepSnapshot) await DeleteQuietlyAsync(snapshot).ConfigureAwait(false);
+                List<string> searchWarnings = await ImportSearchCatalogAsync(copy.Snapshot, copy.Target, token).ConfigureAwait(false);
+                foreach (string warning in searchWarnings) _Logging?.Warn(_Header + "clone '" + copy.Target.Name + "': " + warning);
             }
+            await context.CheckpointAsync("clone-imported").ConfigureAwait(false);
+            if (clone.FailedObjects > 0)
+                return JobStepResult.Fail(new PepperXException(ApiErrorEnum.CloneFailed, 409, clone.FailedObjects + " object(s) could not be copied, among them " + String.Join(", ", copy.FailedKeys)));
+
+            // Released before the record says that the copy ended: who waits for that may then delete the snapshot.
+            await ReleaseSourceAsync(methods, clone, token).ConfigureAwait(false);
+            await context.CheckpointAsync("clone-released").ConfigureAwait(false);
+            clone.State = CloneStateEnum.Ready;
+            clone.CompletedUtc = DateTime.UtcNow;
+            await methods.UpdateCloneAsync(clone, token).ConfigureAwait(false);
+            await context.CheckpointAsync("clone-ended").ConfigureAwait(false);
+            _Logging?.Info(_Header + "clone '" + copy.Target.Name + "' of snapshot " + clone.SourceSnapshotId + " is " + clone.State + ": " + clone.CopiedObjects + " object(s), " + clone.CopiedBytes + " byte(s)");
+            Publish(ObjectEventTypeEnum.CloneReady, clone.ContainerId, clone.ContainerName, clone.SourceSnapshotId, clone.SourceSnapshotName, clone.CopiedBytes);
+            return JobStepResult.Done(0);
+        }
+
+        // A clone whose job ends without completing is marked failed: its container holds only part of the snapshot.
+        private async Task EndCloneAsync(JobStepContext context, JobStateEnum state, string? error, CancellationToken token)
+        {
+            ISnapshotMethods methods = RequireMethods();
+            CloneRecord? clone = await methods.ReadCloneAsync(context.Job.PurposeKey!, token).ConfigureAwait(false);
+            if (clone == null || clone.State != CloneStateEnum.Copying)
+            {
+                if (clone == null) await ReleaseSourceAsync(methods, context.Job, token).ConfigureAwait(false);
+                _CopyingFrom.TryRemove(context.Job.PurposeKey!, out string? _);
+                return;
+            }
+            Fill(clone, context.Job);
+            if (context.State is CloneCopy copy) clone.FailedObjects = copy.Clone.FailedObjects;
+            await ReleaseSourceAsync(methods, clone, token).ConfigureAwait(false);
+            clone.State = CloneStateEnum.Failed;
+            clone.Error = state == JobStateEnum.Cancelled ? "The copy was cancelled." : error ?? "The copy failed.";
+            clone.CompletedUtc = DateTime.UtcNow;
+            await methods.UpdateCloneAsync(clone, token).ConfigureAwait(false);
+            if (context.State is CloneCopy ended) ended.Clone.State = CloneStateEnum.Failed;
+            _Logging?.Warn(_Header + "clone '" + clone.ContainerName + "' failed: " + clone.Error);
+            Publish(ObjectEventTypeEnum.CloneFailed, clone.ContainerId, clone.ContainerName, clone.SourceSnapshotId, clone.SourceSnapshotName, clone.CopiedBytes);
+        }
+
+        private async Task ReleaseSourceAsync(ISnapshotMethods methods, CloneRecord clone, CancellationToken token)
+        {
+            _CopyingFrom.TryRemove(clone.ContainerId, out string? _);
+            if (!clone.ImplicitSnapshot || clone.KeepSnapshot) return;
+            Snapshot? made = await methods.ReadAsync(clone.SourceSnapshotId, token).ConfigureAwait(false);
+            if (made != null) await DeleteQuietlyAsync(made).ConfigureAwait(false);
+        }
+
+        // The clone's record went with its container: the job still says which snapshot was made for it.
+        private async Task ReleaseSourceAsync(ISnapshotMethods methods, Job job, CancellationToken token)
+        {
+            _CopyingFrom.TryRemove(job.PurposeKey!, out string? _);
+            if ((bool?)job.Payload?["DropSnapshot"] != true) return;
+            Snapshot? made = await methods.ReadAsync((string)job.Payload!["SnapshotId"]!, token).ConfigureAwait(false);
+            if (made != null) await DeleteQuietlyAsync(made).ConfigureAwait(false);
+        }
+
+        // The snapshot's rows are gone; what it alone held follows. The controller that deleted it has the list; one that took over
+        // finds the extents by their state.
+        private async Task<JobStepResult> RunDeleteStepAsync(JobStepContext context, IReadOnlyList<Extent>? released, CancellationToken token)
+        {
+            await context.CheckpointAsync("delete-started").ConfigureAwait(false);
+            int freed = await _Deletes.FreeReleasedAsync(context.Job.ContainerId, released, token).ConfigureAwait(false);
+            await context.CheckpointAsync("delete-extents").ConfigureAwait(false);
+            await _Storage.DeleteSnapshotManifestAsync(context.Job.PurposeKey!, token).ConfigureAwait(false);
+            return JobStepResult.Done(freed);
+        }
+
+        // A lost connection is no property of the copy: the step is tried again after a backoff.
+        private static bool IsTransient(Exception ex)
+        {
+            for (Exception? e = ex; e != null; e = e.InnerException)
+            {
+                if (e is Npgsql.NpgsqlException database && database.IsTransient) return true;
+            }
+            return false;
         }
 
         private async Task<int> RunScheduleAsync(ISnapshotMethods methods, SnapshotSchedule schedule, CancellationToken token)
         {
             if (!schedule.NextRunUtc.HasValue) return 0;
             DateTime? next = null;
-            if (CronSchedule.TryParse(schedule.Cron, out CronSchedule? cron, out string? _)) next = cron!.Next(DateTime.UtcNow);
-            if (!await methods.ClaimScheduleRunAsync(schedule.Id, schedule.NextRunUtc.Value, next, token).ConfigureAwait(false)) return 0;
+            if (PepperX.Core.Helpers.CronSchedule.TryParse(schedule.Cron, out PepperX.Core.Helpers.CronSchedule? cron, out string? _)) next = cron!.Next(DateTime.UtcNow);
+            // The next run moves on and the job for this one appears together, so a controller that stops now loses no run. The
+            // job's payload fixes the snapshot's name: whoever runs the job, there is one snapshot.
+            JobCreate create = new JobCreate
+            {
+                Kind = JobKinds.SnapshotSchedule,
+                // At most one open run for a schedule: while one waits to be tried again, later ones join it.
+                PurposeKey = schedule.Id,
+                ContainerId = schedule.ContainerId,
+                Unit = "snapshots",
+                UnitsTotal = 1,
+                Payload = new JsonObject { ["Schedule"] = schedule.Id, ["Name"] = schedule.Name + "-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) }
+            };
+            await _Jobs.PrepareRunAsync(create).ConfigureAwait(false);
+            ReleasedDelete? claimed = await methods.ClaimScheduleRunAsync(schedule.Id, schedule.NextRunUtc.Value, next, create, token).ConfigureAwait(false);
+            if (claimed == null) return 0;
+            JobCreateResult created = claimed.Job ?? await _Jobs.CreateAsync(create, token).ConfigureAwait(false);
+            if (!created.Created)
+            {
+                if (created.Job.State == JobStateEnum.Failed) await _Db.Jobs!.RetryAsync(created.Job.Id, token).ConfigureAwait(false);
+                return 0;
+            }
+            int deleted = 0;
+            ServiceJobHandler handler = new ServiceJobHandler(_ScheduleJobs.Describe(_AllSettings), _ => _WorkersPerKind, (context, ct) => RunScheduleStepAsync(context, count => deleted += count, ct));
+            await _Jobs.StartHere(created, handler).WaitAsync(token).ConfigureAwait(false);
+            return deleted;
+        }
 
+        private async Task<JobStepResult> RunScheduleStepAsync(JobStepContext context, Action<int>? deleted, CancellationToken token)
+        {
+            await context.CheckpointAsync("schedule-started").ConfigureAwait(false);
+            ISnapshotMethods methods = RequireMethods();
+            string id = (string)context.Job.Payload!["Schedule"]!;
+            string name = (string)context.Job.Payload["Name"]!;
+            SnapshotSchedule? schedule = await methods.ReadScheduleAsync(id, token).ConfigureAwait(false);
+            if (schedule == null) return JobStepResult.Done(0);
             Container? container = await _Db.Containers.ReadByIdAsync(schedule.ContainerId, token).ConfigureAwait(false);
             if (container == null)
             {
                 await methods.DeleteScheduleAsync(schedule.Id, token).ConfigureAwait(false);
-                return 0;
+                return JobStepResult.Done(0);
             }
 
             string? snapshotId = null;
-            string? error = null;
+            Exception? failure = null;
             try
             {
-                SnapshotCreateRequest create = new SnapshotCreateRequest { Name = schedule.Name + "-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture), Description = "Taken by schedule '" + schedule.Name + "'." };
-                Snapshot taken = await CreateAsync(container.Name, create, SnapshotKindEnum.Scheduled, schedule.Id, token).ConfigureAwait(false);
-                snapshotId = taken.Id;
+                Snapshot? made = await methods.ReadByNameAsync(container.Id, name, token).ConfigureAwait(false);
+                if (made != null && made.State == SnapshotStateEnum.Capturing)
+                {
+                    // The controller that had this job stopped while it took the snapshot.
+                    IReadOnlyList<Extent> released = await methods.FailAsync(made.Id, "The controller taking it stopped.", token).ConfigureAwait(false);
+                    await _Deletes.Reclaimer.ReclaimManyAsync(released, token).ConfigureAwait(false);
+                    made = null;
+                }
+                if (made == null || made.State != SnapshotStateEnum.Ready)
+                {
+                    SnapshotCreateRequest request = new SnapshotCreateRequest { Name = name, Description = "Taken by schedule '" + schedule.Name + "'." };
+                    made = await CreateAsync(container.Name, request, SnapshotKindEnum.Scheduled, schedule.Id, token).ConfigureAwait(false);
+                }
+                snapshotId = made.Id;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                error = ex.Message;
+                failure = ex;
                 _Logging?.Warn(_Header + "schedule '" + schedule.Name + "' of container '" + container.Name + "' could not take a snapshot: " + ex.Message);
             }
-            await methods.RecordScheduleRunAsync(schedule.Id, snapshotId, error, token).ConfigureAwait(false);
-            SnapshotTelemetry.Count("schedule_run", error == null);
-            return await ApplyKeepRulesAsync(methods, schedule, token).ConfigureAwait(false);
+            await context.CheckpointAsync("schedule-taken").ConfigureAwait(false);
+            await methods.RecordScheduleRunAsync(schedule.Id, snapshotId, failure?.Message, token).ConfigureAwait(false);
+            SnapshotTelemetry.Count("schedule_run", failure == null);
+            int removed = await ApplyKeepRulesAsync(methods, schedule, token).ConfigureAwait(false);
+            deleted?.Invoke(removed);
+            if (failure == null) return JobStepResult.Done(1);
+            // A limit or a setting stays as it is until somebody changes it, so the next run is soon enough. The schedule and the job
+            // say why. Anything else is tried again after a backoff.
+            if (failure is PepperXException refused && refused.StatusCode < 500)
+            {
+                JobStepResult skipped = JobStepResult.Done(0);
+                skipped.Payload = new JsonObject { ["Schedule"] = id, ["Name"] = name, ["Error"] = failure.Message };
+                return skipped;
+            }
+            throw new InvalidOperationException(failure.Message, failure);
         }
 
         /// <summary>
@@ -2187,7 +2144,44 @@ namespace PepperX.Core.Services
             }
         }
 
-        private async Task<string?> WriteManifestAsync(Snapshot snapshot, string? catalogJson, CancellationToken token)
+        // True when the snapshot was handled; false when it is gone or its manifest could not be written.
+        private async Task<bool> WriteOldManifestAsync(ISnapshotMethods methods, string id, CancellationToken token)
+        {
+            // Held, so that a delete cannot remove the manifest just before it is written again: a rebuild would bring the snapshot back.
+            if (_HoldSlots != null) await _HoldSlots.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                await using (IAsyncDisposable hold = await methods.HoldAsync(id, token).ConfigureAwait(false))
+                {
+                    Snapshot? snapshot = await methods.ReadAsync(id, token).ConfigureAwait(false);
+                    if (snapshot == null || snapshot.State != SnapshotStateEnum.Ready) return false;
+                    if (await methods.IsOldManifestCompleteAsync(id, token).ConfigureAwait(false))
+                    {
+                        await methods.MarkManifestAsync(id, null, token).ConfigureAwait(false);
+                        return true;
+                    }
+
+                    // An earlier rebuild may have left objects out; the manifest in storage is all that still names them.
+                    List<BackupObjectRecord>? absent = null;
+                    if (await SnapshotRegistrar.IsShortAsync(methods, snapshot, token).ConfigureAwait(false))
+                    {
+                        SnapshotManifest? earlier = await SnapshotRegistrar.ReadManifestAsync(_Storage, _Serializer, id, token).ConfigureAwait(false);
+                        if (earlier != null) absent = await SnapshotRegistrar.AbsentAsync(methods, id, earlier.Objects, token).ConfigureAwait(false);
+                    }
+                    string? catalog = await methods.ReadSearchCatalogAsync(id, token).ConfigureAwait(false);
+                    string? location = await WriteManifestAsync(snapshot, catalog, absent, token).ConfigureAwait(false);
+                    if (location == null) return false;
+                    await methods.MarkManifestAsync(id, location, token).ConfigureAwait(false);
+                    return true;
+                }
+            }
+            finally
+            {
+                _HoldSlots?.Release();
+            }
+        }
+
+        private async Task<string?> WriteManifestAsync(Snapshot snapshot, string? catalogJson, IReadOnlyList<BackupObjectRecord>? also, CancellationToken token)
         {
             ISnapshotMethods methods = RequireMethods();
             string temp = Path.Combine(Path.GetTempPath(), "pepperx-" + snapshot.Id + "-" + Guid.NewGuid().ToString("N") + ".manifest");
@@ -2198,7 +2192,7 @@ namespace PepperX.Core.Services
                     await using (StreamWriter writer = new StreamWriter(file, new UTF8Encoding(false), 81920, true))
                     {
                         Snapshot copy = CloneForManifest(snapshot);
-                        await writer.WriteAsync("{\"FormatVersion\":1,\"Snapshot\":").ConfigureAwait(false);
+                        await writer.WriteAsync("{\"FormatVersion\":" + SnapshotManifest.CurrentFormat + ",\"Snapshot\":").ConfigureAwait(false);
                         await writer.WriteAsync(_Serializer.SerializeJson(copy) ?? "{}").ConfigureAwait(false);
                         if (catalogJson != null)
                         {
@@ -2213,16 +2207,29 @@ namespace PepperX.Core.Services
                         {
                             List<BackupObjectRecord> batch = await methods.ReadEntriesBatchAsync(snapshot.Id, null, afterKey, afterSeq, 1000, token).ConfigureAwait(false);
                             if (batch.Count == 0) break;
-                            foreach (BackupObjectRecord record in batch)
+                            // A file can have many pieces, so the content of a few objects at a time is in memory.
+                            for (int at = 0; at < batch.Count; at += _ManifestContentBatch)
                             {
-                                if (!first) await writer.WriteAsync(",").ConfigureAwait(false);
-                                first = false;
-                                await writer.WriteAsync(_Serializer.SerializeJson(record) ?? "{}").ConfigureAwait(false);
+                                List<BackupObjectRecord> some = batch.GetRange(at, Math.Min(_ManifestContentBatch, batch.Count - at));
+                                await methods.AddContentAsync(some, token).ConfigureAwait(false);
+                                foreach (BackupObjectRecord record in some)
+                                {
+                                    if (!first) await writer.WriteAsync(",").ConfigureAwait(false);
+                                    first = false;
+                                    await writer.WriteAsync(_Serializer.SerializeJson(record) ?? "{}").ConfigureAwait(false);
+                                    record.Pieces = null;
+                                }
                             }
                             BackupObjectRecord last = batch[batch.Count - 1];
                             afterKey = last.Key;
                             afterSeq = last.VersionSequence;
                             if (batch.Count < 1000) break;
+                        }
+                        foreach (BackupObjectRecord record in also ?? Array.Empty<BackupObjectRecord>())
+                        {
+                            if (!first) await writer.WriteAsync(",").ConfigureAwait(false);
+                            first = false;
+                            await writer.WriteAsync(_Serializer.SerializeJson(record) ?? "{}").ConfigureAwait(false);
                         }
                         await writer.WriteAsync("]}").ConfigureAwait(false);
                         await writer.FlushAsync(token).ConfigureAwait(false);
@@ -2252,7 +2259,7 @@ namespace PepperX.Core.Services
                 Kind = s.Kind,
                 NodeId = s.NodeId,
                 AsOfUtc = s.AsOfUtc,
-                CompletedUtc = DateTime.UtcNow,
+                CompletedUtc = s.CompletedUtc ?? DateTime.UtcNow,
                 ExpiresUtc = s.ExpiresUtc,
                 ObjectCount = s.ObjectCount,
                 VersionCount = s.VersionCount,
@@ -2262,18 +2269,6 @@ namespace PepperX.Core.Services
                 CreatedUtc = s.CreatedUtc,
                 LastUpdateUtc = DateTime.UtcNow
             };
-        }
-
-        private static async Task<SnapshotManifest?> ReadManifestAsync(IExtentStorageDriver storage, PepperXSerializer serializer, string id, CancellationToken token)
-        {
-            Stream? stream = await storage.OpenSnapshotManifestAsync(id, token).ConfigureAwait(false);
-            if (stream == null) return null;
-            await using (stream.ConfigureAwait(false))
-            using (MemoryStream ms = new MemoryStream())
-            {
-                await stream.CopyToAsync(ms, token).ConfigureAwait(false);
-                return serializer.DeserializeJson<SnapshotManifest>(ms.ToArray());
-            }
         }
 
         private void Publish(ObjectEventTypeEnum type, string containerId, string containerName, string snapshotId, string? name, long? bytes)
@@ -2302,6 +2297,111 @@ namespace PepperX.Core.Services
         #region Private-Classes
 
         /// <summary>
+        /// What a clone job keeps between its steps on one controller; counts the copy in telemetry until it is disposed.
+        /// </summary>
+        private sealed class CloneCopy : IDisposable
+        {
+            internal CloneRecord Clone { get; }
+
+            internal Container Target { get; }
+
+            internal Snapshot? Snapshot { get; }
+
+            internal List<string> FailedKeys { get; } = new List<string>();
+
+            // Names of files with several names that this copy did not write: they were there already, or could not be copied.
+            internal HashSet<string> NotLinked { get; } = new HashSet<string>(StringComparer.Ordinal);
+
+            private readonly SnapshotService _Owner;
+            private readonly Activity? _Span;
+
+            internal CloneCopy(SnapshotService owner, CloneRecord clone, Container target, Snapshot? snapshot)
+            {
+                _Owner = owner;
+                Clone = clone;
+                Target = target;
+                Snapshot = snapshot;
+                owner._CopyingFrom[clone.ContainerId] = clone.SourceSnapshotId;
+                SnapshotTelemetry.CopyStarted(clone);
+                _Span = SnapshotTelemetry.Start("clone");
+            }
+
+            internal JsonObject Payload(Job job)
+            {
+                JsonObject payload = job.Payload == null ? new JsonObject() : (JsonObject)job.Payload.DeepClone();
+                JsonArray keys = new JsonArray();
+                foreach (string key in FailedKeys) keys.Add(key);
+                payload["Failed"] = Clone.FailedObjects;
+                payload["FailedKeys"] = keys;
+                if (NotLinked.Count > 0)
+                {
+                    JsonArray names = new JsonArray();
+                    foreach (string name in NotLinked) names.Add(RedisKeyCodec.ToBase64(name));
+                    payload[_NotLinkedField] = names;
+                }
+                return payload;
+            }
+
+            public void Dispose()
+            {
+                _Owner._CopyingFrom.TryRemove(Clone.ContainerId, out string? _);
+                _Span?.SetTag("pepperx.clone.objects", Clone.CopiedObjects);
+                if (Clone.State == CloneStateEnum.Failed) _Span?.SetStatus(ActivityStatusCode.Error, Clone.Error);
+                _Span?.Dispose();
+                SnapshotTelemetry.CopyEnded(Clone);
+            }
+        }
+
+        /// <summary>
+        /// How far a clone's copy is: the last record it is past, and what it decided about that record's key.
+        /// </summary>
+        private sealed class CloneCursor
+        {
+            internal string? Key { get; private init; } = null;
+
+            internal long Sequence { get; private init; } = 0;
+
+            internal string? DecidedKey { get; private init; } = null;
+
+            internal bool SkipKey { get; private init; } = false;
+
+            internal bool Copied { get; private init; } = false;
+
+            internal CloneCursor Decide(string key, bool skip)
+            {
+                return new CloneCursor { Key = Key, Sequence = Sequence, DecidedKey = key, SkipKey = skip };
+            }
+
+            internal CloneCursor MoveTo(string key, long sequence)
+            {
+                return new CloneCursor { Key = key, Sequence = sequence, DecidedKey = DecidedKey, SkipKey = SkipKey };
+            }
+
+            internal CloneCursor End()
+            {
+                return new CloneCursor { Key = Key, Sequence = Sequence, Copied = true };
+            }
+
+            internal byte[] Encode()
+            {
+                JsonObject cursor = new JsonObject { ["Sequence"] = Sequence, ["Copied"] = Copied };
+                if (Key != null) cursor["Key"] = RedisKeyCodec.ToBase64(Key);
+                // Within one key the decision is about that key; at the end of a batch it may be about none.
+                if (DecidedKey != null && String.Equals(DecidedKey, Key, StringComparison.Ordinal)) cursor["Skip"] = SkipKey;
+                return Encoding.UTF8.GetBytes(cursor.ToJsonString());
+            }
+
+            internal static CloneCursor Decode(byte[]? bytes)
+            {
+                if (bytes == null) return new CloneCursor();
+                JsonNode cursor = JsonNode.Parse(bytes)!;
+                string? key = cursor["Key"] == null ? null : RedisKeyCodec.FromBase64((string)cursor["Key"]!);
+                bool? skip = (bool?)cursor["Skip"];
+                return new CloneCursor { Key = key, Sequence = (long)cursor["Sequence"]!, Copied = (bool)cursor["Copied"]!, DecidedKey = skip.HasValue ? key : null, SkipKey = skip ?? false };
+            }
+        }
+
+        /// <summary>
         /// A ready snapshot held against deletion while a rollback, a restore, or a clone reads it.
         /// </summary>
         private sealed class SnapshotUse : IAsyncDisposable
@@ -2311,6 +2411,9 @@ namespace PepperX.Core.Services
             internal Snapshot Snapshot { get; }
 
             internal IAsyncDisposable? Hold { get; set; } = null;
+
+            // Whether the task that runs the job lets go of it.
+            internal bool Handed { get; set; } = false;
 
             private SemaphoreSlim? _Slots;
 
@@ -2421,6 +2524,13 @@ namespace PepperX.Core.Services
     /// </summary>
     public sealed class SnapshotManifest
     {
+        /// <summary>
+        /// The format that is written: 2 has <see cref="BackupObjectRecord.Pieces"/> of piece-list objects and
+        /// <see cref="BackupObjectRecord.InlineContent"/>, which 1 did not. A build that knows only 1 reads the rest and leaves those
+        /// objects out.
+        /// </summary>
+        public const int CurrentFormat = 2;
+
         /// <summary>
         /// Format version.
         /// </summary>

@@ -12,7 +12,7 @@ import binascii
 import email.utils
 import json
 import re
-from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, TypeVar
@@ -39,10 +39,22 @@ from .errors import (
     CommandError,
     ConditionalWriteConflictError,
     PepperXError,
+    WriteBufferFullError,
     classify_error,
     create_error,
     error_type_for_status,
 )
+from .file_holds import AsyncFileHoldMethods, FileHoldMethods
+from .files import (
+    AsyncFileMethods,
+    FileMethods,
+    _FileRequest,
+    _FileResponse,
+    entries_body,
+    rest_read_payload,
+    zip_path,
+)
+from .key_renames import AsyncKeyRenameMethods, KeyRenameMethods
 from .keys import KeyLike, key_query, key_text, key_to_bytes
 from .models import (
     _SETTINGS_UPDATE_FIELDS,
@@ -57,6 +69,8 @@ from .models import (
     EnumerationQuery,
     EnumerationResult,
     ExpiryCondition,
+    FileAttributes,
+    FileEntryReference,
     HealthInfo,
     MemoryStatistics,
     MemoryUpdateRequest,
@@ -80,7 +94,11 @@ from .models import (
     VersioningState,
     _parse_optional_datetime,
     format_expiry,
+    update_metadata_to_wire,
 )
+from .nfs_exports import AsyncNfsExportMethods, NfsExportMethods
+from .smb import AsyncSmbMethods, SmbMethods
+from .snapshot_files import AsyncSnapshotFileMethods, SnapshotFileMethods
 from .snapshots import AsyncSnapshotMethods, SnapshotMethods, snapshot_object_path
 from .storage import AsyncStorageMethods, StorageMethods, _StorageRequest
 from .values import (
@@ -464,7 +482,54 @@ def _error_for(response: httpx.Response) -> PepperXError:
         except (ValueError, AttributeError):
             pass
 
-    return create_error(error_type, response.status_code, message, body)
+    error = create_error(error_type, response.status_code, message, body)
+    if isinstance(error, WriteBufferFullError):
+        error.retry_after = _retry_after(response.headers.get("Retry-After"))
+    return error
+
+
+def _file_arguments(request: _FileRequest) -> dict[str, Any]:
+    """The httpx arguments of a filesystem request: a JSON body or raw bytes, and its headers."""
+    arguments: dict[str, Any] = {}
+    if request.content is not None:
+        arguments["content"] = request.content
+    elif request.body is not None:
+        arguments["json"] = request.body
+    if request.headers:
+        arguments["headers"] = request.headers
+    return arguments
+
+
+def _file_response(request: _FileRequest, response: httpx.Response) -> _FileResponse:
+    """A successful filesystem answer: JSON, or for a byte read the bytes with the fields from the headers."""
+    if request.raw:
+        data = response.content
+        offset = _query_offset(request.path)
+        return _FileResponse(response.status_code, rest_read_payload(response.headers, offset, data), data)
+    return _FileResponse(response.status_code, response.json() if response.content else {})
+
+
+def _query_offset(path: str) -> int:
+    """The ``offset`` query parameter of a path, or 0."""
+    match = re.search(r"[?&]offset=(\d+)", path)
+    return int(match.group(1)) if match else 0
+
+
+def _retry_after(value: str | None) -> float | None:
+    """A ``Retry-After`` header in seconds (delta-seconds or an HTTP date), or None when absent or unreadable."""
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        pass
+    try:
+        when = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
 
 
 def _read_result(response: httpx.Response, data: bytes) -> ObjectReadResult:
@@ -654,7 +719,18 @@ def _top_keys_params(
     return params
 
 
-class PepperXClient(DataTypeCommands, AnalyticsRestMethods, StorageMethods, SnapshotMethods):
+class PepperXClient(
+    DataTypeCommands,
+    AnalyticsRestMethods,
+    StorageMethods,
+    SnapshotMethods,
+    KeyRenameMethods,
+    NfsExportMethods,
+    FileMethods,
+    SnapshotFileMethods,
+    SmbMethods,
+    FileHoldMethods,
+):
     """Synchronous client for the PepperX native REST API.
 
     Use as a context manager, or call :meth:`close` when finished.
@@ -757,6 +833,18 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods, StorageMethods, Snap
             return None
         _raise_for_status(response)
         return response.json() if response.content else {}
+
+    def _get_text(self, path: str, accept: str) -> str:
+        response = self._http.get(path, headers={"Accept": accept})
+        _raise_for_status(response)
+        return response.text
+
+    def _file(self, request: _FileRequest, missing: bool = False) -> _FileResponse | None:
+        response = self._http.request(request.method, request.path, **_file_arguments(request))
+        if missing and response.status_code == 404:
+            return None
+        _raise_for_status(response)
+        return _file_response(request, response)
 
     def create_container(
         self,
@@ -876,8 +964,8 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods, StorageMethods, Snap
         if_none_match: str | None = None,
     ) -> ObjectWriteResult:
         """Write an object. A key is ``str`` or ``bytes`` and may hold any bytes, including slashes;
-        a key that is not valid UTF-8 is sent as ``keyBase64``. Object routes refuse the empty key
-        (use :meth:`execute_command` with ``""``).
+        a key that is not valid UTF-8 is sent as ``keyBase64``. Keys must be file paths, so the server refuses the
+        empty key on every protocol (:data:`EMPTY_KEY_MESSAGE`).
 
         Pass at most one of ``ttl_seconds``, ``expires_utc`` (a :class:`~datetime.datetime`, naive
         meaning UTC, or an ISO-8601 string), and ``no_expiry``. With none, the container's default
@@ -965,6 +1053,18 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods, StorageMethods, Snap
                 return response, response.content
             return response, b"".join(response.iter_raw())
 
+    def iterate_zip(self, container: str, entries: Iterable[KeyLike | FileEntryReference]) -> Iterator[bytes]:
+        """Read files and folders, with everything in them, as one zip archive (``POST .../fs/zip``), in chunks that
+        arrive while the server writes them. ``entries`` is 1 to 1000 paths or :class:`~pepperx.FileEntryReference`
+        objects; an empty path is the whole container. Links that leave the archive, structured values, and files that
+        cannot be read are listed in its ``NOT INCLUDED.txt``. The iterator raises when the server could not finish the
+        archive; what came until then is not one."""
+        with self._http.stream("POST", zip_path(container), json=entries_body(entries)) as response:
+            if not response.is_success:
+                response.read()
+                _raise_for_status(response)
+            yield from response.iter_raw()
+
     def read_object(
         self,
         container: str,
@@ -1023,19 +1123,18 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods, StorageMethods, Snap
         metadata_object: Any | None = None,
         clear_object: bool = False,
         version_id: str | None = None,
+        file_attributes: FileAttributes | dict[str, Any] | None = None,
     ) -> ObjectWriteResult:
         """Update an object's metadata (labels, tags, and the metadata object), preserving its payload.
 
         Updates apply to the current version, or with ``version_id`` to that version. A noncurrent version
         takes labels and tags only, in place; changing its metadata object is a bad request (400).
+
+        ``file_attributes`` (a :class:`FileAttributes` or a dict) changes any of mode, uid, gid,
+        accessed and modified times, and Windows attributes, in place: the ETag and version ID stay the
+        same. The other attributes are read-only (400), and it cannot be combined with ``version_id``.
         """
-        body: dict[str, Any] = {"ClearObject": clear_object}
-        if labels is not None:
-            body["Labels"] = labels
-        if tags is not None:
-            body["Tags"] = tags
-        if metadata_object is not None:
-            body["Object"] = metadata_object
+        body = update_metadata_to_wire(labels, tags, metadata_object, clear_object, file_attributes)
         response = self._http.put(_object_metadata_path(container, key, version_id), json=body)
         _raise_for_status(response)
         return ObjectWriteResult.from_wire(response.json())
@@ -1452,7 +1551,18 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods, StorageMethods, Snap
         return _read_result(response, data)
 
 
-class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods, AsyncStorageMethods, AsyncSnapshotMethods):
+class AsyncPepperXClient(
+    DataTypeCommands,
+    AsyncAnalyticsRestMethods,
+    AsyncStorageMethods,
+    AsyncSnapshotMethods,
+    AsyncKeyRenameMethods,
+    AsyncNfsExportMethods,
+    AsyncFileMethods,
+    AsyncSnapshotFileMethods,
+    AsyncSmbMethods,
+    AsyncFileHoldMethods,
+):
     """Asynchronous client for the PepperX native REST API.
 
     Mirrors :class:`PepperXClient`. Use as an async context manager, or await :meth:`close`.
@@ -1544,6 +1654,18 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods, AsyncStora
             return None
         _raise_for_status(response)
         return response.json() if response.content else {}
+
+    async def _get_text(self, path: str, accept: str) -> str:
+        response = await self._http.get(path, headers={"Accept": accept})
+        _raise_for_status(response)
+        return response.text
+
+    async def _file(self, request: _FileRequest, missing: bool = False) -> _FileResponse | None:
+        response = await self._http.request(request.method, request.path, **_file_arguments(request))
+        if missing and response.status_code == 404:
+            return None
+        _raise_for_status(response)
+        return _file_response(request, response)
 
     async def create_container(
         self,
@@ -1661,6 +1783,21 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods, AsyncStora
                 return response, response.content
             return response, b"".join([chunk async for chunk in response.aiter_raw()])
 
+    async def iterate_zip(
+        self, container: str, entries: Iterable[KeyLike | FileEntryReference]
+    ) -> AsyncIterator[bytes]:
+        """Read files and folders, with everything in them, as one zip archive (``POST .../fs/zip``), in chunks that
+        arrive while the server writes them. ``entries`` is 1 to 1000 paths or :class:`~pepperx.FileEntryReference`
+        objects; an empty path is the whole container. Links that leave the archive, structured values, and files that
+        cannot be read are listed in its ``NOT INCLUDED.txt``. The iterator raises when the server could not finish the
+        archive; what came until then is not one."""
+        async with self._http.stream("POST", zip_path(container), json=entries_body(entries)) as response:
+            if not response.is_success:
+                await response.aread()
+                _raise_for_status(response)
+            async for chunk in response.aiter_raw():
+                yield chunk
+
     async def read_object(
         self,
         container: str,
@@ -1704,16 +1841,11 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods, AsyncStora
         metadata_object: Any | None = None,
         clear_object: bool = False,
         version_id: str | None = None,
+        file_attributes: FileAttributes | dict[str, Any] | None = None,
     ) -> ObjectWriteResult:
         """Update an object's metadata, preserving its payload. Behaves as
         :meth:`PepperXClient.update_object_metadata`."""
-        body: dict[str, Any] = {"ClearObject": clear_object}
-        if labels is not None:
-            body["Labels"] = labels
-        if tags is not None:
-            body["Tags"] = tags
-        if metadata_object is not None:
-            body["Object"] = metadata_object
+        body = update_metadata_to_wire(labels, tags, metadata_object, clear_object, file_attributes)
         response = await self._http.put(_object_metadata_path(container, key, version_id), json=body)
         _raise_for_status(response)
         return ObjectWriteResult.from_wire(response.json())

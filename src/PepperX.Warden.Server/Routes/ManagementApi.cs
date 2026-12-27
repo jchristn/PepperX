@@ -91,6 +91,21 @@ namespace PepperX.Warden.Server.Routes
         public ProtectionPublicationService? Publications { get; set; } = null;
 
         /// <summary>
+        /// Tenant file-protocol settings (FP9.2b), or null before the server builds it.
+        /// </summary>
+        public FileProtocolService? FileProtocols { get; set; } = null;
+
+        /// <summary>
+        /// Open files and locks of a tenant's NFS and SMB clients, or null without nodes.
+        /// </summary>
+        public FileHoldService? FileHolds { get; set; } = null;
+
+        /// <summary>
+        /// POSIX id allocation (FP9.3), or null before the server builds it.
+        /// </summary>
+        public PosixIdService? PosixIds { get; set; } = null;
+
+        /// <summary>
         /// The reconciler (W7.4), or null.
         /// </summary>
         public ContainerReconciler? Reconciler { get; set; } = null;
@@ -418,6 +433,21 @@ namespace PepperX.Warden.Server.Routes
             string? text = request.Http.Request.DataAsString;
             if (String.IsNullOrWhiteSpace(text)) return new T();
             return _Serializer.DeserializeJson<T>(text) ?? new T();
+        }
+
+        /// <summary>
+        /// Deserialize the JSON body, and refuse members that neither the request nor the answer has (<see cref="RequestBodyCheck"/>).
+        /// </summary>
+        /// <typeparam name="T">Body type.</typeparam>
+        /// <typeparam name="TAnswer">Type that the route answers; its read-only members are ignored.</typeparam>
+        /// <param name="request">Request.</param>
+        /// <returns>The body. Never null.</returns>
+        /// <exception cref="JsonException">The body is not valid JSON for the type.</exception>
+        /// <exception cref="ArgumentException">A member is unknown, or a value is not one of the names.</exception>
+        public static T ReadBody<T, TAnswer>(ApiRequest request) where T : class, new()
+        {
+            RequestBodyCheck.Check(request.Http.Request.DataAsString, typeof(T), typeof(TAnswer));
+            return ReadBody<T>(request);
         }
 
         /// <summary>

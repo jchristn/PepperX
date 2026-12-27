@@ -174,10 +174,31 @@ namespace PepperX.Core.Memory.Engine
 
                 MemoryEntry? existing = _Core.Lookup(container, request.Destination);
                 if (existing != null && request.OnlyIfDestinationMissing) return result;
+                // A destination the namespace refuses is refused before its value goes.
+                _Core.Store.CheckName(container, request.Destination, source.ValueType != ValueTypeEnum.String || source.Metadata.SizeBytes > 0, request.Source);
                 // A versioned destination keeps its value as a noncurrent version (V11, D10); nothing marks it deleted.
-                if (existing != null) _Core.Store.SupersedeEntry(container, existing);
+                List<string>? names = existing != null ? _Core.Store.LinkedNames(container, request.Destination) : null;
+                // Called once the move has the memory it needs, so one that does not fit leaves the destination its value. The
+                // destination's name stays in place until the moved entry takes it, so its folder never empties.
+                Action replace = () =>
+                {
+                    if (existing != null) _Core.Store.SupersedeEntry(container, existing, true);
+                    if (names != null) _Core.Store.RecountLinks(container, names, request.Destination);
+                };
 
-                MemoryEntry moved = Rekey(container, source, container, request.Destination);
+                // What the replaced value certainly frees counts for the move: on a full node a RENAME onto a key still works.
+                long freed = existing == null || container.IsVersioned() ? 0 : existing.BaseBytes;
+
+                MemoryEntry moved;
+                try
+                {
+                    moved = Rekey(container, source, container, request.Destination, replace, freed);
+                }
+                catch (Exception)
+                {
+                    lock (container.SyncRoot) container.DropSupersededLocked(request.Destination);
+                    throw;
+                }
                 MemoryTimeSeriesValue? series = moved.Value as MemoryTimeSeriesValue;
                 if (series != null) MemoryTimeSeriesOperations.Renamed(_Core, container, request.Source, request.Destination, series);
                 _Core.PublishDeleted(container, source, "rename_from");
@@ -769,27 +790,51 @@ namespace PepperX.Core.Memory.Engine
         /// <summary>
         /// Re-key an entry (RENAME, MOVE): same extent id, value, labels, tags, metadata object, and expiry, under a
         /// new key or container, with a new version. The entry's bytes are re-admitted without a limit check (they
-        /// were charged a moment before); only growth of the key length is admitted. Caller holds both stripes.
+        /// were charged a moment before); only growth of the key length is admitted. <paramref name="replace"/> takes the value the new
+        /// key has, and runs only once the memory is admitted; <paramref name="freed"/> is what it frees. Caller holds both stripes.
         /// </summary>
-        private MemoryEntry Rekey(MemoryContainer from, MemoryEntry source, MemoryContainer to, string newKey)
+        private MemoryEntry Rekey(MemoryContainer from, MemoryEntry source, MemoryContainer to, string newKey, Action? replace = null, long freed = 0)
         {
             MemoryStore store = _Core.Store;
-            if (from.IsVersioned() || to.IsVersioned()) return RekeyVersioned(from, source, to, newKey);
+            // F14, F15: the destination is checked while the source is still in place, so a refusal changes nothing.
+            store.CheckName(to, newKey, source.ValueType != ValueTypeEnum.String || source.Metadata.SizeBytes > 0, ReferenceEquals(from, to) ? source.Key : null);
+            if (from.IsVersioned() || to.IsVersioned()) return RekeyVersioned(from, source, to, newKey, replace);
+            if (store.IsLinkedName(from, source.Key))
+            {
+                // One of several names of an object (hard links): in its container the name moves, one more and then one less. In another
+                // container the new key gets the value as an object of its own.
+                if (!ReferenceEquals(from, to)) return RekeyVersioned(from, source, to, newKey, replace);
+                MemoryEntry named = store.AddName(from, source, newKey, replace, freed);
+                store.RemoveName(from, source.Key);
+                return named;
+            }
             Extent metadata = MemoryStore.CopyExtent(source.Metadata);
             metadata.Key = newKey;
             metadata.ContainerId = to.Id;
 
             long newBase = MemoryAccountant.EntryBaseBytes(newKey, metadata.LabelsIfAny, metadata.TagsIfAny, source.MetadataObjectBytes, metadata.Attributes);
             long growth = newBase - source.BaseBytes;
-            long reserved = growth > 0 ? store.ReserveBytes(growth, _Core.Scope) : 0;
+            long reserved = 0;
+            if (growth > 0)
+            {
+                long covered = Math.Min(growth, freed);
+                reserved = store.ReserveBytes(growth - covered, _Core.Scope) + covered;
+                store.Accountant.Charge(covered);
+            }
+            replace?.Invoke();
             long released = source.BaseBytes + (source.OwnsRecord ? 0 : source.ChargedValueBytes);
             long objectBytes = source.MetadataObjectBytes;
             object? metadataObject = source.MetadataObject;
             MemoryValue value = source.Value;
 
+            // The payloads the value shares stay charged while it changes hands.
+            IReadOnlyList<MemoryPayload>? shared = (value as MemoryStringValue)?.SharedPayloads;
+            MemoryPayloadHolder between = new MemoryPayloadHolder();
+            store.Share(between, shared);
             store.RemoveEntry(from, source, MemoryRemovalReasonEnum.Deleted, false, true);
             store.Accountant.Charge(released);
             MemoryEntry entry = store.PrepareEntry(metadata, value, objectBytes, released + reserved, _Core.Scope);
+            store.Unshare(between, shared);
             entry.MetadataObject = metadataObject;
             store.CommitEntry(to, entry);
             return entry;
@@ -801,12 +846,9 @@ namespace PepperX.Core.Memory.Engine
         /// the destination key, and the source is deleted without a version ID, so the source value (string or
         /// structured, D10) stays a noncurrent version under a delete marker (D2). Caller holds both stripes.
         /// </summary>
-        private MemoryEntry RekeyVersioned(MemoryContainer from, MemoryEntry source, MemoryContainer to, string newKey)
+        private MemoryEntry RekeyVersioned(MemoryContainer from, MemoryEntry source, MemoryContainer to, string newKey, Action? replace)
         {
             MemoryStore store = _Core.Store;
-            MemoryEntry? existing = store.GetEntryIncludingExpired(to, newKey);
-            if (existing != null && !existing.Removed) store.SupersedeEntry(to, existing);
-
             Extent metadata = MemoryStore.CopyExtent(source.Metadata);
             metadata.Id = PepperX.Core.Helpers.IdGenerator.GenerateExtentId();
             metadata.Key = newKey;
@@ -815,10 +857,20 @@ namespace PepperX.Core.Memory.Engine
             metadata.StorageDriver = StorageDriverTypeEnum.Memory;
             metadata.VersionId = Constants.NullVersionId;
             metadata.State = ExtentStateEnum.Active;
+            if (store.IsLinkedName(from, source.Key))
+            {
+                metadata.ObjectId = 0;
+                PosixAttributes? posix = metadata.Posix?.Clone();
+                if (posix != null) posix.LinkCount = 1;
+                metadata.Posix = PosixAttributes.NullIfDefault(posix);
+            }
             MemoryValue value = MemoryValueCloner.CloneForVersion(source.Value);
             MemoryEntry entry = store.PrepareEntry(metadata, value, source.MetadataObjectBytes, 0, _Core.Scope);
             entry.MetadataObject = source.MetadataObject;
             if (value.ValueType != ValueTypeEnum.String) entry.Metadata.MemberBytes = value.ValueBytes;
+            replace?.Invoke();
+            MemoryEntry? existing = store.GetEntryIncludingExpired(to, newKey);
+            if (existing != null && !existing.Removed) store.SupersedeEntry(to, existing);
             _Core.Remove(from, source);
             store.CommitEntry(to, entry);
             return entry;

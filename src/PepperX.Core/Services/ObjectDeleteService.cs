@@ -11,6 +11,8 @@ namespace PepperX.Core.Services
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.FileState;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
@@ -34,9 +36,16 @@ namespace PepperX.Core.Services
         private readonly ContainerCacheManager _Cache;
         private readonly LoggingModule? _Logging;
         private readonly ObjectEventBus? _Events;
+        private const int _ReleaseBatchSize = 500;
+        private const int _ReadBatchSize = 100;
         private readonly ExtentReclaimer _Reclaimer;
+        private readonly PepperXSettings _Settings;
+        private readonly object _JobsLock = new object();
+        private JobHostService? _Jobs = null;
         // For what FLUSHDB left, before a container is deleted.
         private static readonly TimeSpan _LongestWait = TimeSpan.FromSeconds(10);
+        private const int _UnlinkedBatch = 100;
+        private const string _ReasonContainer = "container";
 
         #endregion
 
@@ -60,11 +69,12 @@ namespace PepperX.Core.Services
             _Db = db ?? throw new ArgumentNullException(nameof(db));
             _Storage = storage ?? throw new ArgumentNullException(nameof(storage));
             _Cluster = settings.Cluster;
+            _Settings = settings;
             _LocalLocks = localLocks ?? throw new ArgumentNullException(nameof(localLocks));
             _Cache = cache ?? throw new ArgumentNullException(nameof(cache));
             _Logging = logging;
             _Reclaimer = new ExtentReclaimer(db, storage, logging);
-            Sweeper = new TombstoneSweeper(db.Backups, _Reclaimer, _Cluster, _LocalLocks, db.Extents.ReadExistingIdsAsync, logging, FinishLater);
+            Sweeper = new TombstoneSweeper(db.Backups, _Reclaimer, _Cluster, _LocalLocks, db.Extents.ReadExistingIdsAsync, logging, FinishLater, () => Jobs, FinishReadAsync);
         }
 
         #endregion
@@ -90,6 +100,33 @@ namespace PepperX.Core.Services
         /// Destroys many deleted extents in batches.
         /// </summary>
         internal TombstoneSweeper Sweeper { get; }
+
+        /// <summary>
+        /// Application settings.
+        /// </summary>
+        internal PepperXSettings Settings
+        {
+            get
+            {
+                return _Settings;
+            }
+        }
+
+        /// <summary>
+        /// The job host that container deletes and sweeps run on: the controller's (<see cref="UseJobs"/>), or one of this
+        /// service's own for the tools and tests that have none.
+        /// </summary>
+        internal JobHostService Jobs
+        {
+            get
+            {
+                lock (_JobsLock)
+                {
+                    if (_Jobs == null) Attach(new JobHostService(_Db, _Settings, _Settings.Cluster.NodeId ?? Environment.MachineName, null, _Logging));
+                    return _Jobs!;
+                }
+            }
+        }
 
         #endregion
 
@@ -141,6 +178,17 @@ namespace PepperX.Core.Services
         #endregion
 
         #region Public-Methods
+
+        /// <summary>
+        /// Run this service's jobs on a controller's job host, and register their kinds with it.
+        /// </summary>
+        /// <param name="jobs">Job host.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="jobs"/> is null.</exception>
+        public void UseJobs(JobHostService jobs)
+        {
+            ArgumentNullException.ThrowIfNull(jobs);
+            lock (_JobsLock) Attach(jobs);
+        }
 
         /// <summary>
         /// Delete an object by container name and key. Blocks until in-flight reads finish before destroying
@@ -383,12 +431,54 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// Free every object of a container that was unlinked while open (F26), whatever handles remain: they become stale.
+        /// A container whose only objects are unlinked counts as empty, so its delete calls this too.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The number of objects freed.</returns>
+        public async Task<int> FreeUnlinkedAsync(string containerId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            Database.Interfaces.IDeferredDeleteMethods? deferred = _Db.DeferredDeletes;
+            int freed = 0;
+            while (deferred != null)
+            {
+                token.ThrowIfCancellationRequested();
+                DeferredDeleteReap reap = await deferred.ReapAsync(DateTimeOffset.UtcNow, _UnlinkedBatch, containerId, null, true, token).ConfigureAwait(false);
+                long bytes = 0;
+                foreach (Extent tomb in reap.Tombstoned)
+                {
+                    await FinishTombstonedAsync(tomb, token).ConfigureAwait(false);
+                    bytes += tomb.SizeBytes;
+                }
+                if (reap.Tombstoned.Count == 0) break;
+                freed += reap.Tombstoned.Count;
+                FileDataTelemetry.RecordDeferredFreed(_ReasonContainer, reap.Tombstoned.Count, bytes);
+            }
+            return freed;
+        }
+
+        /// <summary>
         /// Delete every object in a container.
         /// </summary>
         /// <param name="containerId">Container identifier.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The number of objects deleted.</returns>
-        public async Task<int> BulkDeleteContainerAsync(string containerId, CancellationToken token = default)
+        public Task<int> BulkDeleteContainerAsync(string containerId, CancellationToken token = default)
+        {
+            return BulkDeleteContainerAsync(containerId, null, token);
+        }
+
+        /// <summary>
+        /// Delete every object in a container.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="progress">Told how many objects and versions were deleted since it was last called, or null. What it throws
+        /// ends the delete.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The number of objects deleted.</returns>
+        public async Task<int> BulkDeleteContainerAsync(string containerId, Func<long, Task>? progress, CancellationToken token)
         {
             long __ts = Stopwatch.GetTimestamp();
             using Activity? __act = PepperXTelemetry.StartActivity("object.bulk_delete", ActivityKind.Internal);
@@ -399,9 +489,11 @@ namespace PepperX.Core.Services
 
                 // Clear the whole container cache up front; per-key deletes below also evict individually.
                 _Cache.Get(containerId)?.Clear();
-                string containerName = (await _Db.Containers.ReadByIdAsync(containerId, token).ConfigureAwait(false))?.Name ?? String.Empty;
+                Container? owner = await _Db.Containers.ReadByIdAsync(containerId, token).ConfigureAwait(false);
+                string containerName = owner?.Name ?? String.Empty;
 
                 int deleted = 0;
+                HashSet<string> missed = new HashSet<string>(StringComparer.Ordinal);
                 while (true)
                 {
                     token.ThrowIfCancellationRequested();
@@ -410,14 +502,31 @@ namespace PepperX.Core.Services
                     EnumerationResult<Extent> page = await _Db.Extents.EnumerateAsync(containerId, query, true, token).ConfigureAwait(false);
                     if (page.Objects.Count == 0) break;
 
+                    // A page of rows that could not be deleted before would come back forever: stop with a warning instead.
+                    if (page.Objects.TrueForAll(e => missed.Contains(e.Id)))
+                    {
+                        _Logging?.Warn(_Header + "bulk delete of container " + containerId + " left " + page.Objects.Count + " extent(s) it could not delete");
+                        break;
+                    }
+
+                    int before = deleted;
                     foreach (Extent extent in page.Objects)
                     {
-                        if (await DeleteCoreAsync(containerId, containerName, extent.Key, false, token).ConfigureAwait(false)) deleted++;
+                        // After the container is gone (D37) its rows have no names, so they are reached by identifier.
+                        bool found = owner != null
+                            ? await DeleteCoreAsync(containerId, containerName, extent.Key, false, token).ConfigureAwait(false)
+                            : await DeleteOrphanAsync(extent.Id, token).ConfigureAwait(false);
+                        if (found) deleted++;
+                        else missed.Add(extent.Id);
                     }
+                    if (progress != null) await progress(owner != null && owner.VersioningState != ContainerVersioningStateEnum.Unversioned ? 0 : deleted - before).ConfigureAwait(false);
                 }
 
+                // F26: objects unlinked while open go with their container, whatever handles remain (they become stale).
+                await FreeUnlinkedAsync(containerId, token).ConfigureAwait(false);
+
                 // A versioned container's deletes above left noncurrent versions and delete markers; they go too.
-                await PurgeVersionsAsync(containerId, token).ConfigureAwait(false);
+                await PurgeVersionsAsync(containerId, progress, token).ConfigureAwait(false);
                 // What FLUSHDB deleted may still be there.
                 await Sweeper.SweepAsync(containerId, _LongestWait, token).ConfigureAwait(false);
                 return deleted;
@@ -434,9 +543,77 @@ namespace PepperX.Core.Services
             }
         }
 
+        /// <summary>
+        /// Destroy the deleted extents of all containers that a stopped controller left, and wait for the last readers of some.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Extents finished one by one, after the sweep.</returns>
+        internal async Task<long> FinishLeftAsync(CancellationToken token)
+        {
+            await Sweeper.SweepAsync(null, _LongestWait, token).ConfigureAwait(false);
+            return await FinishReadAsync(token).ConfigureAwait(false);
+        }
+
+        // Rows that somebody reads are left out of a sweep.
+        private async Task<long> FinishReadAsync(CancellationToken token)
+        {
+            long finished = 0;
+            foreach (Extent extent in await _Db.Extents.ListDeletingAsync(_ReadBatchSize, token).ConfigureAwait(false))
+            {
+                try
+                {
+                    await FinishTombstonedAsync(extent, token).ConfigureAwait(false);
+                    finished++;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _Logging?.Debug(_Header + "could not finish extent " + extent.Id + ": " + ex.Message);
+                }
+            }
+            return finished;
+        }
+
+        /// <summary>
+        /// Free the extents that only a deleted backup or snapshot kept. Without the list (the controller that deleted it died), they
+        /// are found by their state: retained extents nothing references, and tombstones. Every extent is checked again under its
+        /// row lock, so freeing twice frees once.
+        /// </summary>
+        /// <param name="containerId">The container it covered, or null for all.</param>
+        /// <param name="released">The extents, or null to find them.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Extents freed.</returns>
+        internal async Task<int> FreeReleasedAsync(string? containerId, IReadOnlyList<Extent>? released, CancellationToken token)
+        {
+            if (released != null) return released.Count == 0 ? 0 : await _Reclaimer.ReclaimManyAsync(released, token).ConfigureAwait(false);
+            if (_Db.Backups == null) return 0;
+            int freed = 0;
+            while (true)
+            {
+                IReadOnlyList<Extent> found = await _Db.Backups.ReleaseUnreferencedRetainedAsync(_ReleaseBatchSize, token).ConfigureAwait(false);
+                if (found.Count == 0) break;
+                freed += await _Reclaimer.ReclaimManyAsync(found, token).ConfigureAwait(false);
+            }
+            await Sweeper.SweepAsync(containerId, _LongestWait, token).ConfigureAwait(false);
+            return freed;
+        }
+
         #endregion
 
         #region Private-Methods
+
+        private void Attach(JobHostService jobs)
+        {
+            _Jobs = jobs;
+            jobs.RegisterOnce(Sweeper.Handler);
+        }
+
+        private async Task<bool> DeleteOrphanAsync(string extentId, CancellationToken token)
+        {
+            Extent? tomb = await _Db.Extents.MarkOrphanDeletingAsync(extentId, token).ConfigureAwait(false);
+            if (tomb == null) return false;
+            await ReclaimTombstoneAsync(tomb, token).ConfigureAwait(false);
+            return true;
+        }
 
         private async Task<bool> DeleteCoreAsync(string containerId, string? containerName, string key, bool liveOnly, CancellationToken token)
         {
@@ -447,12 +624,20 @@ namespace PepperX.Core.Services
         private async Task<ExtentCurrentDeleteResult> DeleteCurrentCoreAsync(string containerId, string? containerName, string key, bool liveOnly, bool alwaysMarker, CancellationToken token, ObjectWriteCondition? condition = null)
         {
             ExtentCurrentDeleteResult result = await DeleteTombstoneAsync(containerId, key, liveOnly, alwaysMarker, token, condition).ConfigureAwait(false);
+            if (result.Deferred) FileDataTelemetry.RecordDeferred();
             if ((result.Found || result.Marker != null) && _Events != null && _Events.Active)
             {
                 string name = containerName ?? (await _Db.Containers.ReadByIdAsync(containerId, token).ConfigureAwait(false))?.Name ?? String.Empty;
-                _Events.Publish(ObjectEventTypeEnum.Deleted, containerId, name, key, null, null, null);
+                _Events.Publish(ObjectEventTypeEnum.Deleted, containerId, name, key, null, null, null, ObjectIdOf(result));
             }
             return result;
+        }
+
+        private static long ObjectIdOf(ExtentCurrentDeleteResult result)
+        {
+            if (result.Noncurrent != null) return result.Noncurrent.ObjectId;
+            if (result.Reclaimed.Count > 0) return result.Reclaimed[0].ObjectId;
+            return result.Marker?.ObjectId ?? 0;
         }
 
         private async Task<ExtentCurrentDeleteResult> DeleteTombstoneAsync(string containerId, string key, bool liveOnly, bool alwaysMarker, CancellationToken token, ObjectWriteCondition? condition)
@@ -464,11 +649,29 @@ namespace PepperX.Core.Services
             // Tombstone first so a read that starts now finds nothing, then wait for the reads already in flight
             // before destroying the payload. In a versioned container (D2) a current string becomes a noncurrent
             // version instead and keeps its file; only rows the delete replaced outright are reclaimed here.
-            ExtentCurrentDeleteResult result = condition == null
-                ? await _Db.Extents.DeleteCurrentAsync(containerId, key, liveOnly, alwaysMarker, token).ConfigureAwait(false)
-                : await _Db.Extents.DeleteCurrentAsync(containerId, key, liveOnly, alwaysMarker, condition, token).ConfigureAwait(false);
+            ExtentCurrentDeleteResult result;
+            await using (CachingChange? changing = await _Db.ChangingAsync(containerId, key, token).ConfigureAwait(false))
+            {
+                result = condition == null
+                    ? await _Db.Extents.DeleteCurrentAsync(containerId, key, liveOnly, alwaysMarker, token).ConfigureAwait(false)
+                    : await _Db.Extents.DeleteCurrentAsync(containerId, key, liveOnly, alwaysMarker, condition, token).ConfigureAwait(false);
+            }
             foreach (Extent tomb in result.Reclaimed) await ReclaimTombstoneAsync(tomb, token).ConfigureAwait(false);
             return result;
+        }
+
+        /// <summary>
+        /// Free a row another operation tombstoned (an atomic rename with replace, archive/FILE_PROTOCOLS_PLAN.md FP3.12): waits for the reads
+        /// in flight, then destroys the payload and purges the row, as a delete does.
+        /// </summary>
+        /// <param name="tomb">The tombstoned row (state <c>Deleting</c>).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public Task ReclaimAsync(Extent tomb, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(tomb);
+            _Cache.Get(tomb.ContainerId)?.Remove(tomb.Key);
+            return ReclaimTombstoneAsync(tomb, token);
         }
 
         private async Task ReclaimTombstoneAsync(Extent tomb, CancellationToken token)
@@ -497,7 +700,11 @@ namespace PepperX.Core.Services
         private async Task<ObjectDeleteResult> DeleteVersionCoreAsync(Container container, string key, string versionId, CancellationToken token)
         {
             _Cache.Get(container.Id)?.Remove(key);
-            ExtentVersionDeleteResult removed = await _Db.Extents.DeleteVersionAsync(container.Id, key, versionId, token).ConfigureAwait(false);
+            ExtentVersionDeleteResult removed;
+            await using (CachingChange? changing = await _Db.ChangingAsync(container.Id, key, token).ConfigureAwait(false))
+            {
+                removed = await _Db.Extents.DeleteVersionAsync(container.Id, key, versionId, token).ConfigureAwait(false);
+            }
             ObjectDeleteResult result = new ObjectDeleteResult();
             if (!removed.Found || removed.Removed == null) return result;
 
@@ -514,7 +721,7 @@ namespace PepperX.Core.Services
                 // Keyspace notifications (V3): removing the current version publishes del; promoting an older version
                 // publishes set; removing a noncurrent version or a marker that was not latest publishes nothing.
                 if (removed.WasLatest && !row.IsDeleteMarker && removed.Promoted == null)
-                    _Events.Publish(ObjectEventTypeEnum.Deleted, container.Id, container.Name, key, row.Id, row.SizeBytes, null);
+                    _Events.Publish(ObjectEventTypeEnum.Deleted, container.Id, container.Name, key, row.Id, row.SizeBytes, null, row.ObjectId);
                 if (removed.Promoted != null)
                 {
                     _Events.Publish(new ObjectEvent
@@ -524,6 +731,7 @@ namespace PepperX.Core.Services
                         ContainerName = container.Name,
                         Key = key,
                         ExtentId = removed.Promoted.Id,
+                        ObjectId = removed.Promoted.ObjectId > 0 ? removed.Promoted.ObjectId : null,
                         SizeBytes = removed.Promoted.SizeBytes,
                         // The promoted version's type, so a structured value wakes blocked readers (BLPOP, XREAD).
                         ValueType = removed.Promoted.ValueType,
@@ -544,9 +752,10 @@ namespace PepperX.Core.Services
         /// files in batches.
         /// </summary>
         /// <param name="containerId">Container identifier.</param>
+        /// <param name="progress">Told how many were removed since it was last called, or null.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The number of versions and markers removed.</returns>
-        internal async Task<int> PurgeVersionsAsync(string containerId, CancellationToken token)
+        internal async Task<int> PurgeVersionsAsync(string containerId, Func<long, Task>? progress, CancellationToken token)
         {
             int removed = 0;
             while (true)
@@ -559,6 +768,7 @@ namespace PepperX.Core.Services
                     removed++;
                     if (row.State == ExtentStateEnum.Deleting) await ReclaimTombstoneAsync(row, token).ConfigureAwait(false);
                 }
+                if (progress != null) await progress(batch.Count).ConfigureAwait(false);
             }
 
             return removed;

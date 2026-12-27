@@ -4,6 +4,927 @@ All notable changes to PepperX are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.7.0] - 2026-12-27
+
+Containers can be mounted as **network drives over NFS and SMB**, on a controller or through Warden, in both modes. A file saved in a mounted folder is
+the same object that S3, REST, RESP, WebSockets, and MCP serve, and locks hold between all file clients of the cluster. Both are off until you turn them
+on. To carry them, storage changed: writes to part of an object store only the changed bytes, keys form a folder tree, and folders, links, renames, and
+file attributes are kept for every object. A filesystem API gives the same operations to REST, WebSockets, MCP, and the SDKs. All background work
+runs as jobs that can be seen and scheduled. Start with [docs/FILES.md](docs/FILES.md).
+
+### Upgrade notes
+
+- **Stop every Durable controller, copy the volumes, and run `check-keys` before the first 0.7.0 controller starts.** The upgrade runs migrations 22 to 49,
+  one of which renames keys that cannot be file paths. There is no downgrade: the way back is the copy
+  ([OPERATIONS.md](docs/OPERATIONS.md#upgrading-to-070-keys-that-cannot-be-file-paths)).
+- **Known limits of NFS and SMB** are listed in [NFS.md](docs/NFS.md#known-gaps) and [SMB.md](docs/SMB.md#what-is-not-supported). Tested with the Linux kernel
+  clients and with macOS from the command line. Not tested yet: Windows, a full pass with the macOS Finder, and Active Directory.
+- **Migration 22 (unified storage model) adds columns and tables and moves no data.** Every existing object version gets an object ID
+  (one per key, shared by its versions) and the default POSIX attributes (0644, owner and group 0); every container gets a root object ID
+  and the default piece size (4 MiB) and name case (sensitive). New tables: `content_pieces`, `manifest_queue`, `manifest_segments`,
+  `cluster_features`. The `object_id` backfill rewrites `extents` once, so a large table takes time to migrate.
+- **Migration 25 (file protocol state) adds tables and moves no data**: `fs_state_instances`, `fs_clients`, `fs_opens`,
+  `fs_share_reservations`, `fs_locks`, `fs_lock_owners`, `fs_caching_grants`, `fs_smb_files`, `fs_break_requests`, `fs_grace`,
+  `fs_reclaims`, and two sequences.
+- **Migration 40 (file protocol state of other servers) adds tables and moves no data**: `fs_state_owners`, `fs_state_sequences`, and
+  a column each on `fs_locks` and `fs_smb_files`.
+- **Migration 44 (folders of snapshots) adds a table and fills it for existing snapshots**: `snapshot_folders`, with the root folder and
+  the folders made explicitly. Other folders of snapshots taken before it have no `.snapshot` or previous versions of their own; the
+  folders above them do.
+- **Migration 45 (release of open files and locks) adds a table and a column and moves no data**: `fs_hold_releases`, and `client_name` on
+  `fs_opens`. During a rolling upgrade a node or Warden that still runs the older version does not carry out releases for its clients:
+  they stay `Pending`.
+- **Migration 46 (snapshot manifests with the pieces of files) adds a column, an index, a table (`manifest_waits`), and two triggers, and
+  moves no data.** The new
+  `SnapshotManifests` job then writes the manifests of existing snapshots that lack the pieces of files, once each and without anything
+  to do for an operator. It also queues a manifest record for each deleted version that only snapshots or backups keep. An earlier build
+  that rebuilds from a new manifest leaves those files out of the snapshot, as it did before.
+- **Migration 47 (removed names of versioned containers) replaces functions and repairs entries.** Deleting a file of a versioned
+  container in Durable mode left its name in folder listings, over NFS and SMB too, without content behind it. The migration removes
+  the names that earlier deletes of 0.7.0 previews left; no object or version changes.
+- **Never rebuild the storage of this version with 0.6.x.** A 0.6.x `rehydrate` does not read manifest segments, so it does not know files
+  made of pieces, folders, links, or renames. Use the images of this version for `rehydrate`, `Repair` included.
+- **Reading what is inside a snapshot through Warden needs `SnapshotContent:Read`.** `Snapshot:Read` now only shows which snapshots there are. A
+  custom role that opens, downloads from, or clones snapshots needs the new permission; without it those requests are answered `403`.
+  `TenantAdmin` and `ContainerAdmin` have it. `Editor` and `Viewer` now see snapshots, and still cannot open them or do anything with them.
+- **`.snapshot` is a special name over NFS** (`Nfs.SnapshotDirectory`, on by default): NFS clients cannot create it. An existing file or
+  folder of that name stays as it is.
+- **Upgrade every controller before relying on locks between NFS and SMB.** A controller of an earlier version does not check the
+  other protocol's locks.
+- **Inline and multi-piece content waits for the whole cluster.** Until every live controller reports the `content-forms-1` capability in
+  its heartbeat and every storage node runs this version or later, a write that would store inline or multi-piece content is refused with
+  `409 ClusterUpgradeRequired` naming the older node (whole-object writes are unaffected). Once they all do, the cluster records the
+  `content-forms` feature in `cluster_features` and never checks again, so **never start an older node once it is recorded**. The answer
+  is cached for `Files.FeatureCheckIntervalSeconds`.
+- **Migration 48 (NFSv3 clients to tell of a failure) adds two tables and moves no data**: `fs_monitored_clients` and
+  `fs_client_notifications`.
+- **Migration 49 (caching grants by container) adds an index and moves no data**: `ix_fs_caching_grants_container` on `fs_caching_grants`.
+- **NFSv4 clients get read delegations from this version on.** A node of an earlier version does not recall them for a change made through it:
+  upgrade every controller before NFSv4 clients rely on what they read ([NFS.md](docs/NFS.md#delegations)).
+- **Migration 23 (namespace by reference) renames keys that cannot be file paths, then builds the entry tree from the keys.** No payload
+  moves. Run `dotnet PepperX.Server.dll check-keys` against the 0.6.x database first: it lists, read-only, every key the migration would
+  rename, with the rule (`LeadingSlash`, `EmptySegment`, `DotSegment`, `NulByte`, `LongComponent`, `FileDirectoryClash`, `TargetTaken`),
+  exit code 3 when there is any. A zero-byte key ending in `/` becomes a folder and is not renamed. After the upgrade
+  `GET /v1.0/admin/key-renames` (JSON or CSV) lists what was renamed; the server logs a warning at start when the migration renamed
+  any. The migration reads every version row once, so a large table takes time.
+- **Writes refuse keys that cannot be file paths** (F15): an empty key or part (`a//b`), a leading `/`, a `.` or `..` part, NUL, a part
+  over 255 bytes, a key inside a file (`a/b` when `a` is a file), a file where a folder is (`a` when `a/b` exists), and content under a
+  key ending in `/`. REST answers `400 InvalidKey` with `Context.Reason`, S3 `400 InvalidObjectName`, RESP
+  `ERR invalid key '<key>': <reason>` (REST `/command` answers `400 CommandError` with the same text in Durable and Memory mode). Clients
+  that stored such keys in 0.6.x must change them. This is a deliberate difference from Redis, listed in
+  [RESP_COMPATIBILITY.md](docs/RESP_COMPATIBILITY.md); the Redis comparison suites report those cases as known incompatibilities.
+- **Migration 28 (SMB shares and accounts) adds tables and moves no data**: `smb_shares`, `smb_accounts`, `smb_secrets`.
+- **Set `Smb.AccountKey` before turning SMB on with several controllers** (32 bytes, base64, the same on every controller). Without it
+  the first controller makes a key and keeps it in the database, which encrypts the SMB account password hashes beside them.
+- **Migration 26 (namespace operations) adds functions and moves no data.** It also lets a symbolic link's name resolve as the string
+  holding its target, and lets a link's entry follow its object like a file's.
+- **Migration 27 (NFS exports) adds two tables and moves no data**: `nfs_exports` (exports, keyed to the container and the exported
+  folder's object ID, deleted with the container) and `nfs_server` (the shared NFS filehandle secret, generated on first start).
+- **Migration 29 (unified job table and schedules; partly asynchronous folder rename) adds columns, tables, indexes, functions, and a
+  trigger and moves no data**: `storage_jobs` gains the generic job columns (`tenant_id`, `object_id`, `payload`, `cursor_key`, `unit`,
+  `units_done`, `units_total`, `purpose_key`, `cancel_requested`, `lease_epoch`, `schedule_id`), `kind` widens to 48 characters, the
+  storage jobs' purpose index is limited to the data protection kinds, and new indexes serve claims and purpose keys; new tables
+  `job_schedules` and `fs_rename_prefixes`; the catch-up and key-mapping functions (`pepperx_rename_catch_up`, `pepperx_key_now`); and
+  the manifest trigger `trg_extents_manifest_rename`.
+- **Migration 30 (unlink while open) adds a table, two indexes, and three functions and moves no data**: `fs_deferred_deletes`, a
+  partial unique index on `extents (object_id)` for the new `Unlinked` state, `pepperx_fs_has_opens`, `pepperx_fs_object_open`, and
+  `pepperx_fs_defer_if_open`, and a trigger that keeps each unlinked object's `DeferredDelete` job.
+- **Migration 31 (symbolic links overwritten by content) adds an index and two statement triggers and moves no data.** A link's entry
+  becomes a file's when a current row of its object takes a content type other than `inode/symlink`.
+- **Migration 32 (container root folder attributes) adds a table and moves no data**: `fs_root_attributes`, one row per container
+  whose root folder's attributes changed, deleted with the container.
+- **Migration 33 (folder times) adds a table and a function and moves no data**: `fs_folder_changes`, the last change of the names in
+  a folder that has no key of its own, and `pepperx_fs_touch_folders`.
+- **Migration 35 (background work as jobs) adds a column and two indexes and moves no data**: `storage_jobs.rerun`, an index on `clones`
+  by source snapshot, and one on `extents` for files stored in pieces (built while the migration runs, so a large table takes time).
+- **Migration 38 (metadata objects and hard links of files) adds a column and an index, replaces two functions, and moves no data**:
+  `extents.metadata_object` (null for existing rows), `ix_extents_linked`, `pepperx_fs_link`, and `pepperx_fs_unlink_name`.
+- **Migration 39 (names in any case) adds a function and moves no data**: `pepperx_fs_spelling`.
+- **Migration 43 (hard link names in the object manifests) adds functions and triggers, replaces `pepperx_rename_job_batch`, and moves
+  no data.** It queues one manifest record for each file that has more than one name, so a rebuild from storage knows them all.
+- **Warden with NFS connects to the nodes' WebSocket port** (`backend.websocketsPort`) for object events. When a firewall closes it,
+  NFS works as before and cached attributes last their full age.
+- **Work in progress during the upgrade.** A backup that the old version was taking has no job; it is marked `Failed` after
+  `Backups.StaleCreatingSeconds`, and a clone after `Snapshots.StaleJobSeconds`. A container that the old version was deleting is
+  still there with the objects it had left: delete it again. A restore that it was running left what it had restored until then,
+  and no record: restore again.
+- **A rollback or snapshot restore that the old version was running** stopped where it was. Send it again.
+- **A client that disconnects no longer stops a backup, a restore, or a container delete.** They are jobs: cancel the job instead.
+- **Warden schema migration 5 (file protocols) adds tables and columns and moves no data**, in SQLite, MySQL, PostgreSQL, and SQL
+  Server: `tenantfileprotocols`, `posixidcounters`, `clientcertificates`, `kerberosrealms`, `kerberosprincipalmaps`, and
+  `posixuid` and `posixgid` on `users` and `credentials`. Users and credentials created before it get their POSIX ids on first use.
+  Every tenant starts with NFS off.
+- **Warden schema migration 7 (NFS server names) adds the table `fileinstances` and moves no data**, in SQLite, MySQL, PostgreSQL,
+  and SQL Server. Warden's NFS server keeps its name on the nodes there, with an encrypted secret.
+- **Upgrade the nodes before Warden** when Warden serves NFS or SMB: it needs their `/v1.0/fs/state/instances` routes. Without
+  them NFS does not listen and SMB refuses every open.
+- **Warden schema migration 6 (SMB) adds columns and moves no data**, in SQLite, MySQL, PostgreSQL, and SQL Server: the tenant SMB
+  settings on `tenantfileprotocols`, and the SMB password hash (encrypted) and when it was set on `users`. Every tenant starts
+  with SMB off.
+- **Warden schema migration 8 (file access of containers) adds three columns to `containers` and moves no data**, in SQLite, MySQL,
+  PostgreSQL, and SQL Server. Every container is offered over the file protocols its tenant offers, as before.
+
+### Added
+
+- **NFSv4 read delegations, cluster-wide** (FP13; [NFS.md](docs/NFS.md#delegations)). An NFSv4 client that opens a file to read may keep and reopen
+  it in its cache while nobody on any node writes it over any protocol, and every client whose server can call it back gets one. A
+  write, delete, rename, or change of attributes over NFS, SMB, S3, REST, RESP, WebSockets, MCP, or the filesystem API on any node, an open to write, or
+  an exclusive lock recalls it first and waits up to `Files.RecallTimeoutSeconds`. After that it is revoked. A changed or deleted export takes its
+  delegations back. Writes to a container without an export or share send nothing more to the database, and an export adds nothing to a
+  container that is shared already. Write delegations are not given out, and NFS through Warden grants none
+  ([why](docs/WARDEN_NFS.md#no-delegations)). There is no new setting.
+- **SMB oplocks and leases hold against every protocol and node, and directory leases are on** (FP13, SMB part;
+  [docs/SMB.md](docs/SMB.md#what-breaks-a-clients-cache)). A write, delete, or rename over S3, REST, RESP, WebSockets, MCP, NFS, or the
+  filesystem API, on any controller, first breaks what SMB clients cache of the file, so no client goes on reading old data after the change
+  is answered. Expiry, restores, and rollbacks do too. The change waits up to the new `Files.RecallTimeoutSeconds` (15, 1 to 90;
+  `PEPPERX_FILES_RECALL_TIMEOUT_SECONDS`, `FilesRecallTimeoutSeconds`, and in the dashboard's settings) for a client to send its cached writes,
+  then revokes its grant. Before, only other SMB clients broke them. A container without an SMB share or NFS export pays nothing for it; in one with either a
+  write sends two more statements. A new share grants no oplock, lease, or durable handle for its first 2 seconds. The metric
+  `pepperx_files_recalls` has the kinds `oplock` and `lease`. SMB through Warden still grants none
+  ([why](docs/WARDEN_SMB.md#locks-and-share-modes)). Upgrade every controller before relying on it: an older one breaks nothing.
+- **Which containers Warden offers over NFS and SMB** (FP29.2). An administrator of the tenant or of a container can withdraw it from
+  NFS or SMB, or let every NFS and SMB client only read it: `PUT /v1.0/tenants/{tenantGuid}/containers/{containerGuid}/file-access`, the
+  `fileAccess` of a container, the SDKs, Postman, and the container's details in the dashboard. Connected clients of every Warden follow
+  within seconds and go on when it is offered again. It never grants anything and does not affect REST or S3. Audited as
+  `ContainerFileAccessUpdated`.
+- **Identical denials share a row on Warden's Audit page** (FP29.3): the same refusal of the same caller within 10 seconds shows once with a
+  count and a button that shows each. Every record is still stored and listed by the API, and the pages count records.
+- **How to connect over NFS and SMB, for everyone in a tenant** (FP29.4): `GET /v1.0/tenants/{tenantGuid}/file-protocols/connect` answers
+  the methods in force, host names, ports, and SMB encryption to any signed-in principal of the tenant, and nothing administrative. The
+  dashboard's Connect and How to connect show only what the tenant accepts, to viewers too.
+- **SMB on a node accepts any user name and password by default.** `Smb.AllowGuest` is true and a share's `GuestAccess` is `ReadWrite` unless
+  set otherwise; these sessions are neither signed nor encrypted. A name that has an account needs its password. Set `Smb.AllowGuest` to
+  false to accept accounts only. Warden is unchanged: it never accepts guests.
+- **Connect shows the ports clients use.** When a container or load balancer publishes a listener on another port, `PublicPorts`
+  (`PEPPERX_PUBLIC_*_PORT`) names it, and `WARDEN_NFS_PUBLIC_PORT` and `WARDEN_SMB_PUBLIC_PORT` do so for the Warden dashboard. The compose files set them
+  from their host ports. `Protocols` of `GET /v1.0/admin/settings` has `PublicPort`, also in the SDKs.
+- **How every protocol's data is stored, read back, and protected** (FP26): `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md` follows each kind of
+  write to its rows, pieces, manifest records, and shard files, with a worked example and what happens in each failure. The walkthroughs
+  can be repeated against a running node with `tests/files/storage-layout/run.sh`, which checks every fact.
+- **The `Files*` settings in the C#, JavaScript, and Python SDKs** (FP23): read under `Files` and changed with the settings update.
+- **A share that lists `Accounts` while guests may connect returns a warning** (FP23), and `ClientNetworks` of a share accepts an address without a
+  prefix.
+- **`compose.memory.yaml` and `compose.single.yaml` have the NFS and SMB ports** (FP23), commented out, with variables of their own.
+- **NFS and SMB in the Docker stacks** (FP18.1): `compose.yaml` and `compose.warden.yaml` have the ports, commented out, and variables that turn
+  the protocols on (`PEPPERX_NFS_ENABLED`, `PEPPERX_SMB_ENABLED`, `WARDEN_NFS_ENABLED`, `WARDEN_SMB_ENABLED`, and others in `docker/.env`).
+  Switchboard balances NFS by the client's address and SMB by the fewest connections, and passes the client's address on for NFS. The file
+  protocols have a health origin of their own, so connections to a protocol that is off do not take a controller out of REST. Nothing changes until
+  the ports are uncommented. [docs/FILES.md](docs/FILES.md#turn-it-on) has the steps.
+- **Snapshots over NFS and SMB** (FP25), on a node and through Warden, in Durable and Memory mode:
+  - NFS: every folder has a hidden, read-only `.snapshot/{name}/` ([docs/NFS.md](docs/NFS.md#snapshots)).
+  - SMB: snapshots are previous versions, listed on request and opened with `@GMT-YYYY.MM.DD-HH.MM.SS` in the path, with
+    `mount.cifs -o snapshot=`, or with `smbclient`. Windows Explorer uses the same request but has not been tried ([docs/SMB.md](docs/SMB.md#previous-versions)).
+  - Renamed folders keep their snapshots. Opens and locks in a snapshot never meet those of the live file.
+  - Through Warden both need `SnapshotContent:Read` beside the permission on the live path.
+  - Settings `Nfs.SnapshotDirectory` and `Smb.PreviousVersions` (live; in the API, SDKs, and dashboard), and
+    `DataPlane.Nfs.SnapshotDirectory` and `DataPlane.Smb.PreviousVersions` for Warden.
+- **Snapshots as folders and files over REST** (FP25): `GET .../snapshots/{snapshot}/fs/entry`, `/entries`, and `/data`, and
+  `GET .../fs/objects/{id}/snapshots`, in the C#, JavaScript, and Python SDKs and Postman
+  ([docs/FILESYSTEM_API.md](docs/FILESYSTEM_API.md#snapshots)).
+- **`SnapshotFiles` and `WardenSnapshotFiles` suites** (Durable and Memory), and `tests/files/snapshots`, which reads a node's snapshots
+  with the Linux kernel NFS and SMB clients and `smbclient`.
+- **All background work runs as jobs** (FP27, decision F27; [JOBS.md](docs/JOBS.md)). New kinds: `Backup`, `Restore`, `BackupDelete`,
+  `Clone`, `SnapshotRollback`, `SnapshotRestore`, `SnapshotDelete`, `ContainerDelete`, `TombstoneSweep`, `ShardDelete`, `Compaction`, `StorageHealth`, `ClusterCleanup`,
+  `HistoryPrune`, `MultipartExpiry`, `ExtentCleanup`, `UnreferencedFiles`, `BackupRetention`, `SnapshotSchedule`,
+  `SnapshotMaintenance`, `SnapshotManifests`, `VersionRetention`, `ManifestPass`, `StructuredSnapshotPickup`, and `AnalyticsRetention`. When a controller
+  dies, another one finishes its work: a backup, a restore, a clone, a snapshot rollback, or a container delete goes on from where it was.
+  Asking for a rollback again while its job is open waits for that job and takes no second safety snapshot (FP27.8). The routes, SDK
+  methods, and dashboard pages of these features are unchanged and read their progress from the job.
+- **Sixteen schedules** instead of the janitor's timer (FP27.4): `cluster-cleanup`, `history-prune`, `multipart-expiry`,
+  `extent-cleanup`, `tombstone-sweep`, `shard-delete`, `unreferenced-files`, `backup-retention`, `snapshot-maintenance`,
+  `version-retention`, `manifest-pass`, `structured-snapshot-pickup`, `compaction-scan`, `storage-health`, `analytics-retention`, and
+  `expiry-sweep`. Each runs once for the cluster and shows its last run, next run, and failures. A run that failed for good is
+  retried at the schedule's next turn; before, it kept the schedule from running again.
+- **Every hosted loop reports its health** (FP27.5): heartbeat, leases, event and message delivery, write-back, analytics, storage
+  node probes, and the others are in `GET /v1.0/admin/jobs/liveness`. A loop that waits for events has `ExpectedIntervalMs` 0.
+- **One query looks for due jobs** of every kind on each controller every `Jobs.PollMs`, instead of one per kind.
+- **How to connect to a container**, in both dashboards: its REST and S3 addresses and the SMB and NFS commands (and Redis on the node)
+  for that container alone, in its details, from its menu, and on the Objects page. The container details dialog now takes 95% of the
+  window, with a list of sections and one of them at a time at full width.
+- **Delete folders and many files with one call** (FP28): `POST /v1.0/containers/{container}/fs/delete` takes up to 1000 files, links, and
+  folders and deletes folders with everything in them. It answers within about 2 seconds; a larger delete goes on as a `FileDelete` job that can be
+  read and stopped (`GET` and `DELETE .../fs/delete/{jobId}`), and another controller takes it over when one stops. A name that cannot be
+  deleted is reported and everything else goes. Also WebSocket `FileDelete`, `FileDeleteRead`, and `FileDeleteCancel`, MCP
+  `pepperx_file_delete`, `pepperx_file_delete_read`, and `pepperx_file_delete_cancel`, and the three SDKs. Through Warden it needs
+  `Object:Delete`. See [FILESYSTEM_API.md](docs/FILESYSTEM_API.md#deleting-folders-and-many-files).
+- **Download files and folders as a zip** (FP28): `POST .../fs/zip` streams one archive of any size without storing it first, in the SDKs too.
+  Through Warden it needs `Object:Read`.
+- **The Files tab of both dashboards** deletes with that call in place of one request per file, lists what could not be deleted, and has
+  **Download as zip** for a folder and for what is selected.
+- **Files in the dashboard** (FP15). Each container has a **Files** tab: browse folders, upload files and folders, download, create,
+  rename, move, and delete, and change owner and permissions. Names are shown and used exactly as stored, and deleting a folder says
+  what is in it first. A new container can choose its chunk size, whether names differ by case, and the owner and permissions of new
+  files. The Connect page has an NFS card for Linux, macOS, and Windows, the SMB share dialog has a folder picker, Settings has a Files
+  card, and Home says when NFS or SMB is on and nothing is shared. In six languages.
+- **Files and shares in the Warden dashboard** (FP15). The same **Files** tab, with each control following the caller's permissions, and
+  the same choices for a new container. **Data > Shares** lists every container as an NFS export and an SMB share. Connect takes the
+  container from a list, has the command that makes a client certificate, and explains the errors a client prints; a credential's row
+  opens it with the access key filled in. The setup wizard can give the new credential a role. Controller settings warn when
+  the node behind Warden serves NFS or SMB itself.
+- **NFS over TLS tested with a real certificate** (FP7.7): NFSv3, MOUNT, and NLM in the `NfsNode` suite, and v4.0, v4.1, and v4.2
+  with the Linux kernel client (`tests/files/linux-nfs/run.sh --tls-ca`).
+- **Filesystem API rules** (FP6.7, [docs/FILESYSTEM_API.md](docs/FILESYSTEM_API.md)):
+  - `Kind` takes `Fifo`, `CharacterDevice`, `BlockDevice`, and `Socket`, with `DeviceMajor` and `DeviceMinor` for devices. They hold
+    no data. Snapshots, copies, and backups keep them.
+  - Folders carry `EntryCount`, and `409 NotEmpty` carries it in `Context`.
+  - `409 ShareModeConflict` when a file is open over NFS or SMB without sharing the access, for reads, writes, truncates, removes, and
+    renames over REST, WebSockets, and MCP. The request header `x-pepperx-fs-client` names the caller.
+  - The object routes, the command interface, S3, and RESP keep to share modes too (FP6.8): `409 ShareModeConflict`, S3
+    `409 OperationAborted`, RESP `ERR`. Before, only the filesystem API did. No database round trip is added.
+  - A file whose last name is removed while a client has it open keeps answering by its object ID until it is closed (FP6.8), not
+    `404 StaleObject`.
+  - An NFS WRITE that finds the write-back buffer full waits for it to drain, up to 30 seconds, instead of failing with an I/O error
+    (FP6.8), on a node and through Warden.
+  - `FilesEnforceModeBits` in the settings update of the C#, Python, and JavaScript SDKs.
+  - `409 TooManyLinks` past `Files.MaxLinkCount` names (default 65000), and `503 WriteBufferFull` with `Retry-After` when buffered
+    writes pass `Files.WriteBackMaxBytes` and cannot be flushed (metric `pepperx.files.writes_refused`).
+  - Settings `Files.MaxLinkCount` and `Files.MaxSymlinkDepth` (live), in the API, SDKs, and the dashboard's NFS settings.
+  - `GET /v1.0/containers/{container}/fs/state/grants?clientId=` (internal) lists the caching grants held.
+- **`NfsHostname` and `NfsProxyProtocolHeaderTimeoutMs` in `PUT /v1.0/admin/settings`** (FP7.7): the address the NFS listeners bind and
+  the time a PROXY header may take to arrive, 100 to 60000 ms. Both apply at the next start. The NFS filehandle secret stays off the
+  API and is set only with `PEPPERX_NFS_FILE_HANDLE_SECRET`.
+- **NFS and SMB locks and share modes hold against each other** (FP9.8, FP10.6). An NFS or NLM lock and an SMB lock on the same
+  bytes conflict, on any controller, and so do NFSv4 share reservations and SMB share modes.
+- **File protocol state of servers outside the cluster** (FP9.8): the internal routes `/v1.0/fs/state/instances/{instanceId}`
+  (`PUT`, `DELETE`, `POST .../renew`, `.../nfs`, `.../smb`) let Warden keep its NFS and SMB state in the cluster's. Each server has a
+  secret, a token, and a lease, and can change only what it holds. Warden refuses the routes to every tenant principal, and the SDKs
+  do not offer them. New suite `FsStateInstances` (Durable and Memory).
+- **Locks and opens through Warden are held by the nodes** (Warden, FP9.8, FP10.6). NFSv4 opens and locks, NLM locks, SMB opens,
+  share modes, locks, and pending deletes hold between Wardens and against NFS and SMB on the nodes. They survive the loss of a
+  node; clients of a restarted Warden reclaim NFS state in the grace period; a dead Warden's state goes with its lease. While no
+  node answers, nothing is granted. New suites `WardenNfsState` and `WardenSmbState`.
+- **NLM locks of a client that is gone are released** (Warden, FP9.8): when it restarts, loses its access, or is silent for
+  `DataPlane.Nfs.LockClientTimeoutSeconds` (new, default 600) and does not answer. The setting is in the SDKs.
+- **SMB change notifications through Warden from every protocol, connection, and Warden** (FP12.1).
+- **SMB through Warden** (FP10, [docs/WARDEN_SMB.md](docs/WARDEN_SMB.md)). `DataPlane.Smb` serves a tenant's containers as shares
+  over SMB 2.0.2 to 3.1.1 (OpenCIFS) in front of the nodes' filesystem API. A caller signs in with an access key and its secret
+  key, or a user ID and an SMB password; guests, anonymous sessions, and SMB 1 are refused. Every session is signed, and SMB 3
+  sessions are encrypted when the client can; a tenant can require encryption or turn it off. SMB 2 sessions cannot be encrypted. Every request is authorized through
+  RBAC and refusals are audited. Locks need `Object:Update`, and a reader's share modes block nobody. Settings: `DataPlane.Smb` with `PEPPERX_WARDEN_SMB_*`.
+- **Tenant SMB settings and SMB passwords** (Warden, FP10.2a, FP10.2c): `smb` on `PUT /v1.0/tenants/{tenantGuid}/file-protocols`
+  (methods and encryption policy, capped by `Files.AllowedSmbMethods`), and `PUT` and `DELETE`
+  `/v1.0/tenants/{tenantGuid}/users/{userGuid}/smb-password`, in the C#, JavaScript, and Python SDKs, Postman, and the dashboard
+  (Access > File protocols, a user's SMB password, and an SMB card on Connect).
+- **Kerberos for SMB through Warden** (FP10.2b, [docs/WARDEN_SMB.md](docs/WARDEN_SMB.md#kerberos)). A client with a ticket of a realm
+  the tenant registered signs in as the user its principal maps to. The realm of the ticket names the tenant, and a client of another
+  tenant's realm is refused. Keytabs take `cifs/` keys as well as `nfs/`. `smb.kerberos` turns it on for a tenant, and
+  `Files.AllowedSmbMethods` now allows `Kerberos` by default. In the SDKs, Postman, and the dashboard (File protocols, Connect). Tested
+  with an MIT KDC and `smbclient`, not with Windows, macOS, or Active Directory.
+- **PROXY protocol for SMB through Warden** (FP10.6): `DataPlane.Smb.ProxyProtocol` with `PEPPERX_WARDEN_SMB_PROXY_PROTOCOL` and
+  `PEPPERX_WARDEN_SMB_TRUSTED_PROXIES`, in the SDKs, and on in the Docker stack. The audit log and the limit on failed sign-ins then use each
+  client's address.
+- **`WardenSmb`, `WardenSmbKerberos`, and `WardenSmbClients` suites**; the last runs `smbclient`, an MIT KDC, and `mount.cifs` in a container with
+  `tests/files/warden-smb`.
+- **SMB change notification for every protocol** (FP12.1). An SMB client that watches a folder hears of changes made over NFS, S3,
+  REST, RESP, WebSockets, and MCP, through another share, and on another controller, so Windows Explorer shows a file added over S3
+  without a refresh. See [docs/SMB.md](docs/SMB.md#change-notification).
+- **Folder times for every protocol** (FP12.2). Adding or removing a name over S3, REST, RESP, WebSockets, or MCP now moves the
+  folder's modification and change times, as filesystem operations did, so NFS clients refresh cached listings. A folder without a
+  key of its own has times too. New counters `pepperx.files.folder_times` and `pepperx.files.smb_notifications`.
+- **Warden's NFS attribute cache follows the nodes' object events** (FP12.2) instead of only its age.
+- **`ObjectId` on object events**, over WebSockets and in the C#, JavaScript, and Python SDKs.
+- **SMB on a controller** (FP8, [docs/SMB.md](docs/SMB.md)). `Smb.Enabled` starts an SMB 2.0.2 to 3.1.1 listener (OpenCIFS,
+  NTLMv2, signing, SMB 3.x encryption) that serves shares of containers or folders to Windows, macOS, and Linux clients. Files are the
+  same objects every other protocol reads and writes. Share modes, byte-range locks, delete-on-close, oplocks, and file leases hold
+  across controllers through the shared file protocol state, and a dead controller's state is released after its instance lease.
+  Writes are buffered and committed by `FLUSH`, write-through opens, and close, as on a Windows server (F22); a share's
+  `WriteThroughAlways` commits every write. DOS attributes and the last write and access times map to the object's `FileAttributes`;
+  case-insensitive containers answer names in any case; named streams are refused. Works the same in Memory mode.
+- **SMB shares and accounts** over REST (`/v1.0/admin/smb/shares`, `/v1.0/admin/smb/accounts`, with `PUT .../{name}/password` to set
+  or generate a password), WebSockets (11 operations, `SmbShareList` to `SmbAccountSetPassword`), the C#, JavaScript, and Python SDKs,
+  Postman ("File sharing" folder), and the dashboard (System > File sharing: SMB shares and SMB accounts; an SMB card on Connect).
+  Shares hold their folder's object ID and follow renames; a share goes with its container. Accounts keep only the NT one-way function
+  value of the password, encrypted under `Smb.AccountKey`; accounts can also come from `Smb.Accounts` with passwords in
+  `PEPPERX_SMB_ACCOUNT_PASSWORD_<NAME>`. Through Warden these routes are system-only.
+- **`Smb` settings**: `Enabled`, `Hostname`, `Port`, `MinDialect`, `MaxDialect`, `ServerName`, `AllowGuest`, `GuestUid`, `GuestGid`,
+  `Accounts`, `MinAccountPasswordLength` (12, 8 to 128), `MaxConnections` (1024), `MaxCredits` (8192), `AccountKey`, with `PEPPERX_SMB_*` overrides and
+  `Smb*` fields on `PUT /v1.0/admin/settings`. The settings view shows an `Smb` section and an `SMB` protocol entry.
+- **SMB analytics and telemetry**: an `Smb` analytics protocol with per-command series (`CREATE`, `READ`, `WRITE`, ...) and a
+  connection gauge; the `OpenCIFS.Server` meter and activity source are exported with the controller's telemetry.
+- **`SmbNode` test suite** (Durable and Memory), an SMB file tree writer for the object-view and client-matrix suites, and a Docker
+  harness under `tests/files/smb` (smbtorture, `mount.cifs` with pjdfstest, `smbclient`).
+- **NFS through Warden** (FP9). `DataPlane.Nfs` serves NFSv3 (with MOUNT and NLM), NFSv4.0, NFSv4.1, and NFSv4.2 on the
+  OpenNFS server in front of the nodes' filesystem API. A caller authenticates with a client certificate registered on a credential
+  (RPC-with-TLS, RFC 9289) or a Kerberos ticket (RPCSEC_GSS); AUTH_SYS is never authentication, so a caller without
+  an identity sees no exports and mounts nothing, and each refusal is audited. The export list is the caller's tenant's containers
+  on which it holds `Container:Read` (`/<container>`); every operation is authorized through RBAC (`Nfs:READ` as `Object:Read`,
+  `Nfs:CREATE` and `Nfs:MKDIR` as `Object:Create`, `Nfs:WRITE` and `Nfs:SETATTR` as `Object:Update`, `Nfs:REMOVE` and
+  `Nfs:RMDIR` as `Object:Delete`, a rename over an existing name also `Object:Delete`, taking a byte-range lock as `Object:Update`), and denials are audited like any other
+  surface. File handles are sealed with a key derived from `Auth.SecretEncryptionKey`, so a handle cannot be forged and another
+  tenant's handle answers STALE. Mode bits are stored and shown and enforced only when `Files.EnforceModeBits` is on (F10).
+  Settings: `DataPlane.Nfs` (ports, versions, PEM files, `ClientCaPemFile`, `RequireTls`, `AttributeCacheMs`, `NodeTimeoutMs`,
+  `NodeConnections`, PROXY protocol). See [WARDEN_NFS.md](docs/WARDEN_NFS.md).
+- **Kerberos for NFS through Warden** (FP9.2a, [docs/WARDEN_NFS.md](docs/WARDEN_NFS.md#kerberos)): `krb5`, `krb5i`, and `krb5p`. The realm of the
+  ticket's service names the tenant, and only that tenant's keytab opens it, so a ticket for one tenant signs in to no other, also when two
+  tenants map the same principal name. The tenant's method, weakest flavor, keytab, mapping, and user are checked on every call.
+  Tested with Linux clients and an MIT KDC on v4.0, v4.1, and v4.2. Linux cannot mount NFSv3 with a ticket, because it asks for the mount
+  without one, and the dashboard's Connect page says so.
+- **NFSv3 clients are told to take their locks again** when a node or Warden failed (NSM, `SM_NOTIFY`), once each, by a remaining
+  server, in the grace period. A client that restarted and says so loses its old locks. `Nfs.NsmPort`,
+  `Nfs.EnableNsmUdp`, and `Nfs.ServerHostnames` (`PEPPERX_NFS_NSM_PORT`, `PEPPERX_NFS_NSM_UDP`, `PEPPERX_NFS_SERVER_HOSTNAMES`), and
+  `DataPlane.Nfs.NsmPort` and `EnableNsmUdp` on Warden, in the SDKs and the dashboard. Linux reports its restart over UDP only, where the
+  message can be forged, so hearing it is off by default. See [NFS.md](docs/NFS.md#a-client-that-vanished).
+- **NFS answers what POSIX expects** (OpenNFS 0.4.0): ACCESS and an NFSv4 open follow the mode bits or, through Warden, the role; what only an
+  owner may do is refused with "Operation not permitted"; NFSv3 shows owners and groups; `df` shows the storage's size and free space
+  (through Warden a constant); a write that finds the write-back buffer full is delayed by the client, not held by the server.
+- **Open files and locks, and their release by an administrator** (FP16.6). `GET /v1.0/admin/files/holds` lists what NFS and SMB
+  clients have open and locked on every node and Warden, with the client, file, node, age, and for NFSv4 when it was last seen.
+  `POST /v1.0/admin/files/holds/release` releases one of them, or everything of one client, for a client that never comes back: NFSv3
+  locks have no lease, and SMB opens stay while a proxy keeps the connection. The server that serves the client lets go in its own
+  memory too, on every node and Warden and in both modes. Also over WebSockets (`FileHoldEnumerate`, `FileHoldRelease`), as MCP tools
+  (`pepperx_file_hold_list`, `pepperx_file_hold_release`), in both dashboards, the SDKs, and Postman, and counted in
+  `pepperx.files.releases`. In Warden a tenant's administrators do it for their own containers
+  (`/v1.0/tenants/{tenantGuid}/file-protocols/holds`), audited as `FileHoldsReleased`. There is no automatic time limit. See
+  [REST_API.md](docs/REST_API.md#open-files-and-locks).
+- **Tenant file-protocol settings** (Warden, FP9.2b): `GET` and `PUT /v1.0/tenants/{tenantGuid}/file-protocols` let a tenant
+  administrator turn NFS on and set client certificates and Kerberos each to off, allowed, or required, with the weakest
+  Kerberos flavor accepted (`krb5`, `krb5i`, `krb5p`). NFS cannot be on without a method; the system limits which methods
+  tenants may use (`Files.AllowedNfsMethods`). Audited as `FileProtocolsUpdated`.
+- **Client certificates on credentials** (Warden, FP9.2): register, list, rename, disable, and remove certificates under
+  `/v1.0/tenants/{tenantGuid}/credentials/{credentialGuid}/certificates`, pinned by SHA-256 thumbprint and unique in the system.
+- **Kerberos realms per tenant** (Warden, FP9.2a): register a realm, store a keytab (encrypted at rest, never returned), and map
+  principals to users or credentials explicitly or by rule, under `/v1.0/tenants/{tenantGuid}/kerberos-realms`.
+- **POSIX uid and gid on users and credentials** (Warden, FP9.3), allocated per tenant from `Files.PosixIdFirst` to
+  `Files.PosixIdLast`, settable by administrators without clashes; NFS reports owners with them.
+- **`Path` on filesystem objects.** `GET .../fs/objects/{id}` now returns the object's path from the container's root (one of
+  its names for a hard-linked file, empty for the root), and the C#, JavaScript, and Python SDKs read it.
+- **WardenNfs suite** and a WardenCoverage check that every method of Warden's NFS file system maps to scope-map rows; the
+  client-certificate cases run in a Linux container with `tests/files/warden-nfs/run-suite-in-linux.sh` (TLS 1.3 is required).
+- **Filesystem API.** `/v1.0/containers/{container}/fs/...` routes work with a container as a tree of folders, files and symlinks:
+  resolve a path, stat and change attributes (`PATCH`), list a folder by page (`GET .../fs/objects/{id}/entries`) or as an enumeration,
+  create entries (optionally with parents), remove a name (a folder must be empty), rename (with `Replace`, which also needs
+  `Object:Delete`), hard links, ranged reads (`Range` or `offset` and `length`), positioned writes that report `x-pepperx-eof` and
+  `x-pepperx-write-verifier`, and commit. Locks, opens, share modes, delegations and client leases are reachable through system-only
+  state routes. New error codes `LockConflict`, `ShareModeConflict`, `TooManyLinks`, `StaleObject` and `WriteBufferFull`. Warden
+  authorizes every route against the container's object scopes. Documented in OpenAPI (tag `Files`) and
+  [FILESYSTEM_API.md](docs/FILESYSTEM_API.md).
+- **Filesystem over WebSockets**: 11 operations (`FileResolve` to `FileCommit`) with file bytes in `DataBase64`. See
+  [WEBSOCKETS_API.md](docs/WEBSOCKETS_API.md#filesystem).
+- **MCP file tools**: `pepperx_file_list`, `pepperx_file_stat`, `pepperx_file_read`, `pepperx_file_write` and `pepperx_key_renames`
+  (55 tools in all). See [MCP_API.md](docs/MCP_API.md#file-tools).
+- **SDK file methods** in the C#, JavaScript and Python SDKs (REST and WebSocket), with a shared fixture under `sdk/fixtures/files`.
+- **Postman `Files` folder** (27 requests with tests, run by the external client suite).
+- **pjdfstest harness** under `tests/files/pjdfstest` that runs the POSIX conformance cases against the filesystem API.
+- **Cluster-wide file protocol state** (internal; the NFS and SMB frontends are its users). Byte-range locks, opens and share
+  reservations, NFS clients and delegations, SMB oplocks and file and directory leases are stored for the whole cluster in Durable mode
+  (in process memory in Memory mode), keyed by object ID with the owning controller and a lease. A controller that stops renewing loses
+  its SMB state when its lease lapses; its NFS state is held until the janitor starts a grace period for reclaim, and released when that
+  ends. SMB break requests reach the controller that owns the open. See [STORAGE.md](docs/STORAGE.md#file-protocol-state).
+- **`Files.LockLeaseSeconds`** (default 90, 15 to 600) and **`Nfs.GracePeriodSeconds`** (default 90, 15 to 600), with
+  `PEPPERX_FILES_LOCK_LEASE_SECONDS` and `PEPPERX_NFS_GRACE_PERIOD_SECONDS` and live updates through `PUT /v1/settings`.
+- **Object IDs.** Every object has a stable ID from one cluster-wide sequence, kept across overwrites and by every version and delete
+  marker, never reused. Version listings report it (`ObjectId`), and the extent header records it so a rebuild keeps it.
+- **Container file settings** on create: `PieceBytes` (1 MiB to 64 MiB, default `Files.PieceBytes`) and `NameCase` (fixed at creation),
+  `DefaultUid`, `DefaultGid`, `DefaultFileMode`, `DefaultDirectoryMode`; containers report them with `RootObjectId`.
+- **`Files` settings**: `PieceBytes`, `InlineMaxBytes`, `ManifestCheckpointEvery`, `DefaultFileMode`, `DefaultDirectoryMode`, `DefaultUid`,
+  `DefaultGid`, `FeatureCheckIntervalSeconds`, with `PEPPERX_FILES_*` environment overrides and live updates through `PUT /v1/settings`.
+- **Piece lists and inline content** (internal; the file protocols are their first users). An object's content can be one extent (every
+  object written today, unchanged), a list of pieces in data extents (written by a range write or a resize, sparse ranges read as zeros),
+  or inline in its row (up to `Files.InlineMaxBytes`, only where a caller allows it). Reads through REST, S3, and RESP see the same bytes
+  whatever the form; snapshots and clones hold piece lists by reference, and a clone or backup restore copies them.
+- **Reference accounting for data extents.** A data extent is held by every version row whose piece list names it, and the database
+  refuses to remove an extent a piece list or multipart part names; the janitor reclaims a data extent once nothing holds it.
+- **Object manifests.** Each change to a piece list, inline content, or attributes queues a record in the same transaction; every controller
+  writes queued records to the storage nodes in segments (at most `Storage.StructuredSnapshotDelaySeconds` behind), with a checkpoint
+  every `Files.ManifestCheckpointEvery` segments that retires the earlier ones. A rebuild from the storage nodes restores piece lists and
+  inline content byte for byte, with object IDs, and moves the object ID sequence past them. Rebuild reports count
+  `ManifestSegmentsRead`, `ManifestVersionsRestored`, and `ObjectIdsRepaired`. Inline content is acknowledged only once its manifest record is on the
+  storage nodes, kept under the container's protection policy, so a small object is exactly as protected as in 0.6.0 (F21).
+- **Memory mode keeps the same model** (FP1.8, F6): object IDs, file attributes with container defaults, inline content, and piece lists
+  held as references to immutable payloads; it has no manifests, because nothing is rebuilt from storage.
+- **File attributes on every object** (FP1.6). Object metadata, listings, and search results carry a `FileAttributes` block (`ObjectId`,
+  `Kind`, `Mode` in octal, `Uid`, `Gid`, `LinkCount`, access, modification, change, and birth times, `ChangeCounter`, `DosAttributes`).
+  `PUT .../object/metadata` (and WebSocket `ObjectUpdateMetadata`, MCP `pepperx_object_update_metadata` with `fileAttributes`) changes
+  `Mode`, `Uid`, `Gid`, `AccessedUtc`, `ModifiedUtc`, and `DosAttributes` in place, keeping the ETag and version ID. A raw PUT and an S3
+  PutObject take `x-pepperx-file-mode`, `-uid`, `-gid`, and `-mtime` request headers; REST and S3 GET and HEAD return them with
+  `x-pepperx-object-id` and `x-pepperx-change-counter`. A new object takes the container's default mode, owner, and group (else
+  `Files.Default*`); an overwrite keeps the object's attributes. A rebuild restores attribute changes.
+
+- **Namespace by reference** (FP3.1). Objects are named by entries (container, parent folder, name) that point at object IDs, so
+  folders exist as objects (explicit for a zero-byte `name/` key, implicit while they hold a key) and a key resolves to its object in
+  one query. Every existing listing, versioning, snapshot, backup, and RESP behavior is unchanged.
+- **Case-insensitive containers** (F14): a container created with `NameCase: Insensitive` refuses a name that differs only in case from
+  one in the same folder (`409 NameCaseConflict`, S3 `OperationAborted`, RESP `ERR`), and keeps the spelling it was written with.
+- **Per-node entry cache** (FP3.2): a read by key checks the object ID this controller last resolved for the key against the
+  container's namespace generation, which every rename or removal of a live name bumps, instead of walking the folders again.
+  Deletes, expiries, snapshot rollbacks, and backup restores clear the affected entries through the object event bus.
+  `Files.EntryCacheEntries` (default 100000, 0 turns the cache off, live; `PEPPERX_FILES_ENTRY_CACHE_ENTRIES`).
+- **Namespace operations by path** (FP3.5, internal; the NFS and SMB frontends and the node filesystem API are their users): create a
+  file, a folder (the zero-byte key `path/`, mode `Files.DefaultDirectoryMode`), or a symbolic link (a string holding its target,
+  content type `inode/symlink`); hard link (Durable mode; the object's `nlink` counts its names); remove (a name of an object with other
+  names goes alone, the last deletes the object); and rmdir of an empty folder. Errors: `AlreadyExists`, `NotFound`, `NotADirectory`,
+  `IsADirectory`, `NotAFile`, `NotEmpty`. Memory mode offers them all (hard links since FP3.12).
+- **Rename and readdir** (FP3.6, FP3.7, internal for the file protocols): a rename moves one entry (a folder takes everything under it,
+  the objects keep their IDs), refuses a move into the moved folder (`RenameCycle`) and a taken name unless replacing (a file over a
+  file, a folder over an empty folder), and locks the folders involved in object ID order. The current rows of the moved objects take
+  the new keys in the same transaction, so every reader by key and the search change log see the new names at once. Readdir pages a
+  folder by entry ID, a cookie a rename or a new name never moves. Memory mode renames in place (FP3.12).
+- **Setattr and history by object** (FP3.8, internal): change a name's mode, owner, group, times, and Windows attributes (an implicit
+  folder gets its own key `path/` first). A rename moves the object's versions and delete markers with its name, so
+  `ListObjectVersions` shows an object's whole history under its current name, and a write to a deleted name continues the object.
+- **Listings and SCAN over the entry tree** (FP3.7): a key-ordered listing of one container (S3 `ListObjectsV2` and `ListObjects`
+  with or without a delimiter, `StartAfter`, continuation tokens, and the REST key-ordered listing) walks the entry tree in byte order
+  of the full key, a folder sorting as its name and `/`; an explicit folder is its own key before its children. S3 listings no longer
+  count the matching keys on every page. RESP `SCAN` in Durable mode walks names in entry ID order: its cursor is an entry ID, which a
+  rename does not change, so a key that exists for the whole scan is returned even if it is renamed meanwhile (cursor values are no
+  longer below 2^32).
+- **Unlink while open** (FP3.11, F26): removing the last name of an object a file client holds open, in an unversioned container,
+  removes the name at once on every protocol and keeps the content by object ID, readable and writable through the open handle, until
+  the last close or until the holding controller's lease lapses. The name can be created again at once as a new object. Durable and
+  Memory mode. Versioned containers keep the ordinary versioned delete; RESP `DEL`, `FLUSHDB`, and expiry do not defer.
+- **`FsHandleService`** (FP3.11): the controller's handle API for the file protocol frontends (open registered, close, remove while
+  open, read and write by object ID); each unlinked object is a `DeferredDelete` job that frees it once no live handle holds it.
+- **Settings `Files.DeferredDeleteIntervalSeconds`, `Files.DeferredDeleteBatchSize`, and `Files.DeferredDeleteWorkers`** (FP3.11,
+  F27), with `PEPPERX_FILES_DEFERRED_DELETE_INTERVAL_SECONDS`, `PEPPERX_FILES_DEFERRED_DELETE_BATCH_SIZE`, and
+  `PEPPERX_FILES_DEFERRED_DELETE_WORKERS` (0 to 16 workers per controller, default 1, restart required) and settings API metadata.
+- **Telemetry for deferred deletes** (FP3.11): `pepperx.files.deferred_deletes`, `pepperx.files.deferred_freed`,
+  `pepperx.files.deferred_freed_bytes`, and the gauge `pepperx.files.deferred_pending`.
+- **`FsUnlinkSuite`** (FP3.11): unlink while open in Durable and Memory mode, and with two controllers on one database.
+- **`ListingOrderSuite`** (FP3.9): the listing over the entry tree equals a byte-order sort of the full keys for names that sort around
+  `/` (`!`, `-`, `.`, `0`, `~`, 0x01, multi-byte UTF-8), explicit and implicit folders, every page size, prefix, and start key, after
+  folder renames, and through S3 `ListObjectsV2` with a delimiter, `StartAfter`, and continuation tokens, in Durable and Memory mode.
+- **Key renames list**: `GET /v1.0/admin/key-renames` and `POST /v1.0/admin/key-renames/enumerate` (filters by container, rule, and
+  time; continuation tokens; `Accept: text/csv`), in the C#, Python, and JavaScript SDKs and the Postman collection.
+
+- **File protocols UX design** (`design/files/UX.md`, FP20): journeys, route inventory, wireframes and states for every new page and
+  dialog of both dashboards (file browser, NFS exports, SMB shares and accounts, renamed keys, Connect commands per client, Warden
+  file-protocol settings, Kerberos realms, client certificates, SMB passwords), copy, six-language notes, and accessibility notes.
+- **File protocols DX design** (`design/files/DX.md`, FP21): request and response examples for the node filesystem API, NFS exports, SMB shares and accounts, key renames, and the Warden file-protocol, Kerberos, certificate, and SMB password routes; file attributes on REST, S3, WebSockets, and MCP; settings and environment variables; error codes and messages; MCP tool schemas; the DX tasks in C#, Python, JavaScript, and curl; and a naming review.
+- SDK WebSocket clients can update object metadata (`ObjectUpdateMetadata`): C# `UpdateObjectMetadataAsync`, JavaScript
+  `updateObjectMetadata`, Python `update_object_metadata`. They take labels, tags, the metadata object, clear-object, file
+  attributes, an optional version ID, and binary keys, and return the same write result as REST.
+- **File data path** (internal, for the NFS and SMB servers; FP2.1): `FileDataService` reads and writes byte ranges of an object named
+  by its object ID. A read maps the range to pieces, holes read as zeros; a write's bytes become one new data extent, cut into pieces at
+  multiples of the container's piece size, each with its CRC-32C, committed with the size, times, and change counter in one transaction.
+  A 4 KiB write into a large single-extent object writes 4 KiB and references the rest of the old extent.
+- **Write-back buffer** (FP2.2): unstable file writes wait in a per-controller buffer keyed by object ID and offset, overlapping writes
+  replace each other in memory, and a flush writes an object's dirty ranges as one data extent and one commit. Flushes happen on commit,
+  a sync or write-through write, close, after `Files.WriteBackMaxAgeMs`, or when the buffer is over `Files.WriteBackMaxBytes` (writers
+  are slowed until it drains). Reads on the same controller see buffered writes; everything else sees committed content. New settings
+  `Files.WriteBackMaxBytes` (default 256 MiB, 16 MiB to 16 GiB, `PEPPERX_FILES_WRITE_BACK_MAX_BYTES`) and `Files.WriteBackMaxAgeMs`
+  (default 5000, 100 to 60000, `PEPPERX_FILES_WRITE_BACK_MAX_AGE_MS`), both live through `PUT /v1.0/admin/settings`
+  (`FilesWriteBackMaxBytes`, `FilesWriteBackMaxAgeMs`).
+- **Write verifier per controller** (FP2.3): every file write and commit answer carries the controller's write verifier, derived from its
+  node ID and boot instance ID; it is stable while the controller runs and changes on restart, so an NFS client resends uncommitted writes.
+- **Truncate, extend, and holes over pieces** (FP2.4): the file data service sets sizes (truncate drops pieces past the end, extend adds a
+  hole), punches holes (`DEALLOCATE`), grows with `ALLOCATE` (no space reservation), and answers `SEEK` for data and holes over the
+  piece list and buffered writes.
+- **Background compaction** (FP2.5): once an object has been quiet for `Files.WriteBackMaxAgeMs`, each controller rewrites windows of
+  small pieces into new data extents without changing content, version, entity tag, times, or attributes; concurrent writes win and
+  readers on the old piece list are unaffected. Paced by the new setting `Files.CompactionMaxBytesPerSecond` (default 64 MiB/s, 0 off
+  to 4 GiB/s, `PEPPERX_FILES_COMPACTION_MAX_BYTES_PER_SECOND`, live as `FilesCompactionMaxBytesPerSecond`).
+- **RESP APPEND/SETRANGE and S3 multipart on piece lists** (FP2.6): in Durable mode, `APPEND` and `SETRANGE` on a large string
+  (outside `MULTI` and scripts, no expiry) write only the new bytes; S3 multipart parts are written once as data extents and completion
+  makes them the object's pieces without copying (a full-object checksum is computed by reading the parts once). Parts from
+  `UploadPartCopy` or earlier versions still assemble by copying.
+- **Server-side copy by reference** (FP2.7): the file data service copies and clones ranges within a container by naming the source's
+  data extents (holes stay holes; across containers copy moves bytes and clone is refused), and S3 CopyObject within a bucket references
+  the source's extent when no new checksum is needed, keeping the MD5 ETag.
+- **Write sessions** (FP2.8): in a versioned container a file save adds one version: the first commit of a session adds it and later
+  commits replace it; a session ends at the last close, or after `Files.WriteBackMaxAgeMs` idle with no handle open (NFSv3).
+- **FsDataSuite** (FP2.9): file data path tests on Durable and Memory, including the FP2 acceptance measurements (write amplification
+  of sequential 4 KiB writes, a 4 KiB write into a large object, two controllers writing one object with the compactor running). Sizes
+  can be raised for one-off runs with `PEPPERX_FSDATA_SEQUENTIAL_BYTES`, `PEPPERX_FSDATA_LARGE_OBJECT_BYTES`, and `PEPPERX_FSDATA_SYNC_BYTES`.
+- **Container root folder attributes** (FP3.12): the root folder of a container takes mode, owner, group, times, and Windows
+  attributes like any folder (filesystem API `PATCH /objects/root`, NFS `SETATTR` on an export of the whole container), and its
+  modification and change times and change counter move when a name directly in it is created, linked, removed, or renamed, so
+  NFS clients revalidate a cached listing of the root. Attributes nobody set stay the container's defaults. Durable and Memory
+  mode. Snapshots, clones, backups, and a rebuild from the storage nodes do not carry them yet.
+- **Events name the current key during a folder rename job** (FP3.10, FP4.9): a write or truncation by object ID (the file data
+  path, NFS) and an attribute change under a folder whose rename job has not reached the object yet publish `Written` and
+  `MetadataUpdated` with the object's new path, not its stale stored key. The entry tree is asked only while the container has
+  an open move and someone listens.
+- **Memory mode hard links** (FP3.12): a hard link is a second key holding the same object, with the same object ID, content, and
+  attributes. A write or a setattr through one name reaches every name in the same step, `nlink` counts the names, and removing one name
+  (by unlink or an S3 or REST delete) keeps the object under the others. A structured value or a folder cannot have another name
+  (`NotAFile`, `IsADirectory`). A RESP command that gives a linked key a new value (`SET`) gives it a new object, which leaves the group.
+- **Memory mode renames in place** (FP3.12): a file, or a folder with everything under it, moves in one pass under the container's gate,
+  with each key's versions and delete markers (the history lists under the new name, as in Durable mode). A rename that replaces a file
+  or an empty folder is one step, so no reader sees neither name. A folder of 100,000 names renames in about 0.1 s. A folder holding a
+  time series still renames key by key through the data type engine.
+- **Partly asynchronous folder rename** (FP3.10, decision F25): in Durable mode a folder rename moves the folder's entry (and the
+  folder's own rows) in its transaction, so it returns in the time of one entry update whatever the folder holds, and records a durable
+  `Rename` job on the unified job framework. Workers on every controller claim jobs with a lease (`Jobs.LeaseSeconds`, default 30) and
+  give the stored keys under the folder their new prefix in batches committed with their cursor and fenced by the claim's lease epoch,
+  so a restart takes the job back at once, any controller takes over a lapsed lease, and a stale worker's late batch changes nothing.
+  A failed batch is retried with backoff up to `Jobs.MaxAttempts` times (default 10), then the job is `Failed` until retried by an
+  administrator. A rename job cannot be cancelled. Point
+  reads resolve names through the entry tree at no extra cost; readers that select stored keys by range (listings, version listings,
+  `KEYS`, `RANDOMKEY`, the search index, backups) first run the container's open jobs to the end, which costs one index probe when the
+  container has no move; snapshot capture, expiry sweeps, and time-series label queries map keys to their current names. Memory mode
+  renames synchronously and has no rename jobs.
+- **Unified background job framework** (FP3.10, decision F27): one job model for every kind of background work, kept in `storage_jobs`
+  in Durable mode and in process memory in Memory mode. A job has a kind from a registry, a typed JSON payload, a scope (tenant,
+  container, object ID, node), a cursor saved after every step, generic progress (units done and total, bytes), a state, a priority, a
+  lease with an owner and an epoch that fences a taken-over worker's writes, attempts with exponential backoff, an error and error code,
+  a parent, a purpose key that admits one open job per purpose, and cancel. Each controller's job host runs per-kind workers (with a
+  concurrency setting per kind) that do idempotent steps, renew their lease, release their jobs on restart, and take over jobs whose
+  lease lapsed; finished jobs are removed after `Jobs.RetentionHours`. The data protection jobs share the table and keep their rules.
+  Kinds: `Rename` (folder renames), `DeferredDelete` (objects unlinked while open), and `ExpirySweep`. See `docs/JOBS.md`.
+- **Schedules** (F27): recurring work is a schedule that enqueues an ordinary job of its kind at an interval or on a five-field UTC cron
+  expression, once for the cluster (a compare-and-set on the next run, and the run's purpose key so a run is never enqueued twice while
+  one is open). A schedule records its next and last run, last result, and runs, failures, and skips; an operator's change to its
+  interval, cron expression, or enabled flag is kept until reset. The expiry sweep is the `expiry-sweep` schedule (defaults from
+  `Expiry.SweepIntervalSeconds` and `Expiry.SweeperEnabled`), so one controller runs each pass instead of every controller.
+- **Liveness loops** (F27): the short-period loops that stay hosted services (`jobs.scheduler`, `jobs.monitor`, and the file handle
+  lease loop `files.handle-lease`) report their ticks to a per-controller registry with a state of `Healthy`, `Degraded`, `Stalled`, or
+  `Stopped`.
+- **Settings** `Jobs.LeaseSeconds` (5 to 600, default 30), `Jobs.PollMs` (100 to 60000, default 1000), `Jobs.MaxAttempts` (1 to 100,
+  default 10), `Jobs.BackoffBaseSeconds` (1 to 3600, default 5), `Jobs.BackoffMaxSeconds` (1 to 86400, default 300),
+  `Jobs.RetentionHours` (1 to 8760, default 168), `Jobs.SchedulerIntervalMs` (250 to 60000, default 1000), and
+  `Jobs.SummaryIntervalSeconds` (1 to 3600, default 5), each with a `PEPPERX_JOBS_*` variable and settings API field (`Jobs...`), all
+  live.
+- **Job metrics**: the gauges `pepperx.jobs.queued`, `pepperx.jobs.running`, `pepperx.jobs.failed`, `pepperx.jobs.pending`,
+  `pepperx.jobs.lag`, and `pepperx.jobs.units_per_second` (tag `pepperx.kind`), the counters `pepperx.jobs.units`, `pepperx.jobs.steps`
+  (tags `pepperx.kind`, `pepperx.status`), and `pepperx.jobs.schedule_runs` (tags `pepperx.schedule`, `pepperx.status`), and the gauge
+  `pepperx.liveness.seconds_since_tick` (tag `pepperx.loop`).
+- **Job administration** (F27): background jobs of every kind (`Rename`, `DeferredDelete`, `ExpirySweep`, and the data protection
+  kinds) in one place: `GET /v1.0/admin/jobs` (filters `kind`, `state`, `container`, `tenantId`, `parentJobId`, `scheduleId`, and the
+  usual paging and ordering; also `POST .../enumerate`), `GET .../summary` (counts, lag, and rate per kind), `GET .../kinds`,
+  `GET .../{id}`, `POST .../{id}/cancel` (`409 Conflict` for a kind that cannot be cancelled), and `POST .../{id}/retry` (`409 Conflict`
+  unless the job is `Failed`). Schedules: `GET /v1.0/admin/jobs/schedules`, `GET` and `PUT .../schedules/{idOrName}` (`Enabled`,
+  `IntervalSeconds` or `Cron`, or `Reset`), and `POST .../schedules/{idOrName}/run`. Liveness loops: `GET /v1.0/admin/jobs/liveness`.
+  System administrators only, in Durable and Memory mode; OpenAPI schemas for every job model and request.
+- **WebSocket operations** `JobList`, `JobRead`, `JobCancel`, `JobRetry`, `JobSummary`, `JobKindList`, `JobScheduleList`,
+  `JobScheduleRead`, `JobScheduleUpdate`, `JobScheduleRun`, and `LivenessList`, and **MCP tools** `pepperx_job_list`, `pepperx_job_get`,
+  `pepperx_job_cancel`, `pepperx_job_retry`, `pepperx_job_summary`, `pepperx_job_kinds`, `pepperx_job_schedule_list`,
+  `pepperx_job_schedule_update`, `pepperx_job_schedule_run`, and `pepperx_liveness_list`, all in the Warden operation scope map (system
+  only; the admin operations `JobCancel`, `JobRetry`, `JobScheduleUpdate`, and `JobScheduleRun`; reads use `StorageRead`).
+- **Settings** `Files.RenameBatchKeys` (names per batch, 10 to 100000, default 1000, `PEPPERX_FILES_RENAME_BATCH_KEYS`, live as
+  `FilesRenameBatchKeys`) and `Files.RenameWorkers` (workers per controller, 0 to 16, default 2, `PEPPERX_FILES_RENAME_WORKERS`, restart
+  required, `FilesRenameWorkers`).
+- **`Renamed` object event**: one event per rename (a file, link, structured value, or a folder with everything under it), with `Key`
+  the new key, the new `PreviousKey` the old one (and `PreviousKeyBase64` for a key that is not valid UTF-8); a folder's keys end in
+  `/`. A rename that replaced a target also publishes `Deleted` for the target. RESP keyspace notifications publish it as Redis does
+  RENAME: `new` and `rename_to` for the new key around `rename_from` for the old one.
+- **Manifest rename records** (`ManifestRecordKindEnum.Rename`): queued whenever a current file row takes another key in its container
+  (rename, move, `RENAME`, a rename job's rewrite), so a rebuild gives each object the key of its last rename;
+  `RehydrationReport.ManifestRenamesApplied` counts them. In Durable mode a rename with replace removes the target and renames in one
+  transaction.
+- **SDKs** (C#, JavaScript, Python): job, schedule, and liveness methods on the REST and WebSocket clients (list, all pages, read,
+  cancel, retry, summary, kinds, schedules, run a schedule now, liveness) with their models and shared fixtures; the `Renamed` event type
+  and `PreviousKey` / `PreviousKeyBase64` on the event models.
+- **Postman**: a `REST/Jobs` folder with requests for every job, schedule, and liveness route.
+- **Dashboards** (node and Warden): a Jobs page with the list of jobs of every kind filtered by kind, state, and container, a detail
+  view with Cancel and Retry, the summary per kind, the schedules (last and next run, failures, edit, run now), and the liveness loops;
+  the home page names failed jobs under Needs attention. In all six dashboard languages.
+- **Tests**: `JobFrameworkSuite` (steps and cursor, dedupe, cancel, retry with backoff, takeover and fencing, a crash and restart, two
+  controllers on one database, a schedule firing once per cluster, liveness, retention, the deferred delete job, the expiry sweep
+  schedule, kinds and summary; Durable and Memory), `FsRenameJobSuite` on the framework (with a crash of a server process and a fenced
+  stale worker), `StorageAdmin.Jobs` and `StorageAdmin.JobsMemory` (REST, WebSocket, and MCP), and `T-KSN-49` (the keyspace
+  notifications of a `Renamed` event, Durable and Memory).
+- **Every object protocol on the storage model** (FP4). Content written in place through the file data path (inline or a piece
+  list) reads byte for byte over S3, REST, WebSockets, MCP, and RESP, ranges across pieces and holes included. WebSocket
+  `ObjectRead` and MCP `pepperx_object_read` of a string now return `Etag` and `FileAttributes`; the C#, JavaScript, and
+  Python SDK read results expose them (`ETag`/`FileAttributes`, `etag`/`fileAttributes`, `etag`/`file_attributes`). The
+  OpenAPI document describes `FileAttributes` and `ObjectMetadata` and the `x-pepperx-file-*` request headers. The node
+  dashboard's object view shows the ETag, link count, and change counter in all six languages.
+- **ETags for content written in place** (FP4.3): a tag of the object ID and change counter (32 hex digits and `-0`), the
+  same on every surface, moved by each content commit and left by attribute, tag, and metadata changes and by compaction.
+  `If-Match` and `If-None-Match` work with it on S3 and REST. Documented in `docs/S3_API.md` (A note on ETags).
+- **An event for every committed change** (FP4.4): file attribute changes publish `MetadataUpdated` (`Command` `setattr`), a
+  new hard link `Written` (created) for its name, removing one name of a hard-linked file `Deleted` for that name.
+  Compaction publishes nothing. RESP keyspace notifications follow (`set`, `new`, `del`).
+- **Backup export format 3** (FP4.6): records of files with hard links carry their other names (`Links`), and a restore brings
+  them back as one object; a restore gives each object the record's object ID when it is free, so a restore in place keeps
+  object IDs; symbolic links come back as links. Format 1 and 2 exports restore unchanged (`BackupFormatCompatibilitySuite`
+  restores a real 0.6.0 backup).
+- **FsObjectViewSuite and the file tree harness** (FP4.8): a container written as a file client writes it (folders, partial
+  writes, holes, truncation, modes, symbolic and hard links) by every registered writer is listed and read over every
+  protocol, with ETags, events, snapshots, clones, and backups, in Durable and Memory mode; `ProtocolParity` gains a
+  file-written case; `ExternalClient` cases T-EXT-140 to T-EXT-144 run aws, mc, rclone, s3cmd, and boto3 against such a
+  container. FP7 and FP8 register NFS and SMB writers with `FileTreeWriters.Register`. `PEPPERX_TEST_DOCKER_PREFIX` names
+  the external client containers.
+- **NFS on a node (FP7).** With `Nfs.Enabled`, a node serves NFS v3 (with MOUNT and NLM), v4.0, v4.1, and v4.2 on one port
+  (OpenNFS 0.4.0), with rpcbind on port 111 (`Nfs.RpcBindPort`, 0 to turn it off) so plain v3 mounts and v3 locks work.
+  Exports (`/v1.0/admin/nfs/exports`, system-only under Warden) serve a container's folder to a list of CIDR networks, read-only
+  or not, with `Root`, `All`, or `None` squash and anonymous ids; v4 clients see a root that joins the exports. Files written over
+  NFS are objects over S3 and REST once committed or closed; UNSTABLE, FILE_SYNC, and COMMIT go through the write-back buffer with a
+  write verifier that changes on restart. Filehandles carry the export and object IDs under an HMAC tag whose secret is shared
+  through the database, so they work on every node and across restarts. Mode bits from AUTH_SYS are enforced
+  (`Files.EnforceModeBits`, live), including sticky folders, setgid folders, and chown rules. v3 and v4 locks, opens, and
+  share reservations live in the cluster's file state, so they conflict across nodes and with filesystem API locks; when a node
+  dies the others start a grace period and accept reclaims. RPC-with-TLS (`Nfs.Tls`), PROXY protocol v1 and v2 for NFS, MOUNT,
+  and NLM (`Nfs.ProxyProtocol`), analytics (protocol `Nfs`, one operation per procedure), and OpenNFS's OpenTelemetry meter and
+  traces. Settings with ranges and `PEPPERX_NFS_*` environment overrides, OpenAPI (tag `File sharing`), WebSocket operations
+  `NfsExportList` to `NfsExportDelete`, export methods in the C#, JavaScript, and Python SDKs, a Postman `File sharing` folder,
+  and dashboard **NFS exports** and **Settings > NFS** pages in six languages. See [NFS.md](docs/NFS.md).
+- **Linux kernel NFS harness** under `tests/files/linux-nfs`: mounts v3, v4.0, v4.1, and v4.2 in a privileged container, runs
+  file, lock, and S3 cross-protocol checks, untars and builds Lua, and runs pjdfstest over the real mount (56.6% of points in
+  Durable mode, against about 54% through the REST shim).
+- **Tests**: `NfsNode` (Durable, and Memory with skips) covers export CRUD, data and COMMIT, cross-protocol reads, client networks,
+  read-only, squash, mode bits, folder times, handles across two nodes, NLM locks on one node and across two, and grace and reclaim
+  after a node dies. An NFS writer is registered with `FileTreeWriters`, so the object view, protocol parity, and S3 client matrix
+  cases also run over trees written through NFS.
+- **Write responses carry `FileAttributes`** (REST, WebSocket, and MCP): object ID, mode, owner, group, link count, times, and change
+  counter after the write. The C#, JavaScript, and Python SDKs read them (FP4.9).
+- **The object view of both dashboards shows a file's times and Windows attributes.** Warden's also shows the link count and change
+  counter (FP4.9).
+- **The C#, JavaScript, and Python SDKs read the `Nfs` settings and send every `Nfs*` field of a settings update**, including
+  `NfsRpcBindPort`, `NfsHostname`, and `NfsProxyProtocolHeaderTimeoutMs` (FP7.7).
+- **The NFS export editor has a folder picker**, and the NFS settings card edits the hostname and the PROXY header timeout and says how
+  the file handle secret is set (FP7.7).
+- **NFS and SMB in telemetry** (FP14): operation durations by protocol, operation, and outcome; bytes, pieces, compaction, and
+  write-back metrics that show write amplification and its cause; opens, locks, conflicts, delegation recalls, grace periods, and
+  reclaims; spans for each operation with its namespace transaction and chunk I/O. Labels hold no paths, names, addresses, or users.
+- **Grafana dashboard `PepperX - Files`** and three alerts: the lock table keeps growing, a write-back buffer is nearly full, and NFS
+  grace periods follow one another. `PepperX.Warden - Protocols` shows NFS and SMB (FP14).
+- **Opens and locks through Warden in telemetry**: each is counted once by Warden and once by the node that holds it, and the nodes'
+  conflicts, reclaims, grace periods, and gauges include them (FP9.8, FP10.6, FP14).
+- **NFS and SMB as analytics protocols** in the C#, JavaScript, and Python SDKs and in the protocol filter of both dashboards (FP14).
+- **Warden counts and times NFS and SMB operations** (`warden_requests_total`, `warden_file_operation_duration_seconds`, stage
+  durations, spans), exports the OpenNFS and OpenCIFS meters, and writes one request history entry per NFS connection (FP14).
+
+### Fixed
+
+- **A controller logs an NFSv4 client that an export does not admit** (FP22), with its address, the export, and the reason (`ClientNetworks`, or TLS),
+  once in 5 minutes for each client and export. Only refused NFSv3 mounts were logged, and an NFSv4 client sees no more than
+  `No such file or directory`.
+- **An NFS request reads each object from the database once.** OpenNFS asks for the same object several times while it answers a request, and each time
+  it was read again with everything it has. A LOOKUP in Durable mode takes 3 round trips to PostgreSQL instead of 14, ACCESS with
+  GETATTR 3 instead of 23, a SETATTR 27 instead of 57, a rename 36 instead of 106, and listing 100 names with their attributes 7 instead of 321.
+  Nothing is kept from one request to the next.
+- **Both load-balanced stacks refused `PATCH` on REST** (FP23), so a file's attributes and size could not be set through the published port. The
+  Switchboard configurations of `compose.yaml` and `compose.warden.yaml` allow it now. Copies of them need `PATCH` in their method lists too.
+- **The settings API saved an NFS or SMB port that another listener uses** (FP23), and the controller could not start again. That is `400` now.
+- **Misspelled members were ignored** (FP23) in NFS exports (`"ReadOnyl": true` made a writable export) and in Warden's file protocol settings,
+  file access, and Kerberos realms (`"encrypton": "required"` required nothing). They are `400` with the names there are.
+- **The MCP tool `pepperx_file_write` emptied the file when a call had no content** (FP23). `text` or `dataBase64` is required now.
+- **Errors of the filesystem API, exports, and shares say what to do** (FP23): which option replaces an entry, which route serves a folder, that
+  modes in the settings are decimal, and which values a member takes. `NameCaseConflict` has the same text in both modes.
+- **The Files folder of the Postman collection failed behind a load balancer** (FP23), and its examples showed guests as off.
+- The filters of Warden's Audit page and other record pages wrap instead of running past the edge, where Apply was out of sight.
+- Warden removes the header `x-pepperx-fs-client` from a tenant's REST requests. With `*` in it, a tenant's own write
+  went through although an NFS or SMB client had the file open without sharing it.
+- **A rebuild from storage left files out of snapshots** (FP26). Every file that was a piece list when the snapshot was taken (written in
+  place over NFS, SMB, or the filesystem API, or completed from S3 parts), and every folder and symbolic link of that kind, was missing
+  from the restored snapshot, with only a line in the log. Manifests of snapshots now have the pieces, and the files come back with
+  content, holes, attributes, names, and entity tag. The report counts and names what a snapshot could not get back
+  (`SnapshotObjectsMissing`, also in the dashboard), and a later `Repair` adds it (`SnapshotObjectsAdded`).
+- **A rebuild from storage could make a deleted version live again when a snapshot still held it** (FP26).
+- **A rebuild could lose a file whose whole content had just been replaced** (FP26), by a write in place or a server-side copy: the old
+  content was destroyed before the manifest record of the new one was in storage. It stays until then now.
+- **A rebuild could lose a file that was replaced by renaming another one over it** (FP26), as many editors and `rsync` save, over every
+  protocol. The old content was destroyed while the manifest record of the new file was still queued (about 5 seconds), so a database
+  lost in that time took both. The old content now stays until the record is in storage. The same holds for content that a copy shares with a
+  file deleted since.
+- **The manifest of a capture that was given up stayed in storage** (FP26), and a rebuild brought the snapshot back.
+- **A database rebuild kept too little of a file changed in the last seconds before the loss** (FP26). Three faults:
+  a file whose first partial write was committed but whose manifest record was still queued came back missing instead of with its
+  content before that write, because the file under the new piece list was marked as replaced at once (it is marked now when the
+  record is in storage); the `extent-cleanup` schedule could destroy extents that the newest record in storage still named (it now
+  waits for the queued records of a piece list); and on a controller whose time zone is not UTC, the times in a manifest record moved
+  by the offset of the zone each time the record was read and written.
+- **The size of a file counts writes that are not committed yet, wherever it is asked for** (FP16.5). The filesystem API answered the
+  committed size until the commit, though the write had answered the new one, so NFS clients of Warden, and SMB clients of a second
+  Warden, could see a file they had just written as empty. During a commit, SMB clients of the same Warden could see the old size as
+  well, and Warden's NFS attribute cache could keep it. `SizeBytes` by path, by object ID, and in listings now includes the writes the
+  controller has buffered, as reads there do.
+- **Asking for the size of a file while it was written or flushed could fail** (FP16.5): the filesystem API answered `400` ("Index was
+  out of range"), and an NFS client an error. The size could also be too small for a moment.
+- **Writes over SMB through Warden could fail with an I/O error, with several nodes behind one host name** (FP18), as in
+  `compose.warden.yaml`. Parallel calls could reach different nodes, and a file's writes and its commit have to meet on one. In a test with eight
+  parallel writers 39 of 40 files failed. Warden now sends its NFS calls to one address of the name, and its SMB calls to one, until that one cannot be reached,
+  and gives up on an address after `Backend.ConnectTimeoutMs`.
+- **Warden accepted settings of the file listeners that kept it from starting again** (FP22), such as one port for NFS and SMB. It refuses them now and
+  names the settings, and it reports that changes to these listeners need a restart.
+- **The dashboard said nothing while NFS or SMB waited for a restart** (FP22). `GET /v1.0/admin/settings` has `Running` for each protocol, the SDKs have it too,
+  and the pages about files say that the controller has to be restarted.
+- **The credential of Warden's setup wizard could do nothing, because the user who owns it had no role** (FP18.5). The wizard asks for the user's role.
+- **The Kerberos commands for NFS that Warden's dashboard prints did not mount** (FP22).
+- **Warden sent RESP and MCP over TCP connections to the nodes in turn, whatever they had open** (FP18.2). They now go to the node with the fewest
+  open connections.
+- **A snapshot rollback raises a `Deleted` event for a hard link name it removes** (FP4.10). Before, the name went without one, so
+  subscribers and SMB folder watches did not hear of it.
+- **A rebuild from storage alone restores every name of a hard-linked file** (FP4.10). It restored one. Manifests carry the names of
+  each such file (`Links` records), `RehydrationReport.HardLinksRestored` counts the names given back, and manifests written before
+  this version still restore one name of each file. A file renamed before a manifest checkpoint, a file whose old name another file
+  took, and files that swapped names now come back under their own names too, and segments written after a rebuild are numbered above
+  the older ones, so a second rebuild reads them in order.
+- **A rebuild lost or misnamed a value that a backup restore had put back in place** (FP4.10). Such a value shares the file of the row it
+  replaced. Renamed since, it came back under its old key; with its attributes changed, it came back without content and the
+  rebuild removed the file. Both come back as they were now.
+- **`Files.MaxLinkCount` holds for links made at the same moment** (FP6.8), on any controller. Such links could pass it by a few.
+- **A folder keeps its place the same way in Durable and Memory mode** (FP19). A folder that exists only through its files stays, as
+  the same object and with a key `path/`, when a file protocol removes its last file; before, a Durable node dropped it. An object delete
+  that empties it takes it along; before, a Memory node kept a folder a file client had seen. A Memory node no longer writes the key
+  `path/` just because a file client looked at the folder. The `Written` event of such a key has `Reason` `FolderKept`.
+- **Memory mode: a name never vanishes for an instant while its content is replaced** (FP19), so a concurrent `LOOKUP`, `READDIR`, or
+  listing always sees it, and a hard link's count survives an overwrite of the file.
+- **Memory mode counts what files really hold** (FP19): a piece that keeps a larger payload alive counts that payload, content shared by
+  hard links, snapshots, and pieces counts once, and the content of an unlinked open file counts until it is freed.
+- **Memory mode counts buffered writes, file state, and what snapshots keep** (FP19) against `Storage.Memory.MaxMemoryBytes`. A write over a
+  file protocol that does not fit is refused before the node takes it.
+- **Memory mode never evicts a file in use** (FP19): one a client has open, locked, or partly written, or a folder.
+- **Memory mode: a file deleted while a client has it open over NFS or SMB stays readable through the open handle** (FP19), as in Durable
+  mode; before, only handles of the filesystem API kept it.
+- **Memory mode: `APPEND`, `SETRANGE`, and `SETBIT` on a file written over NFS, SMB, or the filesystem API could lose data** (FP19): readers
+  kept seeing the content from before the command.
+- **Memory mode: `RENAME a/b a` lost the key when `a/` held other names** (FP19): the command was refused after the source had gone. It is
+  refused before anything changes, and always, as in Durable mode.
+- **Memory mode: a `RENAME` onto a key that ran out of memory could lose that key's value** (FP19). It is refused first now; the room
+  the replaced value frees counts, so a rename that fits in it still works on a full node.
+- **`RENAME` keeps the object** (FP19): its ID, mode, owner, and symbolic link target. A Durable node wrote the value again as a new
+  object, and could not rename over a symbolic link. A hard-linked name moves and stays linked; before, both modes made it a copy.
+  `RENAME` that changes only the case of a name works in a case-insensitive container on a Memory node.
+- **Memory mode keeps the object ID when a write changes a key's type** (FP19), and when a rename replaces a folder's only file the folder
+  keeps its ID.
+- **SMB: deleting or renaming a file with several names acts on the name that was opened** (FP19), in both modes; before, it could take
+  another one. Renaming one name onto another of the same file leaves the target name.
+- **Durable mode: an expired key is hidden from file clients at once** (FP19), and not only when the sweep removes it.
+- **Durable mode: the object kind follows the key's type after `SET` or a `PUT` over a structured value** (FP19).
+- **Durable mode: removing one hard link can empty its folder** (FP19); the folder now goes as it does with any object delete.
+- **Durable mode: a delete that met a folder time update in the database could answer 500** (FP19, a deadlock); both now try again.
+- **Memory mode: NFSv3 locks of a server that registered again could stay for good** (FP19). A server with only NFSv3 locks (a Warden, or the
+  node itself after its lease lapsed) got no grace period, and its old locks were held until the process ended. A second server failing
+  during a grace period no longer drops what the first one's clients may reclaim. The SMB instance gauge counts Wardens.
+- **Memory mode: deleting a file at the moment it got a hard link could remove the object while the other name stood** (FP19). With the
+  file open, the object was then freed twice over and its bytes stayed charged until the process ended, so a long-running node could
+  come to refuse writes. The delete now takes only the name.
+- **Memory mode: a rename in place to a longer or shorter path did not change the used bytes** (FP19). Each rename to a shorter path left
+  the difference charged for good, once for every key and version under a renamed folder, and one to a longer path counted too little.
+- **Memory mode: `pepperx.files.reclaims_pending` reports the locks held for reclaim** (FP19).
+- **Memory mode: the SMB gauges for opens, locks, and oplocks read their real values** (FP19), and delete marks an SMB server left behind
+  when it stopped in the middle of a delete are removed after a minute, as in Durable mode.
+- **NFS grace starts when a node's lease lapses** (FP16), within a third of the lease, not at the next pass of the janitor, which
+  could take a minute more. Clients that move to another node find the grace period begun.
+- **NFSv3 locks of a dead node were released early** (FP16) when every NFSv4.1 client had finished reclaiming: the grace period
+  ended although lock manager clients still had locks to reclaim.
+- **The locks of an NFSv4 client could be lost with its node** (FP16) when the client's lease ended a little before the dead
+  node's: another client could take them before the grace period began. A client that was live at its node's last lease renewal
+  now keeps its state until the node renews again or its state goes to a grace period.
+- **A refused lock is a refused lock on Linux NFSv4.1 clients** (FP16), not `EIO`, when an NFSv4.1 client of another node holds it,
+  or an NFSv3 client with a host name longer than about 14 characters. The Linux client takes at most 20 bytes for the name of the
+  holder, so refusals now carry no more.
+- **Creating a folder or a symbolic link whose name is taken, over NFSv4.0,** (FP16) is `NFS4ERR_EXIST`, not `NFS4ERR_IO`, so
+  `mkdir` says "File exists" and not "Input/output error". A hard link to a symbolic link is `NFS4ERR_NOTSUPP`, not
+  `NFS4ERR_IO`.
+- **A Linux SMB client could read zeros from a small file it had just written** (FP16), in Durable mode, until its cache went: the
+  stored bytes were right. A folder listing, an open, or a query that ran while a CLOSE committed the file gave the size from before
+  the writes (0 for a new file). They now give the size with the writes.
+- **An NFS client could be told the size from before its writes** (FP16, 0 for a new file) when two requests asked for a file at the
+  moment it was committed. Both now answer with the writes.
+- **The last write time SMB shows before a commit is the one it shows after it** (FP16). It had 100 nanosecond digits that PostgreSQL
+  does not keep, so on Linux nodes it changed at the commit and clients dropped what they had cached.
+- **A file removed or replaced by a rename while an NFSv4 client holds it open** (FP16) stays readable and writable by its handle
+  until the last close, when a client of the same node removes it. Until now every request, `CLOSE` included, got
+  `NFS4ERR_STALE`.
+- **NFS locks after a lapsed lease**: a controller that could not renew its NFS lease in time never registered again. After the
+  grace period another controller could grant a lock that a client of the first one still held. The controller now starts its NFS
+  listeners again and registers, so its clients reclaim their locks in the grace period, as after a restart.
+- **SMB stayed down after a lapsed lease**: a controller that could not renew its SMB lease in time, for example under heavy load,
+  accepted connections and closed them at once until it was restarted. It now starts its listener again by itself.
+- **Accented names over SMB from Linux**: the mount commands of both dashboards now have `iocharset=utf8`. Without it, a kernel whose
+  default character set is Latin-1 stored `é` as `Ã©`. Rename files that were written that way.
+- **Warden refused browsers that change a file's attributes**: its CORS preflight did not list `PATCH`.
+- **Dashboards at tablet width**: at 768 px a page's buttons, Upload among them, and the Refresh button of a table ran past the edge
+  and could not be reached. They wrap now. In the dark theme muted text and red buttons have enough contrast, and links inside text
+  are underlined.
+- **Warden dashboard: a refused request names the missing permission** instead of "The request is not permitted."
+- **The Linux commands for SMB on the Connect page failed when pasted from top to bottom**: they mounted before the password file
+  existed. A first command now asks for the password and saves it for root only, then the mount follows.
+- **Filesystem API and file clients** (FP6.7):
+  - A folder lists in the byte order of its names in both modes, `TotalRecords` and `RecordsRemaining` are real, and any `Ordering` but
+    `KeyAscending` is refused. In Memory mode a folder (`docs`) beside a file whose name continues it (`docs.txt`) could be missing from a
+    paged listing, over NFS and SMB too.
+  - In a case-insensitive container the filesystem API and NFS find names in any case.
+  - In Memory mode a file with a hole is charged for the bytes it holds, so a write far past the end is no longer refused, and changing
+    attributes moves the change counter NFS clients revalidate against.
+  - A symbolic link's target is limited to 4096 bytes (`413 TooLarge`).
+- **SMB in Durable mode** (FP8.6): a durable handle can be claimed after a broken connection, a failed multi-range `LOCK` releases the
+  ranges it took, and creating, writing, and deleting a file takes fewer round trips to PostgreSQL.
+- **SMB write times and allocation sizes** (FP8.6): the first write to an open file moves its last write time after about a second, as on
+  Windows, instead of at flush or close; a requested allocation size is reported until the file is closed; times set on a share's root
+  folder are kept.
+- **Listing tenants with duplicate names failed on MySQL** with the default `only_full_group_by` mode (Warden, UT-11).
+- **A container delete could hang while clients wrote to the container.** A write that committed just before the
+  container row was deleted left a row that no key reaches any more (the container's entries go with it), so the sweep
+  after the delete found the row again and again. Such rows are now deleted by identifier, and a sweep that can make no
+  progress now stops with a warning instead of looping (T-CDEL-11).
+- **A folder's modification and change times now move** when an entry is created, linked, removed, or renamed in it, on every
+  file protocol and the filesystem API (FP7).
+- **A tag or metadata update of content written in place changed its ETag** to the MD5 of the rewritten object; it now
+  keeps the ETag, as for any other object (FP4.3).
+- **Memory mode: RESP reads of content written in place** returned zero bytes for inline and piece-list values; they now
+  read the content (FP4.1).
+- **Memory mode: snapshots of content written in place** left inline and piece-list objects out of the snapshot with a
+  warning; they now hold them, sharing the pieces' payloads (FP4.5).
+- **Deleting one name of a hard-linked file by S3, REST, WebSocket, MCP, or a command deleted the file under every name** in Durable
+  mode. Only that name goes now, on every protocol and in both modes; a versioned container keeps a delete marker for it (FP4.9).
+- **A write to part of a file lost its metadata object.** It is kept now, through writes, truncation, appends, snapshots, backups, and
+  a rebuild from storage (FP4.9).
+- **`SET`, `APPEND`, `INCR`, and the other string commands reset a file's mode, owner, and link count**, and in Memory mode its object
+  ID, and changed only one name of a hard-linked file there. They now make a new version of the same object, as a write by S3 or REST
+  does (FP4.9).
+- **Memory mode: a write to part of a file that `SET` had written, or that was reached through another hard link, could fail** with "the
+  bytes of a piece are gone" on every try (FP4.9).
+- **Snapshots recorded one name of a hard-linked file.** Restores, rollbacks, and clones now bring back every name as one object, and
+  never write through to a name that was a separate file at the snapshot (FP4.9).
+- **`ListObjectVersions` and REST listings in creation order, or in key order with `Skip`, left out the other names of a hard-linked
+  file**, and a listing in key order showed labels and tags under one of its names only (FP4.9).
+- **After the name a hard-linked file was created under was removed, a snapshot recorded that name.** The file's rows now take a name
+  it still has (FP4.9).
+- **A rebuild from storage left a wrong link count on a file with hard links.** It now corrects the count and reports the file, since
+  storage names one key of an object (FP4.9).
+- **Rollback deleted a hard link's second name** of an object the snapshot holds; it now keeps it (FP4.5).
+- **Writes inside a long transaction (a script, MULTI) slowed down with every key they wrote** (regression in this release): a
+  statement that finds a key's object compared each candidate row with the namespace lookup. The lookup now runs once per statement.
+  A script that sets 1,000 strings and 1,000 hashes took about 31 s and now takes about 12 s (T-SRAC-15).
+- **A large insert, FLUSHDB or FLUSHALL could take minutes in a new database** (regression in this release): the name triggers and the
+  FLUSHDB sweep of names joined against tables whose statistics did not yet know the new rows, and read a whole index for each row.
+  They now look each name up by object ID. Migration 26 re-creates both functions. FLUSHDB and FLUSHALL of 50,000 keys in MULTI now
+  reply in about 1 s again (T-FLSH-01, T-SRAC-14).
+
+- **Memory mode took a key for a folder when a sibling named key plus `0` existed** (`w0/1` refused beside `w0/10`, F15 regression in
+  this release): the folder check counted the upper bound of its range. It now looks only at the first key under `key/`, which also
+  makes the check constant time instead of counting the folder.
+- **Warden had no scope row for the key renames routes** (`GET /v1.0/admin/key-renames`, `POST /v1.0/admin/key-renames/enumerate`), so
+  it denied them; both are system-administrator reads.
+
+- **File attributes are committed with the write.** The `x-pepperx-file-*` headers of a raw REST `PUT` and an S3 `PutObject`, and
+  `FileAttributes` sent with labels, tags, or a metadata object to `PUT .../object/metadata`, are applied in the transaction that commits
+  the write, so no reader sees the version with the defaults first and the change counter moves once (they were a second transaction).
+- **S3 multipart uploads and `CopyObject` take file attributes.** The `x-pepperx-file-*` headers of `CreateMultipartUpload` (and of the
+  REST multipart initiate) are kept with the upload and committed with its completion. `CopyObject` gives the copy the source's mode and
+  Windows attributes, with the request's headers over them; owner and group come only from the headers (migration 23 adds
+  `multipart_uploads.file_attributes`).
+- **Clones and backup restores keep file attributes.** Snapshot entries and backup records carry each object's mode, owner, group, times,
+  and Windows attributes (`Posix` in the record), and a clone (still a full, independent copy, F23) or a restore gives the object exactly
+  those, including a restore over a key whose attributes changed since. Records taken before this release restore with the defaults.
+- **Backup exports hold inline and piece-list content (export format 2).** Each object record now carries the bytes of a
+  version stored inline (`InlineContent`) and the piece list of a piece-list version (`Pieces`), so a database that has never
+  seen them (`rehydrate --from-backup`, an older database) restores them; registration adds the pieces' data extents as
+  `Retained`. Format 1 exports still restore.
+- **Repair no longer brings back a deleted file-protocol version.** A `Repair` rehydration reads the manifest records still
+  queued (not yet written to a segment) along with the segments, and checks again for a queued purge just before it puts a missing
+  version back, so a piece-list or inline object deleted moments before is not resurrected.
+- **A write waiting for its manifest record says so when the record is late (F21).** Inline content (and any commit that asks for
+  its manifest record) still waits for the record after the database commit, now also when another controller is writing it, up to
+  `Storage.Distributed.WriteTimeoutMs`. When it cannot be written in time the answer is `503 StorageUnavailable` stating that the
+  write is committed, with `Committed`, `ObjectId`, and `ChangeCounter` in the error context, so clients do not repeat it.
+- **Memory mode keeps file attributes across content commits.** A range write, resize, or inline write in Memory mode dropped a
+  chmod or owner change and the birth time; the replaced version's attributes now carry over as they do in Durable mode.
+- RESP reads of a string stored inline or as a piece list (written by a range write or a file protocol) no longer fail in Durable mode.
+
+- **The empty-key message described the rule before F15.** The REST, WebSocket, and MCP object operations said the empty key was
+  "reachable only over RESP and the command interface", which has not been true since keys became file paths. The message is now
+  "Keys must be file paths, so the empty key is refused on every protocol." (`ObjectWriteService.EmptyKeyMessage`, the SDK constants
+  `EMPTY_KEY_MESSAGE`, both dashboards' hint in all six languages, Postman, and the docs), and the MCP object tools' `key` description
+  no longer points to `pepperx_command` for it.
+
+- **A symbolic link overwritten over S3, REST, or RESP stayed a link** (FP3.12). A `PutObject`, a REST write, or a RESP `SET`,
+  `APPEND`, or `SETRANGE` to a name that is a symbolic link now replaces it with an ordinary file in both modes: in Durable mode the
+  entry's kind 3 becomes 1 and its target is cleared (migration 31), and in both modes the `inode/symlink` content type no longer
+  carries over from the link. Changing a link's attributes or expiry keeps it a link.
+
+- **Analytics queries for SMB operations failed** because the operation registry was one protocol short, and the SDKs did not know the
+  protocols `Nfs` and `Smb` (FP14.1).
+- **NFS conflicts counted as server errors in analytics.** A refused lock or a full link count is now a client error (FP14.2).
+- **Warden's Grafana panels counted every node call as an error**, because they looked for an outcome that no call has (FP14.3).
+
+### Documentation
+
+- **Known limits of NFS clients are stated** (FP23) in `docs/NFS.md` and `docs/WARDEN_NFS.md`. An NFSv4.0 client that only reads and writes for more than
+  300 seconds can lose its locks; mount with 4.1 or 4.2.
+- **[docs/FILES.md](docs/FILES.md) is the entry point for files** (FP18.3): the model, turning NFS and SMB on with and without Warden, what each
+  protocol sees and when, limits, clients, balancing, and security. The README, the Docker Hub pages, and the documents on Warden, high availability, and
+  the REST API refer to it.
+- **`docs/ARCHITECTURE.md` shows the file protocols as built** (FP24.4): listeners, storage model, a partial write, locks across controllers, and the way
+  through Warden. `design/files/ARCHITECTURE.md` keeps only what is not built.
+- **One command runs any file protocol harness** (FP16): `tests/files/run.sh HARNESS` builds the images, starts the nodes in
+  Durable and Memory mode, runs, and removes everything. New are pynfs for NFSv4.0, 4.1, and 4.2 (`tests/files/pynfs`) and node
+  failover with real NFS and SMB clients (`tests/files/failover`); `linux-nfs` also runs `fio` and builds from a git clone, and
+  `smb` adds Python `smbprotocol`. Lists in the repository give a reason for every expected failure, and a listed test that
+  passes fails the run. `tests/files/MANUAL.md` is the checklist for Windows and macOS.
+- **What to do when a node dies** (FP16): `docs/NFS.md` and `docs/SMB.md` say when to move clients to another node, which locks
+  survive, and what NFSv3 clients need to get theirs back.
+- **`docs/TELEMETRY.md`** has a section on NFS and SMB (metrics, spans, write amplification, and which numbers of the protocol
+  libraries to trust), and `docs/WARDEN_NFS.md` one on audit, history, and telemetry (FP14).
+- **`docs/NFS.md`**: enabling NFS, exports, mounting v3 and v4 (with and without rpcbind), squash and mode bits, COMMIT, locks and
+  grace, filehandles, TLS, PROXY protocol, settings, Memory mode, and the known gaps from OpenNFS 0.4.0. `REST_API.md` gains an NFS
+  exports section.
+- `S3_API.md`, `REST_API.md`, `WEBSOCKETS_API.md`, `MCP_API.md`, `RESP_API.md`, `BACKUPS.md`, and `SNAPSHOTS.md` describe the
+  object view of file content: ETags, attributes on every surface, events, snapshot and clone capture, and backup format 3 (FP4).
+- **`docs/ARCHITECTURE.md` checked against the compose files, settings, and code (FP24.1).** It now describes object IDs, file
+  attributes, the three content forms (single extent, piece list, inline), `content_pieces`, the manifest queue and `ObjectManifest`
+  segments, the manifest writer, the cluster feature gate, and the rebuild step that restores piece lists from manifest segments.
+- **File protocols target architecture** (`design/files/ARCHITECTURE.md`, FP24.2): block diagrams for every deployment mode the file
+  protocols change (NFS and SMB listeners on controllers in Memory, single-node, and scale-out Durable stacks; Switchboard source-hash
+  and least-connections balancing; Warden terminating NFS and SMB and calling the controllers' filesystem API; Memory behind Warden).
+  Target diagrams stay in `design/` until the code ships.
+- **File protocols model and flow diagrams** (`design/files/ARCHITECTURE.md`, FP24.3): the unified storage model (object rows, piece
+  lists, the entry tree, manifests, and extents), a partial write through the write-back buffer to a committed piece list, lock, open,
+  and caching-grant state across controllers in PostgreSQL with a recall, and the Warden NFS and SMB path (identity, authorization,
+  tenant mapping) with one write end to end.
+- **Folder renames** (FP3.10): `docs/STORAGE.md` (rename jobs, settings, metrics, catch-up and its cost, manifest rename records),
+  `docs/ARCHITECTURE.md` (the rename job design and its sequence), `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md` (stored keys under a
+  moved folder), `docs/REST_API.md`, `docs/WEBSOCKETS_API.md`, `docs/MCP_API.md`, `docs/RESP_API.md`, and `docs/TELEMETRY.md`.
+- **Background jobs** (F27): a new `docs/JOBS.md` (the job model, how jobs run, recover, retry, and are fenced, the kinds, schedules and
+  cron expressions, liveness loops, settings, metrics, and the work not yet moved onto the framework), and the job framework in
+  `docs/ARCHITECTURE.md`, `docs/STORAGE.md`, `docs/TELEMETRY.md`, `docs/OPERATIONS.md`, and the layout design.
+
 ## [0.6.0] - 2026-12-21
 
 Containers get **snapshots** and **clones**. A snapshot is a read-only view of a container at one instant: every object, noncurrent version,
@@ -2401,6 +3322,7 @@ All five share one namespace: an object written over any protocol is readable ov
 PepperX is unauthenticated by design. It is backend infrastructure meant to sit behind a service
 that performs its own access control. See [Security](README.md#security) before deploying.
 
+[0.7.0]: https://github.com/jchristn/PepperX/compare/v0.6.0...main
 [0.6.0]: https://github.com/jchristn/PepperX/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/jchristn/PepperX/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/jchristn/PepperX/compare/v0.3.0...v0.4.0

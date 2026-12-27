@@ -4,9 +4,11 @@
  * section, never the editor.
  *
  * Field configuration: `{ name, labelKey, type, required, options, enumFamily, helpKey, createOnly, mono, readOnly }`
- * where `type` is `text`, `email`, `password`, `number`, `textarea`, `checkbox`, `select`, `multiselect`, or `user`.
+ * where `type` is `text`, `email`, `password`, `number`, `textarea`, `lines`, `checkbox`, `select`, `multiselect`, or `user`.
  * `password` fields are write-only: empty means "leave unchanged" when editing. A `user` field is a user ID chosen
- * with `UserPicker`: search the tenant's users by name or email, or paste an ID.
+ * with `UserPicker`: search the tenant's users by name or email, or paste an ID. A `lines` field is a list of strings
+ * edited one per line (commas also separate). `validate(value, values)` returns an i18n key when the value is refused;
+ * `min` and `max` go on a `number` input.
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
@@ -39,6 +41,7 @@ export function initialValues(fields, record, mode) {
     const current = record?.[field.name];
     if (field.type === 'password') values[field.name] = '';
     else if (field.type === 'checkbox') values[field.name] = current ?? field.defaultValue ?? false;
+    else if (field.type === 'lines') values[field.name] = Array.isArray(current) ? current.join('\n') : current ?? '';
     else if (field.type === 'multiselect') values[field.name] = Array.isArray(current) ? current.map((entry) => optionValue(field, entry)) : field.defaultValue ?? [];
     else values[field.name] = optionValue(field, current ?? field.defaultValue ?? '');
   }
@@ -48,12 +51,17 @@ export function initialValues(fields, record, mode) {
   return values;
 }
 
-/** Client-side checks: required fields. Returns `{ field: messageKey }`. */
+/** Client-side checks: required fields, then each field's own `validate`. Returns `{ field: messageKey }`. */
 export function validate(fields, values, mode) {
   const errors = {};
   for (const field of fields) {
     if (!visibleIn(field, mode) || field.readOnly) continue;
     const value = values[field.name];
+    const problem = field.validate ? field.validate(value, values, mode) : null;
+    if (problem) {
+      errors[field.name] = problem;
+      continue;
+    }
     const required = field.required === true || (field.required === 'create' && mode !== 'edit');
     if (!required) continue;
     const empty = field.type === 'multiselect' ? !value?.length : field.type === 'checkbox' ? false : String(value ?? '').trim() === '';
@@ -72,6 +80,8 @@ export function toBody(fields, values, mode) {
     if (field.type === 'number') {
       if (value === '' || value === null || value === undefined) continue;
       body[field.name] = Number(value);
+    } else if (field.type === 'lines') {
+      body[field.name] = splitLines(value);
     } else if (field.type === 'text' || field.type === 'email' || field.type === 'textarea' || field.type === 'select' || field.type === 'user') {
       const trimmed = String(value ?? '').trim();
       if (trimmed === '' && !field.sendEmpty) continue;
@@ -81,6 +91,14 @@ export function toBody(fields, values, mode) {
     }
   }
   return body;
+}
+
+/** A `lines` field's text as the list it sends. */
+function splitLines(value) {
+  return String(value ?? '')
+    .split(/[\n,]/)
+    .map((line) => line.trim())
+    .filter(Boolean);
 }
 
 function visibleIn(field, mode) {
@@ -141,6 +159,9 @@ function FieldControl({ field, value, onChange, error, disabled }) {
     case 'user':
       control = <UserPicker id={id} value={value} disabled={disabled} className={field.mono ? 'mono' : undefined} onChange={onChange} />;
       break;
+    case 'lines':
+      control = <textarea id={id} rows={3} value={value ?? ''} disabled={disabled} className={field.mono ? 'mono' : undefined} spellCheck={false} onChange={(event) => onChange(event.target.value)} />;
+      break;
     case 'textarea':
       control = <textarea id={id} rows={3} value={value ?? ''} disabled={disabled} className={field.mono ? 'mono' : undefined} onChange={(event) => onChange(event.target.value)} />;
       break;
@@ -151,6 +172,8 @@ function FieldControl({ field, value, onChange, error, disabled }) {
           type={field.type === 'password' ? 'password' : field.type === 'number' ? 'number' : field.type === 'email' ? 'email' : 'text'}
           value={value ?? ''}
           disabled={disabled}
+          min={field.type === 'number' ? field.min : undefined}
+          max={field.type === 'number' ? field.max : undefined}
           autoComplete={field.type === 'password' ? 'new-password' : 'off'}
           spellCheck={false}
           className={field.mono ? 'mono' : undefined}

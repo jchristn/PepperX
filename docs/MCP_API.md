@@ -4,9 +4,9 @@ PepperX is an MCP server, so an LLM agent can store, search, and retrieve object
 data-type commands, as tool calls without anyone writing an integration. Built on
 [Voltaic](https://www.nuget.org/packages/Voltaic).
 
-This document describes PepperX 0.6.0, which is alpha software.
+This document describes PepperX 0.7.0, which is alpha software.
 
-Two transports, both serving the same 50 tools:
+Two transports, both serving the same 70 tools:
 
 | Transport | Default | Endpoint |
 |---|---|---|
@@ -28,6 +28,8 @@ Two transports, both serving the same 50 tools:
 - [Memory mode](#memory-mode)
 - [Analytics](#analytics)
 - [Storage](#storage-1)
+- [Jobs](#jobs-1)
+- [File tools](#file-tools)
 - [Arguments and results](#arguments-and-results)
 - [Limits](#limits)
 - [Errors](#errors)
@@ -235,9 +237,9 @@ The smoke test in [`docker/smoke/smoke.py`](../docker/smoke/smoke.py) shows the 
 
 | Tool | Required | Notes |
 |---|---|---|
-| `pepperx_object_write` | `container`; `key` or `keyBase64` | A string from `dataBase64` and `contentType`, or a structured value from `value` (with optional `valueType`); plus `labels`, `tags`, `object`, `noOverwrite`, and at most one of `ttlSeconds`, `expiresUtc`, `noExpiry`. A string also takes `userMetadata` (the entries S3 returns as `x-amz-meta-*`) and `contentDisposition`, `contentEncoding`, `contentLanguage`, `cacheControl`, and `expiresHeader` (the `Expires` header, not the object's expiry); a structured value refuses them ([object attributes](#object-attributes)) |
-| `pepperx_object_read` | `container`; `key` or `keyBase64` | A string returns its bytes as `DataBase64`, with its `UserMetadata` and content headers when set; a structured value returns its envelope in `Value`. `offset` and `count` page a structured value. `versionId` reads one version |
-| `pepperx_object_read_metadata` | `container`; `key` or `keyBase64` | Metadata only, no payload. Includes `ValueType`, `Version`, `VersionId`, `IsLatest`, and `IsDeleteMarker`, and when set `UserMetadata`, `ContentDisposition`, `ContentEncoding`, `ContentLanguage`, `CacheControl`, `ExpiresHeader`, `ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType`, and `PartCount`. `versionId` describes one version |
+| `pepperx_object_write` | `container`; `key` or `keyBase64` | A string from `dataBase64` and `contentType`, or a structured value from `value` (with optional `valueType`); plus `labels`, `tags`, `object`, `noOverwrite`, and at most one of `ttlSeconds`, `expiresUtc`, `noExpiry`. A string also takes `userMetadata` (the entries S3 returns as `x-amz-meta-*`) and `contentDisposition`, `contentEncoding`, `contentLanguage`, `cacheControl`, and `expiresHeader` (the `Expires` header, not the object's expiry); a structured value refuses them ([object attributes](#object-attributes)). The result of a string write includes `FileAttributes` |
+| `pepperx_object_read` | `container`; `key` or `keyBase64` | A string returns its bytes as `DataBase64`, its `Etag` (the value S3 reports) and `FileAttributes` (object ID, mode, owner, group, link count, times, change counter), and its `UserMetadata` and content headers when set; a structured value returns its envelope in `Value`. `offset` and `count` page a structured value. `versionId` reads one version |
+| `pepperx_object_read_metadata` | `container`; `key` or `keyBase64` | Metadata only, no payload. Includes `ValueType`, `Version`, `VersionId`, `IsLatest`, `IsDeleteMarker`, and for a string `FileAttributes`, and when set `UserMetadata`, `ContentDisposition`, `ContentEncoding`, `ContentLanguage`, `CacheControl`, `ExpiresHeader`, `ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType`, and `PartCount`. `versionId` describes one version |
 | `pepperx_object_update_metadata` | `container`; `key` or `keyBase64` | `labels`, `tags`, `object`. `versionId` updates one version: a noncurrent version takes `labels` and `tags` only |
 | `pepperx_object_exists` | `container`; `key` or `keyBase64` | Returns `{ "Exists": true }` or `false` |
 | `pepperx_object_delete` | `container`; `key` or `keyBase64` | Returns `{ Deleted, VersionId, IsDeleteMarker, DeleteMarkerCreated, DeleteMarkerVersionId, PromotedVersionId }`; a missing object is a tool error. In a versioned container it leaves a delete marker; `versionId` removes one version permanently |
@@ -249,9 +251,9 @@ The smoke test in [`docker/smoke/smoke.py`](../docker/smoke/smoke.py) shows the 
 Every object tool that takes `key` also takes `keyBase64`, the key bytes in base64 (standard or URL-safe
 alphabet), for a key that is not valid UTF-8; with both, they must name the same bytes. The schemas
 require only `container` and declare `key` and `keyBase64` as string or `null`; a call with neither is a
-tool error (`key or keyBase64 is required.`). The object tools cannot address the empty key `""` and refuse
-it with a tool error (`The empty key is reachable only over RESP and the command interface.`); use
-`pepperx_command` for it, as the `key` description says. See
+tool error (`key or keyBase64 is required.`). The object tools refuse the empty key `""` with a tool error
+(`Keys must be file paths, so the empty key is refused on every protocol.`); since 0.7.0 (F15)
+`pepperx_command` refuses a write to it too, as RESP does. See
 [binary keys and the empty key](#binary-keys-and-the-empty-key).
 
 ### Object attributes
@@ -342,11 +344,46 @@ All four are read-only. See [Storage](#storage-1).
 | `pepperx_storage_policy_list` | | `maxResults`, `skip`, `continuationToken`. Protection policies |
 | `pepperx_storage_job_list` | | `kind` (`Repair`, `Drain`, `Reprotect`, `Rebalance`, `OrphanPurge`), `state` (`Queued`, `Running`, `Completed`, `Failed`, `Cancelled`), `maxResults`, `skip`, `continuationToken`. Newest first |
 
+### Jobs
+
+Background jobs of every kind, their schedules, and the controller's hosted loops. Four of them change things: `pepperx_job_cancel`,
+`pepperx_job_retry`, `pepperx_job_schedule_update`, and `pepperx_job_schedule_run`. See [Jobs](#jobs-1).
+
+| Tool | Required | Notes |
+|---|---|---|
+| `pepperx_job_list` | | `kind` (one of `pepperx_job_kinds`), `state` (`Queued`, `Running`, `Completed`, `Failed`, `Cancelled`), `container` (name), `parentJobId`, `scheduleId`, `maxResults`, `skip`, `continuationToken`. Newest first: open jobs, and finished ones for `Jobs.RetentionHours` |
+| `pepperx_job_get` | `id` | One job: state, progress, payload, lease, `Error` |
+| `pepperx_job_cancel` | `id` | Returns the job. A tool error (`Conflict`) for a kind that cannot be cancelled (`Rename` or `BackupDelete`, for example) or a job already `Completed` or `Cancelled` |
+| `pepperx_job_retry` | `id` | Queues a `Failed` job again from its last committed batch and returns it. A tool error (`Conflict`) for a job that is not `Failed` |
+| `pepperx_job_summary` | | No arguments. `Pending`, `Failed`, and `LagSeconds` (age of the oldest open job), and the same per kind |
+| `pepperx_job_kinds` | | No arguments. The registry: each kind's unit, whether it can be cancelled or retried, its concurrency here, and `Storage` |
+| `pepperx_job_schedule_list` | | No arguments. Every [schedule](JOBS.md#schedules): interval or cron, next and last run, and the last result |
+| `pepperx_job_schedule_update` | `schedule` | `schedule` is the schedule's name or `jsc_` identifier. `enabled`, `intervalSeconds` (1 to 2592000), `cron` (five fields, UTC), `reset` (alone: back to the defaults its settings give). Give at least one; not `intervalSeconds` with `cron`. Returns the schedule |
+| `pepperx_job_schedule_run` | `schedule` | Fires the schedule now (its next run stays) and returns the job it enqueued, or the run still open |
+| `pepperx_liveness_list` | | No arguments. This controller's hosted loops that are not jobs (`jobs.scheduler`, `jobs.monitor`, `files.handle-lease`, ...): `State` (`Healthy`, `Degraded`, `Stalled`, `Stopped`), `SecondsSinceTick`, `LastError` |
+
+### Files
+
+By path, as an agent reasons in paths. See [File tools](#file-tools).
+
+| Tool | Required | Notes |
+|---|---|---|
+| `pepperx_file_list` | `container` | `path` (a folder; `''` or omitted for the root), `prefix`, `includeAttributes` (default `true`), `maxResults` (1 to 1000, default 100), `continuationToken`. One folder, one page, in name byte order; a folder's attributes carry `EntryCount` |
+| `pepperx_file_stat` | `container`, `path` | `followSymlinks` (default `false`). Kind, size, mode, owner, times, link count, object ID |
+| `pepperx_file_read` | `container`, `path` | `offset` (default 0), `count` (default and at most `Mcp.MaxInlineBytes`), `encoding` (`auto`, `text`, `base64`; default `auto`). `Text` or `DataBase64`, plus `Eof` |
+| `pepperx_file_write` | `container`, `path` | `text` or `dataBase64` (one of them, at most `Mcp.MaxInlineBytes`; `text: ""` writes an empty file), `offset` (write into the file instead of replacing it), `createParents`, `mode`. Committed before the answer; returns the file's attributes |
+| `pepperx_file_delete` | `container`, `paths` | 1 to 1000 paths; a folder goes with everything in it. Answers when the delete has ended, or after 2 seconds with `State` `Running` and a `JobId`. `Failures` lists what was left and why |
+| `pepperx_file_delete_read` | `container`, `jobId` | How far a delete is |
+| `pepperx_file_delete_cancel` | `container`, `jobId` | Stops a delete; what is gone stays gone |
+| `pepperx_file_hold_list` | | `kind` (`Open`, `Lock`), `protocol` (`Nfs`, `Smb`), `clientId`, `container`, `maxResults`, `continuationToken`. The files NFS and SMB clients have open and the ranges they have locked, the oldest first |
+| `pepperx_file_hold_release` | `id` or `clientId` | `reason`. Releases one of them, or everything a client holds. Only for a client that is known to be gone: see [Open files and locks](REST_API.md#open-files-and-locks) |
+| `pepperx_key_renames` | | `container`, `maxResults`, `continuationToken`. The keys the 0.7.0 upgrade renamed |
+
 Objects carry `ExpiresUtc` in write results and metadata when they have an expiry, and an expired
 object is reported as not found by every tool at once, as on the other protocols. See
 [`REST_API.md`](REST_API.md#expiry) for the full expiry semantics.
 
-`tools/list` returns exactly these 50 tools. `ping` is an MCP protocol method, not a tool, and answers
+`tools/list` returns exactly these 70 tools. `ping` is an MCP protocol method, not a tool, and answers
 with an empty result (`{}`) on the handshake-era revisions; `2026-07-28` removed `ping`, so a stateless
 `ping` gets `-32601`. Tools are invoked only through `tools/call`; sending a tool name as the
 JSON-RPC method returns `-32601`.
@@ -475,13 +512,12 @@ Keys are byte strings, as in Redis, and follow the REST rules
   `pepperx_command`, and in each `watch` and `commands` entry of `pepperx_transaction`. `key` and
   `keyBase64` that name different keys, or `keyBase64` that is not valid base64, fail with a tool error.
 - Results that carry such a key have `Key` null and `KeyBase64` with its bytes.
-- `pepperx_command` and `pepperx_transaction` accept the empty key as `"key": ""`; an absent or null
-  `key` means a keyless command. The object tools refuse `""` with a tool error that points to
-  `pepperx_command`.
+- `"key": ""` on `pepperx_command` and `pepperx_transaction` names the empty key; an absent or null
+  `key` means a keyless command. Keys must be file paths (F15), so a command that writes the empty key
+  is refused (`InvalidKey`), and the object tools refuse `""` with a tool error.
 
 ```json
 { "container": "app", "keyBase64": "dXNlcjr/AA==", "command": "GET" }
-{ "container": "app", "key": "", "command": "SET", "arguments": ["v"] }
 ```
 
 ---
@@ -613,7 +649,7 @@ On a Durable controller the two reports return `Applicable: false` and `pepperx_
 | `range` | windowed views | `hour`, `day` (default), `week`, `month` |
 | `fromUtc`, `toUtc` | windowed views | A custom window instead of `range` |
 | `bucketMinutes` | windowed views | 1, 15, 60, or 360 |
-| `protocol` | windowed views | `Rest`, `S3`, `Resp`, `Websocket`, `McpHttp`, `McpTcp`, comma-separated |
+| `protocol` | windowed views | `Rest`, `S3`, `Resp`, `Websocket`, `McpHttp`, `McpTcp`, `Nfs`, `Smb`, comma-separated |
 | `operation`, `container`, `node`, `statusClass` | windowed views | Filters |
 | `excludeStatus` | windowed views | Status codes to leave out, comma-separated (`404`) |
 | `containers` | every view | Only these containers: an array of at most 1000 names (more is a `BadRequest` tool error); names that match no container are skipped, so a list of unknown names answers empty. `live` narrows its upload list and `catalog` its container list. Some groupings and filters cannot be combined with it; see [`ANALYTICS.md`](ANALYTICS.md#restricting-to-a-set-of-containers) |
@@ -650,7 +686,63 @@ to pass on as it is. When it is not `Healthy`, `pepperx_cluster` with `role` `St
 ```
 
 The results have the shapes of [`REST_API.md`](REST_API.md#storage), one page at a time as described under [Paging](#paging). All four
-work on a Memory-mode controller too, and describe its one in-process storage node.
+work on a Memory-mode controller too and describe its one in-process storage node.
+
+---
+
+## Jobs
+
+Ten tools show and steer background jobs of every kind: `Rename` (a folder rename's rewrite of the stored keys under it), `DeferredDelete`
+(an object unlinked while open, freed once no handle holds it), backups, restores, clones, deletes, compaction, cleanup, and retention
+([every kind](JOBS.md#kinds)), and the storage kinds (`Repair`, `Drain`, `Reprotect`, `Rebalance`, `OrphanPurge`). They are the MCP form of the REST [jobs](REST_API.md#jobs) routes, with the
+same results, and work in Durable and Memory mode (a Memory-mode controller renames synchronously, so it has no `Rename` jobs).
+
+Start with `pepperx_job_summary`. `Pending` counts open jobs, `LagSeconds` is the age of the oldest, and a `Failed` count above zero means
+a job stopped after repeated errors; `pepperx_job_list` with `state` `Failed` shows its `Error`, and `pepperx_job_retry` queues it again.
+A folder rename moves the folder at once and leaves a `Rename` job behind: names are correct on every protocol while it runs, so an open
+job is not a fault ([STORAGE.md](STORAGE.md#folder-renames-and-rename-jobs)).
+
+```json
+{ "name": "pepperx_job_list", "arguments": { "kind": "Rename", "state": "Failed" } }
+{ "name": "pepperx_job_retry", "arguments": { "id": "job_mxw2b7q1_Hc0uT4mZp2s" } }
+```
+
+Schedules enqueue recurring jobs once for the cluster. `pepperx_job_schedule_update` changes one by name or `jsc_` identifier:
+`intervalSeconds` and `cron` replace each other, and `reset` alone returns it to its settings.
+
+```json
+{ "name": "pepperx_job_schedule_update", "arguments": { "schedule": "expiry-sweep", "cron": "30 2 * * *" } }
+{ "name": "pepperx_job_schedule_run", "arguments": { "schedule": "expiry-sweep" } }
+```
+
+An unknown job or schedule is a tool error (`NotFound`). A cancel of a kind that cannot be cancelled or of a finished job, and a retry
+of a job that is not `Failed`, are tool errors (`Conflict`); a storage job follows the [storage job](REST_API.md#storage-jobs) rules. A bad
+filter, cron expression, or interval is a tool error (`BadRequest`). `pepperx_liveness_list` answers for the controller that serves the
+call.
+
+---
+
+## File tools
+
+Every container is also a folder tree ([FILESYSTEM_API.md](FILESYSTEM_API.md)), and these tools walk it by path:
+`pepperx_file_list` for one folder at a time, `pepperx_file_stat` for one path, `pepperx_file_read` for bytes,
+`pepperx_file_write` for small files, and `pepperx_file_delete` for files and whole folders. Nothing renames.
+
+```json
+{ "name": "pepperx_file_list", "arguments": { "container": "shop", "path": "reports/2026", "maxResults": 50 } }
+{ "name": "pepperx_file_read", "arguments": { "container": "shop", "path": "reports/2026/q1.csv", "offset": 0, "count": 4096 } }
+{ "name": "pepperx_file_write", "arguments": { "container": "shop", "path": "notes/todo.txt", "text": "buy milk", "createParents": true } }
+{ "name": "pepperx_file_delete", "arguments": { "container": "shop", "paths": ["reports/2025", "notes/old.txt"] } }
+```
+
+`pepperx_file_read` follows links and answers `Text` when the bytes are valid UTF-8 (with `encoding` `auto` or `text`) and
+`DataBase64` otherwise, with `Eof` true when the read reached the end; read a larger file in pieces by raising `offset`. A
+folder or a structured value is a tool error. `pepperx_file_write` without `offset` replaces the whole file; with
+`offset` it writes those bytes into the file and keeps the rest. A missing folder is a tool error unless `createParents`
+is true. `pepperx_file_delete` asks nothing before it deletes a folder with its content;
+[Deleting folders and many files](FILESYSTEM_API.md#deleting-folders-and-many-files) says what a caller sees while it runs, when it is
+stopped, and when a name cannot be deleted. `pepperx_key_renames` answers the rows of [`GET /v1.0/admin/key-renames`](REST_API.md#key-renames); Memory
+mode lists none.
 
 ---
 
@@ -744,6 +836,8 @@ When the failure carries a PepperX error code, the text starts with it, as `<Err
 | `InvalidVersioningTransition` | A versioned container was asked to return to `Unversioned` |
 | `NoSuchVersion` | The key has no version with the `versionId` given |
 | `MethodNotAllowed` | `versionId` names a delete marker, which has no content |
+| `InvalidKey` | The key cannot be a file path (an empty part, a leading `/`, a `.` or `..` part, a NUL byte, a part over 255 bytes, a folder that is a file or the reverse, or content under a key ending in `/`); the message says why. See [File-path errors](REST_API.md#file-path-errors) |
+| `NameCaseConflict` | A case-insensitive container already holds a name that differs only in case |
 
 An envelope larger than `Storage.MaxStructuredWriteBytes`, or user metadata over
 `Storage.MaxUserMetadataBytes`, fails with `TooLarge`. The empty key on an object tool, `key` and
@@ -794,7 +888,11 @@ only their errors are rewritten.
 
 **Every tool call is authorized.** Each tool needs a permission on the container it names: `pepperx_object_read`
 needs `Object:Read`, `pepperx_object_write` needs `Object:Update`, `pepperx_container_create` needs
-`Container:Create`, and so on. `pepperx_command` and `pepperx_transaction` are classified from their arguments,
+`Container:Create`, the file tools `pepperx_file_list`, `pepperx_file_stat`, and `pepperx_file_read` need
+`Object:Read`, `pepperx_file_write` needs `Object:Update`, and `pepperx_file_delete`, `pepperx_file_delete_read`, and
+`pepperx_file_delete_cancel` need `Object:Delete`, `pepperx_key_renames`, `pepperx_file_hold_list`, and
+`pepperx_file_hold_release` are for system administrators, and
+so on. `pepperx_command` and `pepperx_transaction` are classified from their arguments,
 command by command, with PepperX's command catalog (`GET` needs `Object:Read`, `SET` needs `Object:Update`, `DEL`
 needs `Object:Delete`); a command Warden does not know is refused. A command write to a container that does not
 exist creates it, as on PepperX. A denial is JSON-RPC error `-32041` whose `data` is Warden's authorization failure
@@ -804,7 +902,7 @@ tool error (`NotFound: The container does not exist.`). Warden needs `tools/call
 
 **`tools/list` shows only what you could call.** Tools no grant of yours could ever permit are removed, and the
 system administrator tools (`pepperx_stats`, `pepperx_nodes`, `pepperx_memory_*`, `pepperx_cluster`,
-`pepperx_storage_*`) appear only for system administrators. A principal with no role sees an empty list.
+`pepperx_storage_*`, `pepperx_job_*`, `pepperx_liveness_list`) appear only for system administrators. A principal with no role sees an empty list.
 
 **Lists and searches are narrowed.** `pepperx_container_list` and `pepperx_container_enumerate` are answered by
 Warden from its own records (counts and sizes come from the controller) and show only containers you can read; they take

@@ -14,7 +14,7 @@
  * that path, and the router redirects it to the tab, with its query string and hash.
  */
 
-import { AnalyticsIcon, CapacityIcon, ContainerIcon, ExplorerIcon, HistoryIcon, HomeIcon, NodeIcon, PlayIcon, SettingsIcon } from '@components/Icons.jsx';
+import { ActivityIcon, AnalyticsIcon, CapacityIcon, ContainerIcon, ExplorerIcon, HistoryIcon, HomeIcon, NodeIcon, PlayIcon, SettingsIcon } from '@components/Icons.jsx';
 import { ClusterIcon, KeyIcon, TenantIcon } from './components/WardenIcons.jsx';
 
 /** Base path of every authenticated route. */
@@ -50,6 +50,8 @@ export const NAV_GROUPS = [
           tab('backups', 'backups', TENANT_ADMIN),
           // SN13: the tenant's snapshots, clones, and snapshot schedules. A new page, so no old URL.
           tab('snapshots', 'snapshots', { resource: 'Snapshot', operation: 'Read' }, { legacy: null }),
+          // FP15.3: the tenant's containers as NFS exports and SMB shares. A new page, so no old URL.
+          tab('shares', 'shares', { resource: 'Container', operation: 'Read' }, { legacy: null }),
           // S22.4: S3 endpoints and client snippets for the active tenant. A new page, so no old URL.
           tab('connect', 'connect', 'any', { legacy: null }),
         ],
@@ -78,6 +80,8 @@ export const NAV_GROUPS = [
           tab('rolePermissions', 'role-permissions', TENANT_ADMIN, { tenantScoped: true }),
           tab('assignments', 'assignments', TENANT_ADMIN, { tenantScoped: true }),
           tab('effectivePermissions', 'effective-permissions', 'any'),
+          // FP9: the tenant's NFS settings and Kerberos realms. A new page, so no old URL.
+          tab('fileProtocols', 'file-protocols', TENANT_ADMIN, { tenantScoped: true, legacy: null }),
         ],
       },
       {
@@ -88,6 +92,8 @@ export const NAV_GROUPS = [
           tab('requests', 'requests', 'any'),
           tab('audit', 'audit', { resource: 'Audit', operation: 'Read' }),
           tab('sessions', 'sessions', TENANT_ADMIN, { tenantScoped: true }),
+          // FP16.6: what NFS and SMB clients hold in the tenant's containers. A new page, so no old URL.
+          tab('fileHolds', 'open-files', TENANT_ADMIN, { tenantScoped: true, legacy: null }),
         ],
       },
     ],
@@ -109,6 +115,8 @@ export const NAV_GROUPS = [
           tab('storageRebalance', 'rebalance', GLOBAL_ADMIN, { legacy: null }),
         ],
       },
+      // FP3.10: every background job, its schedules, and the liveness loops, for system administrators. A new page, so no old URL.
+      { id: 'jobs', path: 'jobs', Icon: ActivityIcon, requires: GLOBAL_ADMIN, status: 'built' },
       {
         id: 'node',
         path: 'node',

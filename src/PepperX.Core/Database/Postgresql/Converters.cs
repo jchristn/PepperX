@@ -187,7 +187,33 @@ namespace PepperX.Core.Database.Postgresql
                 container.DeleteMarkerCount = Math.Max(0, reader.GetInt64(reader.GetOrdinal("delete_marker_count")));
             }
 
+            // The unified storage model (migration v22): piece size, name case, and default attributes, projected together.
+            int chunkOrdinal = Ordinal(reader, "piece_bytes");
+            if (chunkOrdinal >= 0)
+            {
+                container.PieceBytes = reader.GetInt32(chunkOrdinal);
+                container.NameCase = Enum.TryParse(reader.GetString(reader.GetOrdinal("name_case")), out NameCaseEnum nameCase) ? nameCase : NameCaseEnum.Sensitive;
+                int duid = reader.GetOrdinal("default_uid");
+                int dgid = reader.GetOrdinal("default_gid");
+                int dfm = reader.GetOrdinal("default_file_mode");
+                int ddm = reader.GetOrdinal("default_directory_mode");
+                container.DefaultUid = reader.IsDBNull(duid) ? null : reader.GetInt64(duid);
+                container.DefaultGid = reader.IsDBNull(dgid) ? null : reader.GetInt64(dgid);
+                container.DefaultFileMode = reader.IsDBNull(dfm) ? null : reader.GetInt32(dfm);
+                container.DefaultDirectoryMode = reader.IsDBNull(ddm) ? null : reader.GetInt32(ddm);
+                container.RootObjectId = reader.GetInt64(reader.GetOrdinal("root_object_id"));
+            }
+
             return container;
+        }
+
+        private static int Ordinal(NpgsqlDataReader reader, string columnName)
+        {
+            for (int i = 0; i < reader.FieldCount; i++)
+            {
+                if (String.Equals(reader.GetName(i), columnName, StringComparison.OrdinalIgnoreCase)) return i;
+            }
+            return -1;
         }
 
         private static bool HasColumn(NpgsqlDataReader reader, string columnName)
@@ -302,6 +328,11 @@ namespace PepperX.Core.Database.Postgresql
             {
                 extent.IsDeleteMarker = reader.GetBoolean(reader.GetOrdinal("is_delete_marker"));
             }
+            if (HasColumn(reader, "share_denied"))
+            {
+                int deniedOrdinal = reader.GetOrdinal("share_denied");
+                extent.ShareDenied = reader.IsDBNull(deniedOrdinal) ? 0 : reader.GetInt32(deniedOrdinal);
+            }
             if (HasColumn(reader, "noncurrent_since_utc"))
             {
                 int ncOrdinal = reader.GetOrdinal("noncurrent_since_utc");
@@ -311,6 +342,9 @@ namespace PepperX.Core.Database.Postgresql
             // Object attributes (migration v9, S06): the scalar columns. User metadata and the part layout are child
             // rows, hydrated with the labels and tags. A row written before v9 reads with none.
             extent.Attributes = PostgresqlObjectAttributes.ReadColumns(reader, c => HasColumn(reader, c));
+
+            // The unified storage model (migration 22), projected together.
+            PostgresqlContentColumns.Read(reader, extent, Ordinal(reader, "object_id"));
 
             return extent;
         }
@@ -337,6 +371,7 @@ namespace PepperX.Core.Database.Postgresql
                 Version = reader.GetString(reader.GetOrdinal("version")),
                 RunsBackgroundJobs = reader.GetBoolean(reader.GetOrdinal("runs_background_jobs")),
                 Protocols = new List<string>(reader.GetFieldValue<string[]>(reader.GetOrdinal("protocols"))),
+                Capabilities = HasColumn(reader, "capabilities") ? new List<string>(reader.GetFieldValue<string[]>(reader.GetOrdinal("capabilities"))) : new List<string>(),
                 InProcessStorageNodeId = reader.IsDBNull(storageOrdinal) ? null : reader.GetString(storageOrdinal),
                 StorageSettings = JsonSerializer.Deserialize<Dictionary<string, long>>(reader.GetString(reader.GetOrdinal("storage_settings"))) ?? new Dictionary<string, long>()
             };
@@ -444,7 +479,23 @@ namespace PepperX.Core.Database.Postgresql
                 upload.Attributes = ObjectAttributes.NullIfEmpty(attributes);
             }
 
+            // The completed object's file attributes (migration v23, FP1.9).
+            if (HasColumn(reader, "file_attributes"))
+            {
+                string? file = NullableString(reader, "file_attributes");
+                if (!String.IsNullOrEmpty(file)) upload.FileAttributes = _Serializer.DeserializeJson<FileAttributes>(file);
+            }
+
             return upload;
+        }
+
+        private static List<uint>? PieceCrcs(NpgsqlDataReader reader, int ordinal)
+        {
+            if (reader.IsDBNull(ordinal)) return null;
+            int[] values = reader.GetFieldValue<int[]>(ordinal);
+            List<uint> crcs = new List<uint>(values.Length);
+            foreach (int value in values) crcs.Add(unchecked((uint)value));
+            return crcs;
         }
 
         /// <summary>
@@ -467,7 +518,10 @@ namespace PepperX.Core.Database.Postgresql
                 StorageLocation = reader.GetString(reader.GetOrdinal("storage_location")),
                 CreatedUtc = reader.GetDateTime(reader.GetOrdinal("created_utc")),
                 // Migration v9 (S06); null for a part staged without a checksum.
-                Checksum = HasColumn(reader, "checksum") ? NullableString(reader, "checksum") : null
+                Checksum = HasColumn(reader, "checksum") ? NullableString(reader, "checksum") : null,
+                // Migration 22 (FP1.1), used from FP2.6: the part's data extent and its piece checksums.
+                ExtentId = HasColumn(reader, "extent_id") ? NullableString(reader, "extent_id") : null,
+                PieceCrc32c = HasColumn(reader, "piece_crc32c") ? PieceCrcs(reader, reader.GetOrdinal("piece_crc32c")) : null
             };
         }
 

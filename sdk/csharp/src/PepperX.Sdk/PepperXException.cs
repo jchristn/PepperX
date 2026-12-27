@@ -52,7 +52,11 @@ namespace PepperX.Sdk
         /// <see cref="CommandNotAllowedException"/>, <see cref="InvalidVersioningTransitionException"/>,
         /// <see cref="NoSuchVersionException"/>, <see cref="MethodNotAllowedException"/>,
         /// <see cref="PreconditionFailedException"/>, <see cref="StorageUnavailableException"/>,
-        /// <see cref="PolicyUnsatisfiableException"/>, <see cref="CloneFailedException"/>, or this base type for the rest.
+        /// <see cref="PolicyUnsatisfiableException"/>, <see cref="CloneFailedException"/>, <see cref="InvalidKeyException"/>,
+        /// <see cref="AlreadyExistsException"/>, <see cref="NotADirectoryException"/>, <see cref="IsADirectoryException"/>,
+        /// <see cref="NotAFileException"/>, <see cref="RenameCycleException"/>, <see cref="NameCaseConflictException"/>,
+        /// <see cref="LockConflictException"/>, <see cref="ShareModeConflictException"/>, <see cref="TooManyLinksException"/>,
+        /// <see cref="StaleObjectException"/>, <see cref="WriteBufferFullException"/>, or this base type for the rest.
         /// </summary>
         /// <param name="errorType">Error classification.</param>
         /// <param name="statusCode">HTTP status code.</param>
@@ -76,6 +80,18 @@ namespace PepperX.Sdk
                 case ApiErrorEnum.StorageUnavailable: return new StorageUnavailableException(statusCode, message, body);
                 case ApiErrorEnum.PolicyUnsatisfiable: return new PolicyUnsatisfiableException(statusCode, message, body);
                 case ApiErrorEnum.CloneFailed: return new CloneFailedException(statusCode, message, body);
+                case ApiErrorEnum.InvalidKey: return new InvalidKeyException(statusCode, message, body);
+                case ApiErrorEnum.AlreadyExists: return new AlreadyExistsException(statusCode, message, body);
+                case ApiErrorEnum.NotADirectory: return new NotADirectoryException(statusCode, message, body);
+                case ApiErrorEnum.IsADirectory: return new IsADirectoryException(statusCode, message, body);
+                case ApiErrorEnum.NotAFile: return new NotAFileException(statusCode, message, body);
+                case ApiErrorEnum.RenameCycle: return new RenameCycleException(statusCode, message, body);
+                case ApiErrorEnum.NameCaseConflict: return new NameCaseConflictException(statusCode, message, body);
+                case ApiErrorEnum.LockConflict: return new LockConflictException(statusCode, message, body);
+                case ApiErrorEnum.ShareModeConflict: return new ShareModeConflictException(statusCode, message, body);
+                case ApiErrorEnum.TooManyLinks: return new TooManyLinksException(statusCode, message, body);
+                case ApiErrorEnum.StaleObject: return new StaleObjectException(statusCode, message, body);
+                case ApiErrorEnum.WriteBufferFull: return new WriteBufferFullException(statusCode, message, body);
                 default: return new PepperXException(errorType, statusCode, message, body);
             }
         }

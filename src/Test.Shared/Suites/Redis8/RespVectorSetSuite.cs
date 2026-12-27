@@ -37,8 +37,8 @@ namespace Test.Shared.Suites.Redis8
             RedisScript keyspace = Redis8ParityKit.Keyspace("T-VEC-63 keyspace",
                 new string[] { "VADD {k} VALUES 2 1 0 a NOQUANT SETATTR '{\"n\":1}'", "VADD {k} VALUES 2 0 1 b NOQUANT" },
                 new string[] { "VCARD {k}", "VDIM {k}", "VEMB {k} a", "VGETATTR {k} a", "VISMEMBER {k} b", "VSIM {k} VALUES 2 1 0 WITHSCORES TRUTH", "VRANGE {k} - +" },
-                new string[] { "VADD {k} VALUES 2 1 1 c NOQUANT", "VSETATTR {k} b '{\"n\":2}'", "VREM {k} c" });
-            cases.Add(Redis8ParityKit.KeyspaceCase(Suite, "T-VEC-63", "TYPE, OBJECT, MEMORY USAGE, COPY refused, RENAME, DEL, expiry, WRONGTYPE, and SCAN TYPE vectorset", keyspace, "vectorset"));
+                new string[] { "VADD {k} VALUES 2 1 1 c NOQUANT", "VSETATTR {k} b '{\"n\":2}'", "VREM {k} c" }, redisCopies: false);
+            cases.Add(Redis8ParityKit.KeyspaceCase(Suite, "T-VEC-63", "TYPE, OBJECT, MEMORY USAGE, COPY where Redis refuses it, RENAME, DEL, expiry, WRONGTYPE, and SCAN TYPE vectorset", keyspace, "vectorset"));
 
             cases.Add(Redis8ParityKit.Scripts(Suite, "T-VEC-64", "COMMAND INFO and DOCS, COMMAND LIST, and arity errors (upper-case names) for every V command",
                 new RedisScript[] { Redis8ParityKit.CommandTable("T-VEC-64", "vectorset", DataTypeFamilyEnum.VectorSet) }));

@@ -3,6 +3,9 @@
  */
 
 import type { AnalyticsSettings, AnalyticsSettingsUpdate } from './analytics.js';
+import type { FilesSettings, FilesSettingsUpdate } from './files-settings.js';
+import type { NfsSettings, NfsSettingsUpdate } from './nfs-settings.js';
+import type { SmbSettings, SmbSettingsUpdate } from './smb-settings.js';
 import type { JsonData, ValueType } from './values.js';
 
 /** Machine-readable error classification returned by the server. */
@@ -40,7 +43,32 @@ export type ApiError =
   /** Writers did not pause within `Snapshots.MaxCaptureStallMs` (503, with `Retry-After`); retry. */
   | 'CaptureTimeout'
   /** An older node in the cluster refuses the operation (409); upgrade every node first. */
-  | 'ClusterUpgradeRequired';
+  | 'ClusterUpgradeRequired'
+  /** The key cannot be a file path (400); thrown as `InvalidKeyError`, whose `key`, `reason`, and `part` come from the
+   * error's `Context`. */
+  | 'InvalidKey'
+  /** The name already exists in its folder (409); choose another name, or rename with `replace`. */
+  | 'AlreadyExists'
+  /** A path goes through a file as if it were a folder (409). */
+  | 'NotADirectory'
+  /** The path is a folder where a file was expected (409). */
+  | 'IsADirectory'
+  /** The path is a structured value or a link where a file was expected (409). */
+  | 'NotAFile'
+  /** A folder cannot move into itself or one of its descendants (409). */
+  | 'RenameCycle'
+  /** A case-insensitive container already holds a name that differs only in case (409). */
+  | 'NameCaseConflict'
+  /** A file client holds a conflicting byte-range lock (409); thrown as `LockConflictError` with `holder`. */
+  | 'LockConflict'
+  /** A file client holds the name open and does not allow the access (409). */
+  | 'ShareModeConflict'
+  /** The file already has `Files.MaxLinkCount` names (409). */
+  | 'TooManyLinks'
+  /** The object ID no longer names anything (404); resolve the path again. */
+  | 'StaleObject'
+  /** The controller's write-back buffer is full (503, with `Retry-After`); thrown as `WriteBufferFullError`. */
+  | 'WriteBufferFull';
 
 /** The node's mode: `Durable` (PostgreSQL and extent files) or `Memory` (in memory, not persisted). */
 export type ServerMode = 'Durable' | 'Memory';
@@ -403,6 +431,55 @@ export interface ObjectMetadata {
   checksumType: ChecksumType | null;
   /** Number of parts of an S3 multipart object, or null for anything else. */
   partCount: number | null;
+  /** The object's file attributes, or null for a structured value, a delete marker, or a server that does not report them. */
+  fileAttributes: FileAttributes | null;
+}
+
+/**
+ * An object's file attributes: identity, permission bits, owner, group, timestamps, change counter, and Windows
+ * attributes. They belong to the object, not to one version.
+ */
+export interface FileAttributes {
+  /** Object ID. */
+  objectId: number;
+  /** What the object is: `File` for every object today. */
+  kind: string;
+  /** Permission bits as four octal digits, for example `0644`. */
+  mode: string;
+  /** Owner, 0 to 4294967294. */
+  uid: number;
+  /** Group, 0 to 4294967294. */
+  gid: number;
+  /** Hard link count. */
+  linkCount: number;
+  /** Last access time. */
+  accessedUtc: Date | null;
+  /** Last content change time. */
+  modifiedUtc: Date | null;
+  /** Last attribute or content change time. */
+  changedUtc: Date | null;
+  /** Creation time of the object, kept across overwrites. */
+  birthUtc: Date | null;
+  /** The object's change counter, which every change raises. */
+  changeCounter: number;
+  /** Windows attributes by name: `ReadOnly`, `Hidden`, `System`, `Archive`, `Temporary`, `Offline`, `NotContentIndexed`. */
+  dosAttributes: string[];
+}
+
+/** File attributes to change. A field left out keeps its value; the other attributes are read-only. */
+export interface FileAttributesUpdate {
+  /** Permission bits in octal, for example `0640`. */
+  mode?: string;
+  /** Owner, 0 to 4294967294. */
+  uid?: number;
+  /** Group, 0 to 4294967294. */
+  gid?: number;
+  /** Last access time (a `Date` or an ISO 8601 string). */
+  accessedUtc?: Date | string;
+  /** Last content change time (a `Date` or an ISO 8601 string). */
+  modifiedUtc?: Date | string;
+  /** Windows attributes by name; an empty array clears them. */
+  dosAttributes?: string[];
 }
 
 /** The result of writing (creating or replacing) an object. */
@@ -437,6 +514,8 @@ export interface ObjectWriteResult {
   md5: string | null;
   /** The version the write created, or `"null"` for a null version (an unversioned or suspended container). */
   versionId: string;
+  /** The object's file attributes after the write, or null for a structured value or an older server. */
+  fileAttributes: FileAttributes | null;
 }
 
 /** An object's payload plus the identifying headers the server returned. */
@@ -462,10 +541,16 @@ export interface ObjectReadResult {
   /** Version ID of the version read, from `x-pepperx-version-id`, or null when not reported. */
   versionId: string | null;
   /**
-   * The object's ETag, quoted, as REST sends it (the value S3 reports: the content MD5 of a string, or of a structured
-   * value's rendered envelope), or null when not reported (WebSocket reads).
+   * The object's ETag, quoted (the value S3 reports: the content MD5 of a string written whole, the multipart ETag, the
+   * change-counter tag of content written in place, or the MD5 of a structured value's rendered envelope). REST reads
+   * send it as a header; WebSocket reads of a string return it in the result, and the client quotes it.
    */
   etag?: string | null;
+  /**
+   * The string's file attributes (object ID, mode, owner, group, link count, times, change counter), as a WebSocket read
+   * returns them; null for a structured value and absent on REST reads (read them with `readObjectMetadata`).
+   */
+  fileAttributes?: FileAttributes | null;
   /** The time of the object's last write, from REST's `Last-Modified` (whole seconds), or null when not reported. */
   lastModifiedUtc?: Date | null;
   /**
@@ -538,6 +623,10 @@ export interface UpdateMetadataOptions {
   clearObject?: boolean;
   /** Update this version instead of the current one; a noncurrent version takes labels and tags only. */
   versionId?: string;
+  /**
+   * File attributes to change, in place: the ETag and version ID stay the same. Not allowed with `versionId`.
+   */
+  fileAttributes?: FileAttributesUpdate;
 }
 
 /** A page of enumeration results. */
@@ -962,6 +1051,9 @@ export interface ObjectExpiryResult {
  * - `CloneCreated`: A clone was created and started copying.
  * - `CloneReady`: A clone finished copying; `sizeBytes` is the bytes copied.
  * - `CloneFailed`: A clone's copy failed, leaving a partial container to delete; `sizeBytes` is the bytes copied.
+ * - `Renamed`: A name moved to another path in its container (a file, link, structured value, or a folder with
+ *   everything under it). `key` is the new key and `previousKey` the old one; a folder's keys end in `/`. One event for
+ *   a folder, not one for each name under it. A rename that replaced a target also publishes `Deleted` for the target.
  *
  * An event type this SDK does not know arrives as its string, never dropped.
  */
@@ -978,6 +1070,7 @@ export type ObjectEventType =
   | 'CloneCreated'
   | 'CloneReady'
   | 'CloneFailed'
+  | 'Renamed'
   | (string & {});
 
 /** A change to an object, delivered to WebSocket subscribers. */
@@ -996,6 +1089,8 @@ export interface ObjectEvent {
   keyBytes: Uint8Array | null;
   /** Backing extent identifier, when applicable. */
   extentId: string | null;
+  /** The object's ID, which the filesystem API uses and which stays the same when the object is renamed. Null when it is not known. */
+  objectId: number | null;
   /** Payload size in bytes, when applicable. */
   sizeBytes: number | null;
   /** Absolute UTC expiry after the change, or null when the object never expires. */
@@ -1010,13 +1105,21 @@ export interface ObjectEvent {
   command: string | null;
   /** Value version after the change, when reported. */
   version: number | null;
-  /** Extra detail, or null: `Evicted` for a Memory-mode eviction, or the snapshot's name on a snapshot or clone event. */
+  /** Extra detail, or null: `Evicted` for a Memory-mode eviction, `FolderKept` when a folder that existed only through its files
+   * got a key of its own, or the snapshot's name on a snapshot or clone event. */
   reason: string | null;
   /**
    * The snapshot identifier (`snp_...`) on a snapshot or clone event, otherwise null. On a clone event it is the
    * snapshot copied. `key` also holds it, for older clients.
    */
   snapshotId: string | null;
+  /**
+   * On a `Renamed` event, the key the name had before the rename (a folder's ends in `/`), or null when it is not valid
+   * UTF-8 (its bytes are then in `previousKeyBytes`). Null on every other event.
+   */
+  previousKey: string | null;
+  /** The previous key's bytes on a `Renamed` event: from `PreviousKeyBase64` for a non-text key, otherwise the UTF-8 of `previousKey`. */
+  previousKeyBytes: Uint8Array | null;
 }
 
 /** Selects which events a subscription receives. Every field is optional; omitted fields match all. */
@@ -1074,10 +1177,14 @@ export interface ProtocolSettings {
   name: string;
   /** Whether the listener is enabled. */
   enabled: boolean;
+  /** Whether the controller started with the listener; it differs from `enabled` until a restart. Absent from a server that does not report it. */
+  running?: boolean;
   /** Hostname the listener binds to. */
   hostname: string;
   /** Port the listener binds to. */
   port: number;
+  /** Port clients connect to, for example a container's published port. Absent from a server that does not report it. */
+  publicPort?: number;
   /** URL scheme, for example `http` or `redis`. */
   scheme: string;
 }
@@ -1254,6 +1361,12 @@ export interface ServerSettings {
   distributed: DistributedStorageSettings;
   /** Analytics recording, retention, bounds, and privacy (the `Analytics` block). */
   analytics: AnalyticsSettings;
+  /** The SMB listener (the `Smb` block), without the account key. Its protocol entry is `SMB` with scheme `smb`. */
+  smb: SmbSettings;
+  /** The NFS listeners (the `Nfs` block), without the file handle secret. */
+  nfs: NfsSettings;
+  /** How file content, folders, and locks are kept (the `Files` block). */
+  files: FilesSettings;
   /** After an update, settings that took effect at once. Empty on a read. */
   appliedLive: string[];
   /** After an update, settings that apply at the next start. Empty on a read. */
@@ -1329,7 +1442,7 @@ export interface ClusterSettings {
  * A partial settings update for `PUT /v1.0/admin/settings`. Only the fields that are set are sent;
  * out-of-range values are refused with 400 naming the field.
  */
-export interface SettingsUpdateRequest extends AnalyticsSettingsUpdate {
+export interface SettingsUpdateRequest extends AnalyticsSettingsUpdate, FilesSettingsUpdate, NfsSettingsUpdate, SmbSettingsUpdate {
   logMinimumSeverity?: string;
   verifyChecksumOnRead?: boolean;
   deleteCoordinationMode?: 'Cluster' | 'Local';
@@ -1833,4 +1946,185 @@ export interface SnapshotScheduleRequest {
   enabled?: boolean;
   /** Refuse (409) when a schedule of this name exists, instead of replacing it. Default false. */
   createOnly?: boolean;
+}
+
+// --------------------------------------------------------------- key renames
+
+/**
+ * Why the 0.7.0 migration renamed a key. The rule reported is the first that applied.
+ *
+ * - `EmptySegment`: An empty part between two slashes became `_`.
+ * - `LeadingSlash`: A leading `/` became `_/`.
+ * - `DotSegment`: A `.` or `..` part became `%2E` or `%2E%2E`.
+ * - `NulByte`: A NUL byte became `%00`.
+ * - `LongComponent`: A part over 255 bytes was cut and given a hash of the whole part.
+ * - `FileDirectoryClash`: A key that other keys use as a folder became `name.file`.
+ * - `TargetTaken`: The renamed key already existed, so `~` and the first 8 hex digits of the old key's SHA-256 went
+ *   before the extension.
+ */
+export type KeyRenameRule =
+  | 'EmptySegment'
+  | 'LeadingSlash'
+  | 'DotSegment'
+  | 'NulByte'
+  | 'LongComponent'
+  | 'FileDirectoryClash'
+  | 'TargetTaken';
+
+/**
+ * Why a key cannot be a file path, as `InvalidKeyError.reason` reports it.
+ *
+ * - `EmptyPart`: The key is empty, or has an empty part between two slashes.
+ * - `LeadingSlash`: The key starts with a slash.
+ * - `DotPart`: A part is `.` or `..`.
+ * - `NulByte`: The key contains a NUL byte.
+ * - `LongPart`: A part is longer than 255 bytes.
+ * - `ParentIsFile`: A folder of the key is a file.
+ * - `IsFolder`: The key names a folder, so it cannot also be a file.
+ * - `IsFile`: The key ending in `/` names a file, so it cannot also be a folder.
+ * - `IsLink`: The key names a symbolic link, which object protocols do not write through.
+ * - `FolderContent`: A key ending in `/` is a folder and cannot hold content.
+ */
+export type InvalidKeyReason =
+  | 'EmptyPart'
+  | 'LeadingSlash'
+  | 'DotPart'
+  | 'NulByte'
+  | 'LongPart'
+  | 'ParentIsFile'
+  | 'IsFolder'
+  | 'IsFile'
+  | 'IsLink'
+  | 'FolderContent';
+
+/** A key the 0.7.0 migration renamed because it could not be a file path. */
+export interface KeyRename {
+  /** Identifier, prefixed `kre_`. */
+  id: string;
+  /** Container identifier. */
+  containerId: string;
+  /** Container name, or empty when the container is gone. */
+  containerName: string;
+  /** The object the key named, or null when it was not known. */
+  objectId: number | null;
+  /** The old key as text, or null when it is not valid UTF-8 or holds a NUL byte; see {@link oldKeyBase64}. */
+  oldKey: string | null;
+  /** The old key's bytes in base64, set when {@link oldKey} is null. */
+  oldKeyBase64: string | null;
+  /** The key the object has now. */
+  newKey: string;
+  /** The rule that renamed it. */
+  rule: KeyRenameRule;
+  /** When the migration renamed it, UTC. */
+  renamedUtc: Date;
+}
+
+/**
+ * Which key renames to list, ordered by container then old key. Absent filters match everything; `createdAfterUtc` and
+ * `createdBeforeUtc` filter on the time of the rename.
+ */
+export interface KeyRenameQuery extends EnumerationQuery {
+  /** Container name. */
+  container?: string;
+  /** Rule that renamed the key. */
+  rule?: KeyRenameRule;
+}
+
+/**
+ * Which client users an NFS export maps to the anonymous user (`anonymousUid`, `anonymousGid`).
+ *
+ * - `None`: No user is mapped: root on a client acts as root in the export. The node warns when an export is saved
+ *   this way.
+ * - `Root`: Root (user 0) is mapped to the anonymous user; other users keep their IDs. The default.
+ * - `All`: Every user is mapped to the anonymous user.
+ */
+export type NfsSquash = 'None' | 'Root' | 'All';
+
+/** An NFS export: a folder of a container that NFS clients in the given networks mount as `host:/{name}`. */
+export interface NfsExport {
+  /** Identifier, prefixed `nfx_`. */
+  id: string;
+  /** Export name, unique on the controller ignoring case. Clients mount `host:/{name}`. */
+  name: string;
+  /** Name of the container the export belongs to. */
+  containerName: string;
+  /** Identifier of the container the export belongs to. */
+  containerId: string;
+  /**
+   * The exported folder's current path in the container, empty for the container root. Read-only: the export holds
+   * {@link objectId}, so it follows a later rename of the folder.
+   */
+  path: string;
+  /** Object ID of the exported folder, 0 for the container root. */
+  objectId: number;
+  /** CIDR ranges, IPv4 or IPv6, whose clients may mount the export. */
+  clientNetworks: string[];
+  /** When true, clients can read but not change anything. */
+  readOnly: boolean;
+  /** Which client users map to the anonymous user. */
+  squash: NfsSquash;
+  /** User ID that squashed users act as, 0 to 4294967294. */
+  anonymousUid: number;
+  /** Group ID that squashed users act as, 0 to 4294967294. */
+  anonymousGid: number;
+  /** When true, clients must mount over TLS. */
+  requireTls: boolean;
+  /** Address of the last client that mounted the export, or null when none has. Read-only. */
+  lastClientAddress: string | null;
+  /** When the last client mounted the export, or null when none has. Read-only. */
+  lastClientUtc: Date | null;
+  /** When the export was created. */
+  createdUtc: Date;
+  /** When the export last changed. */
+  lastUpdateUtc: Date;
+  /**
+   * Warnings about the saved export, for example that NFS is off on the controller, that any address can mount it, or
+   * that root is not squashed. Set only on the answers to create and update; null otherwise.
+   */
+  warnings: string[] | null;
+}
+
+/**
+ * An NFS export to create, or the whole new state of one to replace. Update is a full replace: a field left out is
+ * saved as its default, so start from {@link nfsExportToRequest} to change only some.
+ */
+export interface NfsExportRequest {
+  /**
+   * Export name. 1 to 64 of letters, digits, `.`, `_`, and `-`, with a single `/` between parts and none at either
+   * end. Unique on the controller ignoring case (409 Conflict).
+   */
+  name: string;
+  /** Name of the container to export; must exist (404 NotFound). */
+  containerName: string;
+  /** A folder in the container. Default `''`: the container root. Missing: 404 NotFound; a file: 409 NotADirectory. */
+  path?: string;
+  /**
+   * 1 to 64 CIDR ranges, IPv4 or IPv6; a bare address means /32 or /128. Empty or invalid: 400 BadRequest with
+   * `Context.Field`. `0.0.0.0/0` or `::/0` adds a warning.
+   */
+  clientNetworks: string[];
+  /** Default false. */
+  readOnly?: boolean;
+  /** Default `Root`; `None` adds a warning. */
+  squash?: NfsSquash;
+  /** 0 to 4294967294, default 65534. */
+  anonymousUid?: number;
+  /** 0 to 4294967294, default 65534. */
+  anonymousGid?: number;
+  /** Default false. True while the controller has no `Nfs.Tls` certificate is 409 Conflict. */
+  requireTls?: boolean;
+}
+
+/** Which NFS exports to list, ordered by name. Absent filters match everything. */
+export interface NfsExportQuery {
+  /** Maximum results per page, 1 to 1000. Default 100. */
+  maxResults?: number;
+  /** Records to skip. Mutually exclusive with `continuationToken`. */
+  skip?: number;
+  /** Continuation token from a previous page. */
+  continuationToken?: string | null;
+  /** Keep only exports of this container (by name). */
+  containerName?: string;
+  /** Keep only exports whose name starts with this prefix. */
+  prefix?: string;
 }

@@ -92,6 +92,13 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
                 AuthorizationDecision system = await Surface.AuthorizeAsync(context, scope, null, token).ConfigureAwait(false);
                 if (!system.IsPermitted) return Answer(state, Surface.Denied(state, context, scope, system), null);
                 state.AcceptedAudit = StorageChanges.NodeRecord(context, scope.RequestType, WebsocketEnvelope.StringOf(request.Key));
+                if (FileHoldAudit.IsRelease(scope.RequestType))
+                {
+                    JsonObject? release = request.BodyObject();
+                    if (release == null) return BadRequest("Body must be an object with an Id or a ClientId.");
+                    state.AcceptedAudit = FileHoldAudit.Record(context, release);
+                }
+
                 return WebsocketDispatch.Send(WebsocketEnvelope.Canonical(request, request.Container), Pending(request, state, RestRewriteModeEnum.None));
             }
 
@@ -211,6 +218,12 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             else
             {
                 scopes.Add(scope);
+
+                // FP6: a rename that replaces its target also removes that target, so it needs Object:Delete too.
+                if (String.Equals(request.Operation, "FileRename", StringComparison.Ordinal) && request.Body is JsonObject rename && RestPayload.GetBool(rename, "Replace"))
+                {
+                    scopes.Add(OperationScopeMap.FileRenameReplace);
+                }
             }
 
             OperationScope? script = scripting == null ? null : RestScripts.ScopeOf(scopes);

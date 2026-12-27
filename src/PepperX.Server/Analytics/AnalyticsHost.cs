@@ -10,6 +10,7 @@ namespace PepperX.Server.Analytics
     using PepperX.Core.Analytics;
     using PepperX.Core.DataTypes;
     using PepperX.Core.Enums;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
     using PepperX.Server.Api;
@@ -26,6 +27,11 @@ namespace PepperX.Server.Analytics
     public sealed class AnalyticsHost : IDisposable
     {
         #region Public-Members
+
+        /// <summary>
+        /// Registry that shows this service's loops, or null. Set it before the service starts.
+        /// </summary>
+        public LivenessRegistry? Liveness { get; set; } = null;
 
         /// <summary>
         /// Recorder.
@@ -131,6 +137,7 @@ namespace PepperX.Server.Analytics
         /// <returns>Task.</returns>
         public async Task StartAsync(CancellationToken token)
         {
+            Flush.Liveness = Liveness;
             await Flush.StartAsync(_Durable, token).ConfigureAwait(false);
             _SamplerCts = new CancellationTokenSource();
             _SamplerLoop = Task.Run(() => SamplerLoopAsync(_SamplerCts.Token));
@@ -565,12 +572,14 @@ namespace PepperX.Server.Analytics
             {
                 return;
             }
+            using LivenessHandle? live = Liveness?.Register("analytics.sampler", "Samples the gauges that the analytics keep.", TimeSpan.FromSeconds(Math.Max(10, _Settings.SampleIntervalSeconds)));
             while (!token.IsCancellationRequested)
             {
                 try
                 {
                     await SampleNowAsync(token).ConfigureAwait(false);
                     if (_Durable) Interlocked.Exchange(ref _LastStoredBytes, await Store.SizeBytesAsync(token).ConfigureAwait(false));
+                    live?.Tick();
                 }
                 catch (OperationCanceledException)
                 {
@@ -578,11 +587,13 @@ namespace PepperX.Server.Analytics
                 }
                 catch (Exception ex)
                 {
+                    live?.Fail(ex.Message);
                     _Logging?.Warn(_Header + "gauge sample failed: " + ex.Message);
                 }
                 try
                 {
                     int interval = Math.Max(10, _Settings.SampleIntervalSeconds);
+                    if (live != null) live.ExpectedInterval = TimeSpan.FromSeconds(interval);
                     DateTime now = DateTime.UtcNow;
                     long intervalTicks = interval * TimeSpan.TicksPerSecond;
                     DateTime next = new DateTime(now.Ticks - (now.Ticks % intervalTicks) + intervalTicks, DateTimeKind.Utc);

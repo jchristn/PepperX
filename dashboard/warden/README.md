@@ -23,13 +23,30 @@ The app is static and talks to Warden from the browser: the management API (defa
 the data plane (default `http://127.0.0.1:8000`). Both come from `config.json` in the web root, which the container
 writes at start (`docker/warden/dashboard/`); `public/config.json` serves the dev server. `s3Url` (default
 `http://127.0.0.1:8001`, `WARDEN_S3_URL` in the container) is Warden's S3 port as clients reach it, used only for the
-snippets on Data > Connect.
+snippets on Data > Connect. `nfsPort` and `smbPort` (`WARDEN_NFS_PUBLIC_PORT` and `WARDEN_SMB_PUBLIC_PORT`) are the ports clients reach
+NFS and SMB on, for Data > Connect and Data > Shares; without them the pages show the listeners' own.
 
 S3 through Warden (S22): Data > Connect lists the active tenant's S3 endpoints (path-style, and virtual-hosted for the
 tenant's `s3BaseDomain` and the shared base domains) with AWS CLI, boto3, JavaScript v3, and AWSSDK.S3 snippets,
 presigned URLs, and presigned POSTs; the same dialog opens from "S3 connection" on a tenant or a credential. System >
 Settings has an S3 card for `dataPlane.s3Protocol`. `src/warden/s3.js` holds the snippets, endpoints, and the S3
 request types and status codes the Audit and Request history filters offer.
+
+NFS through Warden (FP9): Access > File protocols turns NFS on for the active tenant, sets mutual TLS and Kerberos each
+to off, allowed, or required (a method the system does not allow is disabled, and AUTH_SYS alone is never accepted),
+chooses the weakest Kerberos flavor, and manages Kerberos realms with their keytabs and principal mappings. "Client
+certificates" on a credential registers the certificates NFS clients present over mutual TLS (never a private key).
+Users and credentials show and take POSIX user and group IDs. Data > Connect has an NFS card with mount commands for
+both methods, and System > Settings explains the `files` and `dataPlane.nfs` sections. `src/warden/fileProtocols.js`
+holds the rules, the keytab reading, and the mount commands.
+
+SMB through Warden (FP10): the same page turns SMB on, with access keys, SMB passwords, or both, and an encryption policy
+for SMB 3. "SMB password" on a user sets or removes the password SMB clients use with the user's ID; it is never shown.
+Data > Connect has an SMB card with commands for Windows, macOS, Linux, and smbclient, for the methods the tenant allows.
+
+Open files and locks (FP16.6): Activity > Open files and locks lists what NFS and SMB clients hold in the active tenant's
+containers, for tenant administrators, and releases what a client that is gone still holds. The list and the dialog are
+the node dashboard's (`src/components/files/FileHolds.jsx`, see `PARITY.md`), over Warden's management API.
 
 Storage (ST18, ST24): system administrators get Cluster (controllers and storage nodes) and Storage (overview, volumes,
 policies, jobs, rebalance), the PepperX pages through Warden's data plane. Storage > Policies also publishes a protection

@@ -13,6 +13,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.DataTypes.Envelopes;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
@@ -28,6 +29,21 @@ namespace PepperX.Core.Services
     /// </summary>
     public sealed class ObjectReadService
     {
+        #region Internal-Members
+
+        /// <summary>
+        /// The content abstraction this service reads through (FP1.3).
+        /// </summary>
+        internal ContentResolver Content
+        {
+            get
+            {
+                return _Content;
+            }
+        }
+
+        #endregion
+
         #region Private-Members
 
         private const int _ReadRaceRetryCount = 5;
@@ -41,6 +57,7 @@ namespace PepperX.Core.Services
         private readonly ContainerCacheManager _Cache;
         private readonly string _NodeId;
         private readonly LoggingModule? _Logging;
+        private readonly ContentResolver _Content;
         private readonly ConcurrentDictionary<string, byte> _Md5Backfills = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
 
         #endregion
@@ -63,6 +80,7 @@ namespace PepperX.Core.Services
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             _Db = db ?? throw new ArgumentNullException(nameof(db));
             _Storage = storage ?? throw new ArgumentNullException(nameof(storage));
+            _Content = new ContentResolver(db, storage);
             _StorageSettings = settings.Storage;
             _Cluster = settings.Cluster;
             _LocalLocks = localLocks ?? throw new ArgumentNullException(nameof(localLocks));
@@ -266,12 +284,11 @@ namespace PepperX.Core.Services
                     if (version == null) return null;
                     ObjectMetadata described = ToMetadata(version, container.Name);
                     described.IsLatest = version.IsLatest;
-                    if (version.HasMetadataObject && !version.IsDeleteMarker && !String.IsNullOrEmpty(version.StorageLocation))
+                    if (version.HasMetadataObject && !version.IsDeleteMarker)
                     {
                         try
                         {
-                            ExtentHeader header = await _Storage.For(version).ReadHeaderAsync(version.StorageLocation, token).ConfigureAwait(false);
-                            described.Object = header.Object;
+                            described.Object = await MetadataObjectCodec.ReadAsync(_Storage.For(version), version, token).ConfigureAwait(false);
                         }
                         catch (ExtentCorruptException)
                         {
@@ -428,6 +445,10 @@ namespace PepperX.Core.Services
                     // not the cached copy, is authoritative for it.
                     ObjectMetadata hit = CloneMetadata(entry.Metadata);
                     hit.ExpiresUtc = extent.ExpiresUtc;
+                    // So can the file attributes (FP1.6).
+                    hit.ObjectId = extent.ObjectId;
+                    hit.Posix = PosixAttributes.CloneOrNull(extent.Posix);
+                    hit.FileAttributes = PepperX.Core.Models.FileAttributes.From(extent);
                     return hit;
                 }
                 cache?.Remove(key);
@@ -441,8 +462,7 @@ namespace PepperX.Core.Services
             {
                 try
                 {
-                    ExtentHeader header = await _Storage.For(extent).ReadHeaderAsync(extent.StorageLocation, token).ConfigureAwait(false);
-                    metadata.Object = header.Object;
+                    metadata.Object = await MetadataObjectCodec.ReadAsync(_Storage.For(extent), extent, token).ConfigureAwait(false);
                 }
                 catch (ExtentCorruptException)
                 {
@@ -493,6 +513,7 @@ namespace PepperX.Core.Services
                 cache.Remove(key);
                 return null;
             }
+            await RequireShareAsync(active, token).ConfigureAwait(false);
 
             // Structured values (M8-10) bypass the cache: they change in place under the same extent id, so the
             // id-based coherence check below cannot tell a stale copy from a current one.
@@ -655,7 +676,10 @@ namespace PepperX.Core.Services
                 IsLatest = source.IsLatest,
                 VersionSequence = source.VersionSequence,
                 NoncurrentSinceUtc = source.NoncurrentSinceUtc,
-                Attributes = ObjectAttributes.CloneOrNull(source.Attributes)
+                Attributes = ObjectAttributes.CloneOrNull(source.Attributes),
+                ObjectId = source.ObjectId,
+                Posix = PosixAttributes.CloneOrNull(source.Posix),
+                FileAttributes = source.FileAttributes
             };
         }
 
@@ -698,7 +722,7 @@ namespace PepperX.Core.Services
                     try
                     {
                         ExtentPayloadStream payload = await OpenPayloadAsync(acquisition.Extent, offset, count, token).ConfigureAwait(false);
-                        TakeHeaderAttributes(acquisition.Extent, payload);
+                        await TakeAttributesAsync(acquisition.Extent, payload, token).ConfigureAwait(false);
                         int renewMs = Math.Max(1, _Cluster.ReadLeaseTtlSeconds / 2) * 1000;
                         Timer timer = new Timer(_ => RenewSafe(leaseId), null, renewMs, renewMs);
                         return new ObjectReadHandle(acquisition.Extent, payload, async () =>
@@ -720,6 +744,13 @@ namespace PepperX.Core.Services
             }
         }
 
+        // FP6.8: a file that an NFS or SMB client has open without sharing reads. The row that was read says whether there may be one.
+        private Task RequireShareAsync(Extent extent, CancellationToken token)
+        {
+            string? client = extent.ShareDenied == 0 ? null : PepperX.Core.FileState.ShareModeScope.Client;
+            return client == null ? Task.CompletedTask : _Db.Extents.RequireShareAsync(extent, FileShareAccessEnum.Read, client, token);
+        }
+
         private async Task<ObjectReadHandle?> ReadClusterAsync(string containerId, string key, long? offset, long? count, CancellationToken token)
         {
             if (_Cluster.LeaseFreeReadMaxBytes > 0)
@@ -729,10 +760,11 @@ namespace PepperX.Core.Services
                 // and ReadUncachedAsync looks the key up again (the same recovery as a replace race).
                 Extent? row = await _Db.Extents.ReadActiveRowAsync(containerId, key, token).ConfigureAwait(false);
                 if (row == null) return null;
+                await RequireShareAsync(row, token).ConfigureAwait(false);
                 if (FitsWithoutLease(row, offset, count))
                 {
                     ExtentPayloadStream buffered = await OpenBufferedAsync(row, offset, count, token).ConfigureAwait(false);
-                    TakeHeaderAttributes(row, buffered);
+                    await TakeAttributesAsync(row, buffered, token).ConfigureAwait(false);
                     PepperXTelemetry.ObjectReadLease(false);
                     return new ObjectReadHandle(row, buffered, static () => ValueTask.CompletedTask);
                 }
@@ -754,8 +786,9 @@ namespace PepperX.Core.Services
 
             try
             {
+                await RequireShareAsync(extent, token).ConfigureAwait(false);
                 ExtentPayloadStream payload = await OpenPayloadAsync(extent, offset, count, token).ConfigureAwait(false);
-                TakeHeaderAttributes(extent, payload);
+                await TakeAttributesAsync(extent, payload, token).ConfigureAwait(false);
 
                 int renewMs = Math.Max(1, _Cluster.ReadLeaseTtlSeconds / 2) * 1000;
                 Timer timer = new Timer(_ => RenewSafe(leaseId), null, renewMs, renewMs);
@@ -786,6 +819,7 @@ namespace PepperX.Core.Services
                     _LocalLocks.ExitRead(lockKey);
                     return null;
                 }
+                await RequireShareAsync(extent, token).ConfigureAwait(false);
 
                 ExtentPayloadStream payload = await OpenPayloadAsync(extent, offset, count, token).ConfigureAwait(false);
                 return new ObjectReadHandle(extent, payload, () =>
@@ -872,21 +906,47 @@ namespace PepperX.Core.Services
                 return Task.FromResult(ExtentPayloadStream.FromMemory(Array.Empty<byte>(), header));
             }
 
-            if (offset.HasValue)
+            // FP1.3: one extent (the fast path, as before), inline bytes, or a piece list. A range that starts past the end
+            // reads nothing; the protocol answers 416 from the object's size.
+            if (extent.ContentForm == ContentFormEnum.Extent)
             {
-                // A range that starts past the end reads nothing; the protocol answers 416 from the object's size.
-                long start = Math.Min(offset.Value, extent.SizeBytes);
-                long length = Math.Min(count ?? Int64.MaxValue, extent.SizeBytes - start);
-                return _Storage.For(extent).OpenReadRangeAsync(extent.StorageLocation, start, length, token);
+                if (offset.HasValue)
+                {
+                    long start = Math.Min(offset.Value, extent.SizeBytes);
+                    long length = Math.Min(count ?? Int64.MaxValue, extent.SizeBytes - start);
+                    return _Storage.For(extent).OpenReadRangeAsync(extent.StorageLocation, start, length, token);
+                }
+                return _Storage.For(extent).OpenReadAsync(extent.StorageLocation, _StorageSettings.VerifyChecksumOnRead, token);
             }
 
-            return _Storage.For(extent).OpenReadAsync(extent.StorageLocation, _StorageSettings.VerifyChecksumOnRead, token);
+            return _Content.OpenAsync(extent, offset, count, _StorageSettings.VerifyChecksumOnRead, token);
         }
 
         /// <summary>
         /// A leased row carries no labels, tags, or user metadata (the lease query does not join them); a string's file
         /// header has its complete attributes (S06), written with the same bytes, so the handle's extent takes those.
         /// </summary>
+        private async Task TakeAttributesAsync(Extent extent, ExtentPayloadStream payload, CancellationToken token)
+        {
+            if (extent.ValueType != ValueTypeEnum.String) return;
+            if (extent.ContentForm == ContentFormEnum.Extent)
+            {
+                TakeHeaderAttributes(extent, payload);
+                return;
+            }
+
+            // FP2.6: a piece list or an inline value has no file header of its own; its attributes (user metadata, part
+            // layout), labels, and tags are on its row.
+            Extent? full = await _Db.Extents.ReadByIdAsync(extent.Id, token).ConfigureAwait(false);
+            if (full == null) return;
+            extent.Attributes = full.Attributes;
+            extent.Labels = full.Labels;
+            extent.Tags = full.Tags;
+            payload.Header.Attributes = full.Attributes;
+            payload.Header.Labels = full.Labels;
+            payload.Header.Tags = full.Tags;
+        }
+
         private static void TakeHeaderAttributes(Extent extent, ExtentPayloadStream payload)
         {
             if (extent.ValueType != ValueTypeEnum.String) return;
@@ -944,7 +1004,10 @@ namespace PepperX.Core.Services
                 IsLatest = extent.IsLatest || extent.State == ExtentStateEnum.Active,
                 VersionSequence = extent.VersionSequence,
                 NoncurrentSinceUtc = extent.NoncurrentSinceUtc,
-                Attributes = ObjectAttributes.CloneOrNull(extent.Attributes)
+                Attributes = ObjectAttributes.CloneOrNull(extent.Attributes),
+                ObjectId = extent.ObjectId,
+                Posix = PosixAttributes.CloneOrNull(extent.Posix),
+                FileAttributes = PepperX.Core.Models.FileAttributes.From(extent)
             };
         }
 

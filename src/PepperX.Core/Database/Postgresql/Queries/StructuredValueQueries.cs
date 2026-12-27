@@ -55,7 +55,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// <c>@key</c>; the column list is appended by the caller.
         /// </summary>
         internal const string ReadActiveForUpdateWhere =
-            " FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' AND (expires_utc IS NULL OR expires_utc > now()) LIMIT 1 FOR UPDATE;";
+            " FROM extents WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' AND (expires_utc IS NULL OR expires_utc > now()) LIMIT 1 FOR UPDATE;";
 
         /// <summary>
         /// Read an active structured row by id (no lock); the column list is appended by the caller.
@@ -85,16 +85,6 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// Count stale values.
         /// </summary>
         internal const string CountStale = "SELECT count(*) FROM extents WHERE " + Stale + ";";
-
-        /// <summary>
-        /// Take the cluster-wide snapshot claim on a dedicated session. Parameter <c>@lock</c> bigint.
-        /// </summary>
-        internal const string TryClaim = "SELECT pg_try_advisory_lock(@lock);";
-
-        /// <summary>
-        /// Release the snapshot claim. Parameter <c>@lock</c> bigint.
-        /// </summary>
-        internal const string ReleaseClaim = "SELECT pg_advisory_unlock(@lock);";
 
         /// <summary>
         /// Set a restored value's counters and snapshot time. Parameters <c>@mc</c>, <c>@mb</c>, <c>@snap</c>.

@@ -61,12 +61,12 @@ afterEach(() => {
 });
 
 describe('sidebar', () => {
-  it('lists seven entries, with the grouped pages behind Data, Storage, and Controller', async () => {
+  it('lists eight entries, with the grouped pages behind Data, Storage, and Controller', async () => {
     renderAt('/');
     await waitFor(() => expect(document.querySelector('.sidebar-nav')).not.toBeNull());
     const nav = document.querySelector('.sidebar-nav');
     const links = within(nav).getAllByRole('link').map((link) => link.textContent);
-    expect(links).toEqual(['Home', 'Data', 'Analytics', 'API Explorer', 'Cluster', 'Storage', 'Controller']);
+    expect(links).toEqual(['Home', 'Data', 'Analytics', 'API Explorer', 'Cluster', 'Storage', 'Jobs', 'Controller']);
   });
 
   it('keeps an entry active on every tab and detail page under it', async () => {

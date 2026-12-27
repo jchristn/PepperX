@@ -1,6 +1,6 @@
 # PepperX S3 API
 
-PepperX 0.6.0 (alpha) speaks enough of the S3 API that existing S3 tooling (the AWS CLI, the AWS
+PepperX 0.7.0 (alpha) speaks enough of the S3 API that existing S3 tooling (the AWS CLI, the AWS
 SDKs, the MinIO client, `s3cmd`, `rclone`) works against it unchanged for the operations it supports. The
 point is not S3 compatibility for its own sake; it is that you do not have to write a PepperX client to use
 PepperX from a language that already has an S3 one.
@@ -54,7 +54,7 @@ Default port: **8001**. The S3 surface works the same in Durable and Memory mode
 | Object tagging | Object tags |
 | User metadata (`x-amz-meta-*`), `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Cache-Control`, `Expires` | The object's [user metadata and content headers](#user-metadata-and-content-headers), dedicated fields apart from the metadata object |
 | Bucket tagging | Container tags |
-| ETag | MD5 of the payload |
+| ETag | MD5 of the payload; a multipart ETag, or for content written in place a change-counter tag ([A note on ETags](#a-note-on-etags)) |
 
 Container names already follow S3 bucket naming rules (3 to 63 characters, lowercase letters, digits,
 and hyphens), so a container created over REST is immediately addressable as a bucket, and the
@@ -427,7 +427,7 @@ Semantics:
 - **Expiry.** An upload that is never completed or aborted is reclaimed after the container's
   `MultipartUploadExpiryDays` when set, otherwise the system-wide `S3.MultipartUploadExpiryDays`
   (default 7). A full `rehydrate --mode Rebuild` abandons in-flight uploads (they have no object yet);
-  their staged parts are then reclaimed by the janitor.
+  their staged parts are then reclaimed by the `multipart-expiry` schedule.
 - In-progress uploads are also visible over REST at
   `GET /v1.0/containers/{container}/multipart-uploads` (see [`REST_API.md`](REST_API.md#multipart-uploads)).
 
@@ -482,6 +482,25 @@ replies with the MD5 of the envelope bytes the client sent. A structured value's
 `HeadObject` ETag is the MD5 of the envelope PepperX renders, so the two agree when the client sent the
 envelope in that rendered form (for example, one it read back); with other spacing or member order they
 differ, while the value is the same.
+
+**Content written in place.** An object whose bytes were written in place through the file data path (a partial write,
+a truncation, or a write past the end, as a file protocol writes) has no whole-object MD5 to report. Its ETag is a tag of
+the object ID and change counter: 32 lowercase hex digits followed by `-0`, for example
+`"000000000000004e0000000000000007-0"`. The `-0` suffix marks it as not an MD5, so clients that compare an ETag with
+their own MD5 of a download (`rclone`, `s3cmd`, the AWS CLI) do not, as with a multipart ETag. The tag is the same on
+`GetObject`, `HeadObject`, `ListObjects`, `ListObjectsV2`, and the REST and WebSocket surfaces, and drives `If-Match`
+and `If-None-Match` like any other ETag:
+
+| Change | ETag after it |
+|---|---|
+| A write in place (any size, inline or a piece list) | A new change-counter tag |
+| `PutObject` or a completed multipart upload over it | The MD5, or the multipart ETag |
+| A tag, metadata, or file attribute change (`PutObjectTagging`, a REST metadata update, a mode change) | Unchanged |
+| Compaction of its pieces into fewer extents (background work, the bytes do not change) | Unchanged |
+| A write in place into a multipart object | A new change-counter tag (part reads then follow the new layout) |
+
+`CopyObject` of such an object writes the copy whole, so the copy's ETag is the MD5 of its bytes. A conditional write
+(`If-Match`) compares against the change-counter tag the same way.
 
 ---
 
@@ -597,6 +616,20 @@ aws --endpoint-url http://127.0.0.1:8001 s3api head-object --bucket telemetry --
 - **Other protocols.** The fields belong to the object, not to S3: a REST copy (version restore), RESP `COPY` and
   `RENAME`, backups, and rehydrate keep them. REST, WebSockets, and MCP read and set them too (on a raw REST
   `PUT`, user metadata is sent as `x-pepperx-user-<name>` headers; see [`REST_API.md`](REST_API.md)).
+
+### File attributes
+
+Every object has file attributes (permission bits, owner, group, times, Windows attributes; see
+[REST_API.md](REST_API.md#file-attributes)), because the same object is a file over NFS and SMB.
+
+- `PutObject` and `CreateMultipartUpload` take `x-pepperx-file-mode` (four octal digits), `x-pepperx-file-uid`,
+  `x-pepperx-file-gid`, and `x-pepperx-file-mtime` (ISO 8601 UTC). They are committed with the write (for a multipart upload,
+  with its completion), and a bad value is `400 InvalidArgument` before the body is read. Without them a new key takes the
+  bucket's default attributes and an overwrite keeps the object's own.
+- `CopyObject` makes the copy with the source's mode and Windows attributes; the same headers override them. Owner and group come
+  only from the headers, else a new key takes the destination bucket's defaults and an existing key keeps its own. The metadata
+  directive does not affect them.
+- `GetObject` and `HeadObject` return `x-pepperx-object-id`, the four `x-pepperx-file-*` headers, and `x-pepperx-change-counter`.
 
 ### `response-*` overrides
 
@@ -1669,6 +1702,9 @@ gets the status without a body, as every `HEAD` error does. Warden adds a few of
 | `S3.AllowAnonymous` false: a header-signed body over 2,147,483,591 bytes without `x-amz-content-sha256` | `EntityTooLarge` | 400 |
 | `S3.AllowAnonymous` false: a body that does not match its `x-amz-content-sha256` hex digest (nothing stored) | `XAmzContentSHA256Mismatch` | 400 |
 | A key containing NUL on `PutObject`, `CopyObject`, or `CreateMultipartUpload` | `InvalidArgument` | 400 |
+| A key that cannot be a file path (PepperX `InvalidKey`): an empty part between two slashes, a leading `/`, a `.` or `..` part, a part over 255 bytes, a folder that is a file or the reverse, or content under a key ending in `/`. Refused before the body is read; the message is PepperX's (`Key 'a//b' cannot be a file path: ...`), see [File-path errors](REST_API.md#file-path-errors) | `InvalidObjectName` | 400 |
+| A key that differs only in case from a name in the same folder of a case-insensitive container (PepperX `NameCaseConflict`), with PepperX's message. S3 has no closer code | `OperationAborted` | 409 |
+| `GetObject`, `PutObject`, `CopyObject`, `CompleteMultipartUpload`, or a delete of an object that an NFS or SMB client has open without sharing the access (PepperX `ShareModeConflict`); retry after it is closed | `OperationAborted` | 409 |
 | Malformed request (a bad expiry or directive value, a malformed `x-amz-copy-source`, a bad `max-keys`), malformed envelope (`InvalidValueEnvelope`), or invalid expiry metadata | `InvalidArgument` | 400 |
 | User metadata over `Storage.MaxUserMetadataBytes` (2 KB by default) on `PutObject`, `CopyObject` `REPLACE`, or `CreateMultipartUpload` | `MetadataTooLarge` | 400 |
 | A malformed or reserved (`pepperx-`) user metadata name, a control character in a value, user metadata or a content header on a structured write (the message names the header), or a control character in a `response-*` parameter | `InvalidArgument` | 400 |
@@ -1686,6 +1722,7 @@ gets the status without a body, as every `HEAD` error does. Warden adds a few of
 | `x-amz-content-sha256` names a `STREAMING-` mode Amazon S3 does not define | `InvalidArgument` | 400 |
 | Signature Version 4A streaming (`STREAMING-AWS4-ECDSA-P256-SHA256-PAYLOAD`, `-TRAILER`) | `NotImplemented` | 501 |
 | Memory mode: the write needs more memory than `Storage.Memory.MaxMemoryBytes` allows and nothing can be evicted | `SlowDown` | 503 |
+| The controller's write-back buffer is full and cannot be flushed (`Files.WriteBackMaxBytes`) | `SlowDown` | 503 |
 | Range outside the object or envelope | `InvalidRange` | 416 |
 | `GetObject` or `HeadObject` with a `partNumber` past the object's last part ([reading by part](#reading-by-part)) | `InvalidPartNumber` | 416 |
 | `GetObject` or `HeadObject` with both `partNumber` and a `Range` header | `InvalidRequest` | 400 |

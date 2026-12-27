@@ -1,6 +1,6 @@
 # PepperX Data Types
 
-PepperX 0.6.0 (alpha) stores the Redis data types natively, next to the plain byte strings it has
+PepperX 0.7.0 (alpha) stores the Redis data types natively, next to the plain byte strings it has
 always stored. This document says, for every type and every protocol, what a read returns and what a
 write does.
 
@@ -704,17 +704,18 @@ a change made over any protocol. See [`RESP_API.md`](RESP_API.md).
 
 ## Binary keys and the empty key
 
-A key is a byte string, as in Redis. Every data type can live at any key, including keys that are not
-valid UTF-8 and the empty key `""`, in both modes. Over RESP nothing special is needed. On the
+A key is a byte string, as in Redis. Every data type can live at any key that is a file path, including
+keys that are not valid UTF-8, in both modes. Since 0.7.0 (F15) the empty key is refused on every
+protocol, RESP included, because it cannot be a file path. Over RESP nothing special is needed. On the
 protocols that carry keys as text:
 
 | Protocol | A key that is not valid UTF-8 | The empty key |
 |---|---|---|
-| RESP | Raw bytes | Yes |
-| Command interface (REST `/command` and `/transaction`, WebSocket `Command` and `Transaction`, MCP `pepperx_command` and `pepperx_transaction`) | `KeyBase64` in the request (`?keyBase64=` on REST `/command`, `keyBase64` on MCP); keys inside a reply come back with `"ReplyEncoding": "Base64"` | `"Key": ""` |
-| REST object routes | `?keyBase64=`, or `?key=` with percent-encoded octets (`%FF` is byte 0xFF) | Refused with `400`: "The empty key is reachable only over RESP and the command interface." |
-| WebSocket object operations | Envelope `KeyBase64` | Refused, pointing to `Command` |
-| MCP object tools | `keyBase64` | Refused, pointing to `pepperx_command` |
+| RESP | Raw bytes | Refused (`it is empty; name the object`) |
+| Command interface (REST `/command` and `/transaction`, WebSocket `Command` and `Transaction`, MCP `pepperx_command` and `pepperx_transaction`) | `KeyBase64` in the request (`?keyBase64=` on REST `/command`, `keyBase64` on MCP); keys inside a reply come back with `"ReplyEncoding": "Base64"` | `"Key": ""` names it; a write is refused with `InvalidKey` |
+| REST object routes | `?keyBase64=`, or `?key=` with percent-encoded octets (`%FF` is byte 0xFF) | Refused with `400`: "Keys must be file paths, so the empty key is refused on every protocol." |
+| WebSocket object operations | Envelope `KeyBase64` | Refused with the same message |
+| MCP object tools | `keyBase64` | Refused with the same message |
 | S3 | Not addressable; omitted from listings | Not addressable; omitted from listings |
 
 In every JSON body that carries a key (metadata, listings, searches, write and expiry results, top

@@ -26,7 +26,7 @@
   --color-accent: #b8253c;
   --color-accent-hover: #9c1d32;
   --color-accent-soft: #fdeef1;
-  --color-success: #1a7f47;
+  --color-success: #187742;
   --color-success-soft: #e6f4ec;
   --color-warning: #945c00;
   --color-warning-soft: #fdf2e0;
@@ -96,7 +96,7 @@
 
   --color-text: #e8edf3;
   --color-text-secondary: #a4b0be;
-  --color-text-muted: #7d8b9a;
+  --color-text-muted: #8593a2;
   --color-text-inverse: #0f141a;
 
   --color-accent: #f2637a;
@@ -107,6 +107,7 @@
   --color-warning: #e0a34a;
   --color-warning-soft: #33260f;
   --color-danger: #f07171;
+  --color-on-danger: #2a0b0b;
   --color-danger-soft: #3a1a1a;
   --color-info: #66b3e0;
   --color-info-soft: #14293a;
@@ -164,6 +165,12 @@ a {
 }
 
 a:hover {
+  text-decoration: underline;
+}
+
+/* A link inside running text is told from it by more than its colour. */
+p a:not(.button):not([class*='button']),
+li:not([class]) > a:not(.button):not([class*='button']) {
   text-decoration: underline;
 }
 
@@ -286,7 +293,8 @@ button {
 
 /* A link styled as a button (the value viewer's Download envelope) gets the button box, which the
    element selector above does not reach. */
-a.button-secondary {
+a.button-secondary,
+a.button-primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -298,6 +306,15 @@ a.button-secondary {
   font-size: var(--font-size-sm);
   font-weight: 500;
   color: var(--color-text);
+  text-decoration: none;
+}
+
+a.button-primary {
+  border-color: transparent;
+  color: var(--color-text-inverse);
+}
+
+a.button-primary:hover {
   text-decoration: none;
 }
 

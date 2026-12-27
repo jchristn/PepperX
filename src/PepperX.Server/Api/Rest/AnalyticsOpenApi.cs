@@ -92,7 +92,7 @@ namespace PepperX.Server.Api.Rest
             {
                 Mode = "Memory", FromUtc = "2026-12-05T11:00:00Z", ToUtc = "2026-12-06T11:00:00Z", BucketSeconds = 900, BucketMinutes = 15, Resolution = "QuarterHour", Nodes = nodes, Partial = false,
                 Enabled = true, CaptureKeys = true,
-                Protocols = new string[] { "Rest", "S3", "Resp", "Websocket", "McpHttp", "McpTcp" },
+                Protocols = new string[] { "Rest", "S3", "Resp", "Websocket", "McpHttp", "McpTcp", "Nfs", "Smb" },
                 Operations = new object[] { new { Protocol = "Resp", Operation = "GET", Count = 30000, Blocking = false, CommandFamily = "@string" } },
                 Containers = new object[] { new { Id = "ctr_01", Name = "sessions" } },
                 Tiers = new object[] { new { BucketMinutes = 1, BucketSeconds = 60, Resolution = "Minute", RetentionHours = 26, OldestBucketUtc = "2026-12-05T09:00:00Z" } },

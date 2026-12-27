@@ -47,7 +47,7 @@ Restarts the stack's containers one at a time without failing requests that are 
   the container, waits for its healthcheck and for every replica to see it healthy again, and undrains it.
 - Each Warden replica is drained on the edge (`POST /_sb/v1.0/origins/warden-rest@<address>/drain` with the edge
   admin token), restarted once the edge has nothing in flight to it, and undrained after an edge health check made
-  after the restart passes.
+  after the restart passes. `warden-files@<address>` is drained and undrained with it, for NFS and SMB.
 - It refuses to drain the last controller or replica in rotation unless `--force` is given. TCP sessions and WebSockets
   are closed at Warden's drain deadline (`Shutdown.DrainTimeoutMs`) or by the restart and reconnect elsewhere;
   `WAIT_TCP=1` waits for them too. The header of the script lists every environment variable.
@@ -60,7 +60,8 @@ Defaults are documented in `src/PepperX.Warden.Server/Settings/`. What this file
 
 - Every listener binds `0.0.0.0` (the default is `127.0.0.1`, which a container cannot be reached on).
 - The HTTP data-plane listeners trust `X-Forwarded-For` from the compose network (the edge). The RESP and MCP
-  over TCP listeners require a PROXY v2 header from the compose network; the edge sends one.
+  over TCP listeners require a PROXY v2 header from the compose network, and so do NFS and SMB (`dataPlane.nfs.proxyProtocol`, `dataPlane.smb.proxyProtocol`); the edge
+  sends one.
 - `database` is the stack's PostgreSQL, database `warden`, role `warden` / `warden`. `maxPoolSize` is 50 (the
   default is 100), so each replica opens at most 50 connections. The controllers (`node.json`, `Database.MaxPoolSize`
   100 each), the replicas, and the edge share one PostgreSQL, whose `max_connections` is raised to 600 in
@@ -93,6 +94,9 @@ The keys are not in the file. Compose sets them from `docker/.env` through Warde
 | `WARDEN_SECRET_KEY` | `PEPPERX_WARDEN_AUTH_SECRET_KEY` | `Auth.SecretEncryptionKey` |
 | `WARDEN_ADMIN_API_KEY` | `PEPPERX_WARDEN_ADMIN_API_KEY` | `Auth.AdminApiKeys` (one key) |
 | `WARDEN_OTLP_ENDPOINT` | `PEPPERX_WARDEN_OTLP_ENDPOINT` | `Telemetry.OtlpEndpoint` |
+| `WARDEN_NFS_ENABLED`, `WARDEN_SMB_ENABLED` | `PEPPERX_WARDEN_NFS_ENABLED`, `PEPPERX_WARDEN_SMB_ENABLED` | `DataPlane.Nfs.Enabled`, `DataPlane.Smb.Enabled` |
+| `WARDEN_NFS_TLS_CERTIFICATE`, `WARDEN_NFS_TLS_KEY` | `PEPPERX_WARDEN_NFS_TLS_CERTIFICATE`, `PEPPERX_WARDEN_NFS_TLS_KEY` | The NFS server certificate and key. Put the files in `warden/certs` (git-ignored) and uncomment its volume |
+| `WARDEN_FILES_HOSTNAMES` | `PEPPERX_WARDEN_NFS_SERVER_HOSTNAMES`, `PEPPERX_WARDEN_SMB_SERVER_HOSTNAMES` | The names clients connect to |
 
 ### Signing in
 
@@ -131,8 +135,9 @@ Other overrides Warden reads: `PEPPERX_WARDEN_DB_TYPE`, `_DB_SERVER`, `_DB_PORT`
 Built from `switchboard/sb.json` with these differences:
 
 - Origins point at the `warden` service (`ExpandAddresses`, one instance per replica). `warden-rest` checks
-  `/v1.0/api/ready` every 2 seconds; every other Warden origin follows it (`HealthFrom`), so a replica that is
-  not ready, or is draining, gets no traffic on any surface.
+  `/v1.0/api/ready` every 2 seconds; the other object protocols and the management API follow it (`HealthFrom`), so a
+  replica that is not ready gets no traffic. NFS and SMB follow `warden-files`, which makes the same check and has `MaxFailures` 0, so that
+  refused connections to a protocol that is off do not take a replica out of REST ([docs/HIGH_AVAILABILITY.md](../../docs/HIGH_AVAILABILITY.md#nfs-and-smb)).
 - The endpoints in front of Warden (REST, S3, WebSockets, MCP over HTTP, and management) set
   `PreserveHost`, so Warden sees the `Host` the client sent. S3 and REST signatures sign `Host`; without
   it every signed request through the edge fails with a signature mismatch.
@@ -148,7 +153,7 @@ Built from `switchboard/sb.json` with these differences:
   connections per replica, and Switchboard's default of 10 refused the 21st RESP client of a two-replica stack.
 - A `warden-management` listener on 9000 passes Warden's management API through; the edge's own management API
   moves to 9001.
-- The RESP and MCP over TCP endpoints send PROXY v2 (`"ProxyProtocol": "V2"`), so Warden sees each client's own
+- The RESP and MCP over TCP endpoints, like the NFS, MOUNT, lock, and SMB ones, send PROXY v2 (`"ProxyProtocol": "V2"`), so Warden sees each client's own
   address.
 - Its database is `edge` (role `edge` / `edge`). `Telemetry.ServiceName` stays `switchboard`, so the provisioned
   Switchboard dashboards show the edge.

@@ -65,6 +65,16 @@ namespace PepperX.Sdk.Warden
         public bool Active { get; set; } = false;
 
         /// <summary>
+        /// POSIX uid NFS clients see as the owner of what this credential creates, or null until allocated.
+        /// </summary>
+        public long? PosixUid { get; set; } = null;
+
+        /// <summary>
+        /// POSIX gid (the owning user's gid unless an administrator set another), or null until allocated.
+        /// </summary>
+        public long? PosixGid { get; set; } = null;
+
+        /// <summary>
         /// Creation time, UTC.
         /// </summary>
         public DateTime? CreatedUtc { get; set; } = null;

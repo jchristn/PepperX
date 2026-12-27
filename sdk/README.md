@@ -6,9 +6,9 @@ including binary payloads, labels, tags, the freeform JSON metadata object, and 
 
 | Language | Package | Version | Clients | Docs |
 |---|---|---|---|---|
-| C# | `PepperX.Sdk` | 0.6.0 | `PepperXRestClient`, `PepperXWebsocketClient`, `WardenManagementClient` | [csharp/](csharp/README.md) |
-| Python | `pepperx` | 0.6.0 | `PepperXClient`, `AsyncPepperXClient`, `AsyncPepperXWebsocketClient`, `WardenManagementClient`, `AsyncWardenManagementClient` | [python/](python/README.md) |
-| JavaScript | `@joelchristner/pepperx-sdk` | 0.6.0 | `PepperXClient`, `PepperXWebsocketClient`, `WardenManagementClient` | [js/](js/README.md) |
+| C# | `PepperX.Sdk` | 0.7.0 | `PepperXRestClient`, `PepperXWebsocketClient`, `WardenManagementClient` | [csharp/](csharp/README.md) |
+| Python | `pepperx` | 0.7.0 | `PepperXClient`, `AsyncPepperXClient`, `AsyncPepperXWebsocketClient`, `WardenManagementClient`, `AsyncWardenManagementClient` | [python/](python/README.md) |
+| JavaScript | `@joelchristner/pepperx-sdk` | 0.7.0 | `PepperXClient`, `PepperXWebsocketClient`, `WardenManagementClient` | [js/](js/README.md) |
 
 Shared conventions across all three:
 
@@ -86,6 +86,7 @@ Conditional writes, Conditional reads):
 | Create only, compare and swap | `IfNoneMatch = "*"`, `IfMatch = etag` | `if_none_match="*"`, `if_match=etag` | `{ ifNoneMatch: '*', ifMatch: etag }` |
 | Typed errors | `PreconditionFailedException` (412), `ConditionalWriteConflictException` (409) | `PreconditionFailedError`, `ConditionalWriteConflictError` | `PreconditionFailedError`, `ConditionalWriteConflictError` |
 | Conditional read, `304` as a result | `ObjectReadOptions`, `NotModified` | `if_none_match=`, `if_modified_since=`, `not_modified` | `{ ifNoneMatch, ifModifiedSince }`, `notModified` |
+| Update labels, tags, the metadata object, and file attributes (REST and WebSockets) | `UpdateObjectMetadataAsync` | `update_object_metadata` | `updateObjectMetadata` |
 
 - The REST clients send the fields as headers on the streaming `PUT` (`x-pepperx-user-<name>` for user
   metadata), and switch that one write to the JSON `POST` when a value is not printable US-ASCII, so
@@ -107,6 +108,14 @@ The Warden management clients read and update the S3 data plane settings (`dataP
 domains, POST uploads, regions, and limits) as a typed object, list the environment-overridden fields,
 expose a refused field's name (`DataPlane.S3Protocol.BaseDomains`), and filter audit records by
 `protocol`, `requestType`, and `statusCode` on both the list and the enumerate routes.
+
+For NFS through Warden, the management clients also read and update a tenant's file-protocol settings
+(`/v1.0/tenants/{tenantGuid}/file-protocols`), manage TLS client certificates on credentials, Kerberos realms with
+their keytabs (given as bytes, sent base64) and principal mappings, carry `posixUid` and `posixGid` on users and
+credentials, and type the `files` and `dataPlane.nfs` settings sections. For SMB through Warden they set the tenant's SMB
+settings, set and remove users' SMB passwords, and type `dataPlane.smb`. For both they list and release the open files and
+locks of a tenant (see [Open files and locks](#open-files-and-locks)), withdraw a container from NFS or SMB or make it
+read-only for them, and read what a client needs to connect, which any principal of the tenant may.
 
 ## Analytics
 
@@ -174,7 +183,9 @@ volumes, protection policies, jobs, unreadable objects, orphan shards, and rebal
 | Protection policies | `CreateProtectionPolicyAsync` and friends | `create_protection_policy` and friends | `createProtectionPolicy` and friends |
 | Protection of a container | `ReadContainerProtectionAsync`, `SetContainerProtectionAsync` | `read_container_protection`, `set_container_protection` | `readContainerProtection`, `setContainerProtection` |
 | Policy at container create | `ContainerCreateRequest.ProtectionPolicyId`, `Volatile` | `protection_policy_id=`, `volatile=` | `createContainer(name, tags, { protectionPolicyId, volatile })` |
-| Jobs, and waiting for one | `ReadStorageJobAsync`, `WaitForStorageJobAsync` | `read_storage_job`, `wait_for_storage_job` | `readStorageJob`, `waitForStorageJob` |
+| Storage jobs, and waiting for one | `ReadStorageJobAsync`, `WaitForStorageJobAsync` | `read_storage_job`, `wait_for_storage_job` | `readStorageJob`, `waitForStorageJob` |
+| Jobs of every kind (`/v1.0/admin/jobs`): list, enumerate, read, cancel, retry, summary, kinds | `ListJobsAsync`, `EnumerateJobsAsync`, `AllJobsAsync`, `ReadJobAsync`, `CancelJobAsync`, `RetryJobAsync`, `ReadJobSummaryAsync`, `ListJobKindsAsync` | `list_jobs`, `enumerate_jobs`, `iterate_jobs`, `read_job`, `cancel_job`, `retry_job`, `read_job_summary`, `list_job_kinds` | `listJobs`, `enumerateJobs`, `allJobs`, `readJob`, `cancelJob`, `retryJob`, `readJobSummary`, `listJobKinds` |
+| Job schedules and liveness loops | `ListJobSchedulesAsync`, `ReadJobScheduleAsync`, `UpdateJobScheduleAsync`, `RunJobScheduleAsync`, `ListLivenessLoopsAsync` | `list_job_schedules`, `read_job_schedule`, `update_job_schedule`, `run_job_schedule`, `list_liveness_loops` | `listJobSchedules`, `readJobSchedule`, `updateJobSchedule`, `runJobSchedule`, `listLivenessLoops` |
 | Unreadable objects | `EnumerateUnreadableObjectsAsync` | `enumerate_unreadable_objects` | `enumerateUnreadableObjects` |
 | Orphan shards | `EnumerateOrphanShardsAsync`, `PurgeOrphanShardsAsync` | `enumerate_orphan_shards`, `purge_orphan_shards` | `enumerateOrphanShards`, `purgeOrphanShards` |
 | Rebalancing | `CreateRebalancePlanAsync` and friends | `create_rebalance_plan` and friends | `createRebalancePlan` and friends |
@@ -183,6 +194,14 @@ volumes, protection policies, jobs, unreadable objects, orphan shards, and rebal
 
 The offline tests in each SDK share [`fixtures/storage/storage.json`](fixtures/storage/storage.json): every call with its REST request,
 its WebSocket message, and a record of each type.
+
+A folder rename moves the folder at once; a background job of kind `Rename` then gives the stored keys under it the new
+prefix (it is listed with the other jobs under `/v1.0/admin/jobs`; a Failed job is retried by hand). The rename publishes one
+`Renamed` object event: `Key` is the new key and `PreviousKey` the old one (a folder's keys end in `/`; a previous key
+that is not valid UTF-8 comes as `PreviousKeyBase64`). Each SDK models it: `ObjectEventTypeEnum.Renamed` with
+`PreviousKey`, `PreviousKeyBase64`, and `PreviousKeyBytes` in C#, `ObjectEventType.RENAMED` with `previous_key` and
+`previous_key_bytes` in Python, and `'Renamed'` with `previousKey` and `previousKeyBytes` in JavaScript. The offline tests
+share [`fixtures/objects/events-renamed.json`](fixtures/objects/events-renamed.json).
 
 ## Snapshots and clones
 
@@ -231,6 +250,99 @@ read snapshots, list a snapshot's objects, and read an object from it (`createSn
 clones, and schedules are REST only. The offline tests in each SDK share
 [`fixtures/snapshots/snapshots.json`](fixtures/snapshots/snapshots.json): every call with its REST request, the
 WebSocket message where there is one, and a record of each type.
+
+## Files
+
+Every SDK covers the node filesystem API ([FILESYSTEM_API.md](../docs/FILESYSTEM_API.md)) over REST and
+WebSocket. Objects are addressed by numeric object ID, which survives renames; the root folder is
+`RootFolderId` (0) in C# and `'root'` in Python and JavaScript.
+
+| Capability | C# | Python | JavaScript |
+|---|---|---|---|
+| Path to object | `ResolvePathAsync` | `resolve_path` | `resolvePath` |
+| Stat and change attributes | `ReadFileObjectAsync`, `UpdateFileAttributesAsync` | `read_file_object`, `update_file_attributes` | `readFileObject`, `updateFileAttributes` |
+| List a folder | `EnumerateEntriesAsync`, `AllEntriesAsync` | `enumerate_entries`, `iterate_entries` | `enumerateEntries`, `allEntries` |
+| Create and remove names | `CreateEntryAsync`, `CreateDirectoriesAsync`, `RemoveEntryAsync` | `create_entry`, `create_directories`, `remove_entry` | `createEntry`, `createDirectories`, `removeEntry` |
+| Delete files and whole folders | `DeleteFilesAsync`, `ReadFileDeleteAsync`, `CancelFileDeleteAsync`, `WaitForFileDeleteAsync` | `delete_files`, `read_file_delete`, `cancel_file_delete`, `wait_for_file_delete` | `deleteFiles`, `readFileDelete`, `cancelFileDelete`, `waitForFileDelete` |
+| Files and folders as a zip (REST only) | `OpenZipAsync` | `iterate_zip` | `openZip` |
+| Rename and hard link | `RenameAsync`, `RenamePathAsync`, `LinkAsync` | `rename`, `rename_path`, `link` | `rename`, `renamePath`, `link` |
+| Ranged read, seekable stream | `ReadFileAsync`, `OpenFileAsync` | `read_file`, `open_file` | `readFile` |
+| Positioned write and commit | `WriteFileAsync`, `CommitFileAsync` | `write_file`, `commit_file` | `writeFile`, `commitFile` |
+| Whole file by path | `ReadFileByPathAsync`, `WriteFileByPathAsync` | `read_file_by_path`, `write_file_by_path` | `readFileByPath`, `writeFileByPath` |
+
+Reads of a missing object return null. The new error codes raise typed errors: `StaleObject`,
+`LockConflict` (with the holder), `ShareModeConflict`, `TooManyLinks`, and `WriteBufferFull` (with
+the `Retry-After` value over REST). A shared fixture of server replies is in
+[fixtures/files/filesystem.json](fixtures/files/filesystem.json). See the Files section of each SDK's
+README.
+
+## NFS exports
+
+Every SDK manages NFS exports on the controller over REST (`/v1.0/admin/nfs/exports`, see the NFS exports section of
+[REST_API.md](../docs/REST_API.md)): `CreateNfsExportAsync`, `EnumerateNfsExportsAsync`, `ReadNfsExportAsync`,
+`UpdateNfsExportAsync`, `DeleteNfsExportAsync` in C# (`create_nfs_export`, ... in Python, `createNfsExport`, ... in
+JavaScript), plus an every-page helper (`AllNfsExportsAsync`, `iterate_nfs_exports`, `allNfsExports`). Update is a full
+replace; create and update answers carry `Warnings`. The offline tests in each SDK share
+[fixtures/files/nfs-exports.json](fixtures/files/nfs-exports.json).
+
+The NFS settings are `ServerSettings.Nfs` in C# and `ServerSettings.nfs` in Python and JavaScript. Settings updates take
+`NfsEnabled`, `NfsRpcBindPort`, and the other `Nfs*` fields (`nfs_enabled`, ... in Python, `nfsEnabled`, ... in JavaScript).
+The file handle secret is never in them. The tests share
+[fixtures/settings/nfs-settings.json](fixtures/settings/nfs-settings.json).
+
+## File sharing
+
+Every SDK manages the controller's SMB shares and SMB accounts over REST and WebSocket
+([REST_API.md](../docs/REST_API.md#smb-shares-and-accounts), [SMB.md](../docs/SMB.md)). They work whether or not
+`Smb.Enabled` is set. Shares are addressed by ID (`shr_...`); accounts by name, ignoring case.
+
+| Capability | C# | Python | JavaScript |
+|---|---|---|---|
+| Shares: create, list, read, replace, delete | `CreateSmbShareAsync`, `EnumerateSmbSharesAsync`, `ReadSmbShareAsync`, `UpdateSmbShareAsync`, `DeleteSmbShareAsync` | `create_smb_share`, `enumerate_smb_shares`, `read_smb_share`, `update_smb_share`, `delete_smb_share` | `createSmbShare`, `enumerateSmbShares`, `readSmbShare`, `updateSmbShare`, `deleteSmbShare` |
+| Accounts: create, list, read, replace, delete | `CreateSmbAccountAsync`, `EnumerateSmbAccountsAsync`, `ReadSmbAccountAsync`, `UpdateSmbAccountAsync`, `DeleteSmbAccountAsync` | `create_smb_account`, `enumerate_smb_accounts`, `read_smb_account`, `update_smb_account`, `delete_smb_account` | `createSmbAccount`, `enumerateSmbAccounts`, `readSmbAccount`, `updateSmbAccount`, `deleteSmbAccount` |
+| Passwords | `SetSmbAccountPasswordAsync(name, password)`, `GenerateSmbAccountPasswordAsync(name)` | `set_smb_account_password`, `generate_smb_account_password` | `setSmbAccountPassword`, `generateSmbAccountPassword` |
+| Every page | `AllSmbSharesAsync`, `AllSmbAccountsAsync` | `iterate_smb_shares`, `iterate_smb_accounts` | `allSmbShares`, `allSmbAccounts` |
+| Settings | `ServerSettings.Smb`; `SettingsUpdateRequest.SmbEnabled` and the other `Smb*` fields | `ServerSettings.smb`; `SettingsUpdateRequest.smb_enabled` and friends | `ServerSettings.smb`; `smbEnabled` and friends in `updateSettings` |
+
+- **Updates replace.** `UpdateSmbShare` replaces the whole share: a field left out takes its default (for example
+  `Accounts` null, every account). `UpdateSmbAccount` replaces `Uid`, `Gid`, and `Groups`, keeps the password, and
+  refuses `Password`; change it with the password methods.
+- **Passwords are never read back.** The account shows `HasPassword` and `PasswordSetUtc` only. A generated password is
+  in the answer of `GenerateSmbAccountPassword` once; a set password is not returned.
+- **Warnings.** A created or replaced share carries `Warnings` when clients cannot connect yet (SMB off, guests off,
+  encryption that keeps guests out) or when the share is lost on restart (Memory mode).
+- **Accounts from `Smb.Accounts`** list with source `Settings`; changing or deleting one is `409 Conflict`.
+- Reads return null and deletes false for a 404. Over WebSocket the operations are `SmbShareList`, `SmbShareCreate`,
+  `SmbShareRead`, `SmbShareUpdate`, `SmbShareDelete`, `SmbAccountList`, `SmbAccountCreate`, `SmbAccountRead`,
+  `SmbAccountUpdate`, `SmbAccountDelete`, and `SmbAccountSetPassword`, with the share ID or account name in `Key`.
+
+The offline tests in each SDK share [`fixtures/files/smb.json`](fixtures/files/smb.json): every call with its REST
+request, its WebSocket message, and a record of each type.
+
+### Open files and locks
+
+Every SDK lists the files that NFS and SMB clients have open and the byte ranges they have locked, on every controller
+and on Warden's file servers, and releases them.
+
+| Capability | C# | Python | JavaScript |
+|---|---|---|---|
+| List, the oldest first | `EnumerateFileHoldsAsync`, `AllFileHoldsAsync` | `enumerate_file_holds`, `iterate_file_holds` | `enumerateFileHolds`, `allFileHolds` |
+| Release one, or all of a client | `ReleaseFileHoldsAsync` | `release_file_holds` | `releaseFileHolds` |
+| Through Warden, for one tenant | `Tenant(id).FileProtocols.Holds`: `ListAsync`, `EnumerateAsync`, `AllAsync`, `ReleaseAsync` | `tenant(id).file_protocols.holds`: `list`, `enumerate`, `all`, `release` | `tenant(id).fileProtocols.holds`: `list`, `enumerate`, `all`, `release` |
+
+- **Releasing is for a client that is known to be gone.** Nothing checks that it is. A client that is still there loses
+  its lock or open file without being asked, and another client may change the file.
+- A release names exactly one of `Id` (one open or lock) and `ClientId` (everything the client holds), and takes
+  `Containers` and a `Reason` of up to 256 characters. An open takes its locks along. The client ID of 32 zeros, which SMB
+  clients before SMB 2.1 share, is refused (400).
+- The call takes up to about 10 seconds when another controller or a Warden serves the client. Each item of the answer is
+  `Released`, `Pending` (that server has not answered yet, and does it when it can), or `Failed`.
+- A release that finds nothing throws a 404: the client let go, or somebody released it before.
+- Filter the list by kind, protocol, client, node, and containers. The other fields of the general enumeration query
+  (prefix, ordering, creation time) have no effect on it.
+- Over WebSocket the operations are `FileHoldEnumerate` and `FileHoldRelease`, with the REST body in `Body`.
+
+The offline tests share [`fixtures/files/file-holds.json`](fixtures/files/file-holds.json).
 
 ## Running the SDK tests
 

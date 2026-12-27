@@ -2,7 +2,9 @@
  * Connect a client (M16-10): what this node's mode means for a client, where each protocol listens,
  * and copyable snippets for hashes, streams, transactions, and pub/sub in common Redis clients, plus
  * the REST command endpoint with curl. S3 snippets (S23.5) follow the node's S3 settings: virtual-hosted addressing
- * when `S3.BaseDomains` is set, the checksum default, and presigned downloads.
+ * when `S3.BaseDomains` is set, the checksum default, and presigned downloads. The NFS and
+ * SMB cards (design/files/UX.md U4) follow the Endpoints card: commands per client for an export or a share, built from
+ * the listener settings.
  */
 
 import React, { useEffect, useState } from 'react';
@@ -11,7 +13,10 @@ import { useTranslation } from 'react-i18next';
 import { useApp } from '@context/AppContext.jsx';
 import PageHeader, { Card } from '@components/PageHeader.jsx';
 import CopyButton from '@components/CopyButton.jsx';
+import NfsConnectCard from '@components/files/NfsConnectCard.jsx';
+import SmbConnectCard from '@components/smb/SmbConnectCard.jsx';
 import { CURL_TOPICS, SNIPPET_LANGUAGES, SNIPPET_TOPICS, clientSnippets } from '@utils/snippets.js';
+import { publicPortOf } from '@utils/objectUrls.js';
 import { S3_SNIPPET_LANGUAGES, S3_SNIPPET_TOPICS, s3Endpoint, s3Snippets } from '@utils/s3Snippets.js';
 
 function hostOf(endpoint) {
@@ -47,6 +52,7 @@ export default function ClientsView() {
   const { client, endpoint, mode } = useApp();
 
   const [settings, setSettings] = useState(null);
+  const [settingsFailed, setSettingsFailed] = useState(false);
   const [containers, setContainers] = useState([]);
   const [container, setContainer] = useState('');
   const [language, setLanguage] = useState('redisCli');
@@ -54,7 +60,16 @@ export default function ClientsView() {
 
   useEffect(() => {
     if (!client) return;
-    client.serverSettings().then(setSettings).catch(() => setSettings(null));
+    client
+      .serverSettings()
+      .then((value) => {
+        setSettings(value);
+        setSettingsFailed(false);
+      })
+      .catch(() => {
+        setSettings(null);
+        setSettingsFailed(true);
+      });
     client
       .enumerateContainers({ pageSize: 100 })
       .then((result) => {
@@ -68,14 +83,14 @@ export default function ClientsView() {
   const snippets = clientSnippets({
     host: hostOf(endpoint),
     restUrl: endpoint,
-    respPort: resp?.Port ?? 6379,
+    respPort: publicPortOf(resp) || 6379,
     container: container || 'demo',
   });
   const topics = language === 'curl' ? CURL_TOPICS : SNIPPET_TOPICS;
 
   // S23.5: S3 snippets for this node's S3 listener and settings (virtual-hosted when it has base domains).
   const s3Protocol = settings?.Protocols?.find((protocol) => protocol.Name === 'S3');
-  const s3Url = s3Protocol ? `${s3Protocol.Scheme}://${listenerHost(s3Protocol.Hostname, endpoint)}:${s3Protocol.Port}` : null;
+  const s3Url = s3Protocol ? `${s3Protocol.Scheme}://${listenerHost(s3Protocol.Hostname, endpoint)}:${publicPortOf(s3Protocol)}` : null;
   const s3 = settings?.S3;
   const s3Code = s3Snippets({
     s3Url: s3Url ?? 'http://localhost:8001',
@@ -101,7 +116,7 @@ export default function ClientsView() {
             <React.Fragment key={protocol.Name}>
               <dt>{protocol.Name}</dt>
               <dd>
-                <code>{`${protocol.Scheme}://${protocol.Hostname === '*' ? hostOf(endpoint) : protocol.Hostname}:${protocol.Port}`}</code>
+                <code>{`${protocol.Scheme}://${protocol.Hostname === '*' ? hostOf(endpoint) : protocol.Hostname}:${publicPortOf(protocol)}`}</code>
                 {protocol.Enabled ? null : <span className="muted"> ({t('clients.disabled')})</span>}
               </dd>
             </React.Fragment>
@@ -109,6 +124,10 @@ export default function ClientsView() {
         </dl>
         <p className="field-hint card-padded">{t('clients.respDatabases')}</p>
       </Card>
+
+      {/* A controller from before NFS or SMB has no Nfs or Smb block: no card. */}
+      {settings?.Nfs || settingsFailed ? <NfsConnectCard settings={settings} settingsFailed={settingsFailed} /> : null}
+      {settings?.Smb || settingsFailed ? <SmbConnectCard settings={settings} settingsFailed={settingsFailed} /> : null}
 
       <Card
         title={t('clients.snippets')}

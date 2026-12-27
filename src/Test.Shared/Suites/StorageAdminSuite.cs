@@ -10,7 +10,9 @@ namespace Test.Shared.Suites
     using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
+    using Npgsql;
     using PepperX.Core.Settings;
+    using PepperX.Core.Storage.Distributed;
     using PepperX.StorageNode.Core.Models;
     using Touchstone.Core;
 
@@ -21,6 +23,12 @@ namespace Test.Shared.Suites
     {
         private const string _Suite = "StorageAdmin";
         private const string _Base = "/v1.0/admin/storage/";
+        private const string _Jobs = "/v1.0/admin/jobs";
+        private const int _FailedAttempts = 10;
+        private const int _NewInterval = 300;
+        private const int _McpInterval = 120;
+        private const int _WaitSeconds = 30;
+        private const int _PollMs = 100;
 
         /// <summary>
         /// Build the suite.
@@ -46,7 +54,9 @@ namespace Test.Shared.Suites
                 Case("Misspelled", "Names and values that are not known are refused, and what is there is named", skip, 3, MisspelledAsync),
                 new TestCaseDescriptor(_Suite, "Ram", "A policy that needs storage nodes in RAM can be created, and given only to a container marked Volatile", RamAsync, skipReason: skip),
                 new TestCaseDescriptor(_Suite, "ReadError", "A failed read names the object on every protocol, and the container where the client knows it by that name", ReadErrorAsync, skipReason: skip),
-                Case("OpenApi", "Every schema that the document refers to is in it", skip, 1, OpenApiAsync)
+                Case("OpenApi", "Every schema that the document refers to is in it", skip, 1, OpenApiAsync),
+                new TestCaseDescriptor(_Suite, "Jobs", "Jobs of every kind are listed, filtered, summed up, read, cancelled only when their kind allows it, and retried only when Failed; schedules are changed, reset, and run now; liveness loops are listed; over REST, WebSocket, and MCP (F27)", JobsAsync, skipReason: skip),
+                new TestCaseDescriptor(_Suite, "JobsMemory", "Memory mode answers every job route from its own store", JobsMemoryAsync)
             });
         }
 
@@ -476,11 +486,21 @@ namespace Test.Shared.Suites
 
             await SendAsync(server, "POST", node + "/retire?confirmDataLoss=true", null, 200, ct).ConfigureAwait(false);
             Check.Equal(unreadable.ToString(), Text(await SendAsync(server, "POST", _Base + "unreadable/enumerate", new { IsLost = true, Container = "data" }, 200, ct).ConfigureAwait(false), "TotalRecords"), "lost objects");
-            // No repair waits for what cannot be repaired.
-            await WaitAsync(server, _Base + "jobs?state=Running", "TotalRecords", "0", ct).ConfigureAwait(false);
-            await Task.Delay(3000, ct).ConfigureAwait(false);
-            foreach (string open in new string[] { "Queued", "Running" }) Check.Equal("0", Text(await GetAsync(server, _Base + "jobs?state=" + open, ct).ConfigureAwait(false), "TotalRecords"), open + " jobs");
-            Check.True(long.Parse(Text(await GetAsync(server, _Base + "jobs", ct).ConfigureAwait(false), "TotalRecords")) <= 1, "no job is made over and over");
+            // No repair waits for what cannot be repaired. The planner looks every few seconds: its first pass after the loss may make one
+            // repair, which finds nothing to do and ends. Once it has, further passes leave no job open and make no other one.
+            await WaitAsync(server, _Base + "jobs?state=Queued", "TotalRecords", "0", ct).ConfigureAwait(false);
+            DateTime planned = DateTime.UtcNow + StorageMaintenance.PassInterval * 1.5;
+            while (DateTime.UtcNow < planned && Text(await GetAsync(server, _Base + "jobs", ct).ConfigureAwait(false), "TotalRecords") == "0") await Task.Delay(100, ct).ConfigureAwait(false);
+            foreach (string open in new string[] { "Queued", "Running" }) await WaitAsync(server, _Base + "jobs?state=" + open, "TotalRecords", "0", ct).ConfigureAwait(false);
+            string made = Text(await GetAsync(server, _Base + "jobs", ct).ConfigureAwait(false), "TotalRecords");
+            Check.True(long.Parse(made) <= 1, "one repair at most: " + made);
+            DateTime passed = DateTime.UtcNow + StorageMaintenance.PassInterval * 2.5;
+            while (DateTime.UtcNow < passed)
+            {
+                foreach (string open in new string[] { "Queued", "Running" }) Check.Equal("0", Text(await GetAsync(server, _Base + "jobs?state=" + open, ct).ConfigureAwait(false), "TotalRecords"), open + " jobs");
+                await Task.Delay(250, ct).ConfigureAwait(false);
+            }
+            Check.Equal(made, Text(await GetAsync(server, _Base + "jobs", ct).ConfigureAwait(false), "TotalRecords"), "no job is made over and over");
 
             foreach (JsonElement item in all) await SendAsync(server, "DELETE", "/v1.0/containers/data/object?key=" + Text(item, "Key"), null, 204, ct).ConfigureAwait(false);
             Check.Equal("0", Text(await GetAsync(server, _Base + "unreadable", ct).ConfigureAwait(false), "TotalRecords"), "deleted objects are no longer listed");
@@ -642,6 +662,215 @@ namespace Test.Shared.Suites
             }
         }
 
+        private static async Task JobsAsync(CancellationToken ct)
+        {
+            // No rename worker on this controller, so the Rename job stays open until the test runs it.
+            await using (RestTestServer server = await RestTestServer.StartAsync(TestTargetEnum.Durable, false, false, true, true, settings => settings.Files.RenameWorkers = 0, ct).ConfigureAwait(false))
+            {
+                await SendAsync(server, "PUT", "/v1.0/containers", new { Name = "moves" }, 201, ct).ConfigureAwait(false);
+                await SendAsync(server, "PUT", "/v1.0/containers", new { Name = "still" }, 201, ct).ConfigureAwait(false);
+                foreach (string key in new string[] { "a/x", "a/y" })
+                {
+                    using (ByteArrayContent content = new ByteArrayContent(Encoding.UTF8.GetBytes(key)))
+                    using (HttpResponseMessage response = await server.Client.PutAsync("/v1.0/containers/moves/object?key=" + Uri.EscapeDataString(key), content, ct).ConfigureAwait(false))
+                        Check.Equal(201, (int)response.StatusCode, "write " + key);
+                }
+
+                NpgsqlDataSource database = server.Server.DurableEngine!.Pg.DataSource;
+                string containerId = (string)(await ScalarAsync(database, "SELECT id FROM containers WHERE name = 'moves';", ct).ConfigureAwait(false))!;
+                await ScalarAsync(database, "SELECT pepperx_fs_rename('" + containerId + "', convert_to('a', 'UTF8'), convert_to('b', 'UTF8'), false);", ct).ConfigureAwait(false);
+
+                // The list, its filters, and what is refused.
+                JsonElement page = await GetAsync(server, _Jobs + "?kind=Rename", ct).ConfigureAwait(false);
+                Check.Equal("1", Text(page, "TotalRecords"), "one Rename job: " + page);
+                JsonElement job = page.GetProperty("Objects")[0];
+                string id = Text(job, "Id");
+                Check.True(id.StartsWith("job_", StringComparison.Ordinal), "identifier " + id);
+                Check.Equal("Rename moves Queued keys False", Text(job, "Kind") + " " + Text(job, "ContainerName") + " " + Text(job, "State") + " " + Text(job, "Unit") + " " + Text(job, "Cancellable"), "the job");
+                Check.True(Ids(await GetAsync(server, _Jobs, ct).ConfigureAwait(false)).Contains(id), "listed without a filter");
+                Check.Equal("1", Text(await GetAsync(server, _Jobs + "?kind=Rename&state=Queued&container=moves", ct).ConfigureAwait(false), "TotalRecords"), "filtered by kind, state, and container");
+                Check.Equal("0", Text(await GetAsync(server, _Jobs + "?container=still", ct).ConfigureAwait(false), "TotalRecords"), "another container");
+                Check.Equal("0", Text(await GetAsync(server, _Jobs + "?container=nowhere", ct).ConfigureAwait(false), "TotalRecords"), "a container that does not exist");
+                Check.Equal("0", Text(await GetAsync(server, _Jobs + "?kind=Rename&state=Failed", ct).ConfigureAwait(false), "TotalRecords"), "another state");
+                Check.Equal("0", Text(await GetAsync(server, _Jobs + "?kind=DeferredDelete", ct).ConfigureAwait(false), "TotalRecords"), "another kind");
+                Check.Equal("0", Text(await GetAsync(server, _Jobs + "?parentJobId=job_none", ct).ConfigureAwait(false), "TotalRecords"), "another parent");
+                Check.Equal("1", Text(await SendAsync(server, "POST", _Jobs + "/enumerate", new { Kind = "Rename", State = "Queued", Container = "moves" }, 200, ct).ConfigureAwait(false), "TotalRecords"), "enumerated with a body");
+                await RefusedAsync(server, "GET", _Jobs + "?state=Sleeping", null, 400, "BadRequest", "state must be one of", ct).ConfigureAwait(false);
+                await RefusedAsync(server, "GET", _Jobs + "?colour=blue", null, 400, "BadRequest", "colour: unknown parameter", ct).ConfigureAwait(false);
+                await SendAsync(server, "POST", _Jobs + "/enumerate", new { Stat = "Queued" }, 400, ct).ConfigureAwait(false);
+
+                // The kinds and the summary: the fixed segments are not taken as an identifier.
+                JsonElement kinds = await GetAsync(server, _Jobs + "/kinds", ct).ConfigureAwait(false);
+                Dictionary<string, JsonElement> byKind = kinds.EnumerateArray().ToDictionary(kind => Text(kind, "Kind"), kind => kind, StringComparer.Ordinal);
+                Check.Equal("False keys", Text(byKind["Rename"], "Cancellable") + " " + Text(byKind["Rename"], "Unit"), "the Rename kind");
+                Check.Equal("False", Text(byKind["DeferredDelete"], "Cancellable"), "the DeferredDelete kind");
+                Check.Equal("True False", Text(byKind["ExpirySweep"], "Cancellable") + " " + Text(byKind["ExpirySweep"], "Storage"), "the ExpirySweep kind");
+                Check.Equal("False True", Text(byKind["Repair"], "Cancellable") + " " + Text(byKind["Repair"], "Storage"), "a storage kind");
+                JsonElement summary = await GetAsync(server, _Jobs + "/summary", ct).ConfigureAwait(false);
+                JsonElement renames = KindOf(summary, "Rename");
+                Check.Equal("1 0 0", Text(renames, "Queued") + " " + Text(renames, "Running") + " " + Text(renames, "Failed"), "summary: " + summary);
+                Check.True(summary.GetProperty("Pending").GetInt64() >= 1, "pending: " + summary);
+
+                // Read, 404, and the actions that do not apply.
+                Check.Equal(id, Text(await GetAsync(server, _Jobs + "/" + id, ct).ConfigureAwait(false), "Id"), "read");
+                await RefusedAsync(server, "GET", _Jobs + "/job_none", null, 404, "NotFound", "job_none", ct).ConfigureAwait(false);
+                await RefusedAsync(server, "POST", _Jobs + "/job_none/cancel", null, 404, "NotFound", "job_none", ct).ConfigureAwait(false);
+                await RefusedAsync(server, "POST", _Jobs + "/job_none/retry", null, 404, "NotFound", "job_none", ct).ConfigureAwait(false);
+                await RefusedAsync(server, "POST", _Jobs + "/" + id + "/cancel", null, 409, "Conflict", "cannot be cancelled", ct).ConfigureAwait(false);
+                await RefusedAsync(server, "POST", _Jobs + "/" + id + "/retry", null, 409, "Conflict", "only a Failed job is retried", ct).ConfigureAwait(false);
+
+                await ScalarAsync(database, "UPDATE storage_jobs SET state = 'Failed', attempts = " + _FailedAttempts + ", error = 'disk full', node_id = NULL, claimed_until_utc = NULL WHERE id = '" + id + "' AND kind = 'Rename';", ct).ConfigureAwait(false);
+                JsonElement failed = await GetAsync(server, _Jobs + "/" + id, ct).ConfigureAwait(false);
+                Check.Equal("Failed " + _FailedAttempts + " disk full", Text(failed, "State") + " " + Text(failed, "Attempts") + " " + Text(failed, "Error"), "a failed job");
+                Check.Equal("1", Text(KindOf(await GetAsync(server, _Jobs + "/summary", ct).ConfigureAwait(false), "Rename"), "Failed"), "failed in the summary");
+                Check.Equal("1", Text(await GetAsync(server, _Jobs + "?state=Failed&kind=Rename", ct).ConfigureAwait(false), "TotalRecords"), "listed as Failed");
+
+                using (ClientWebSocket ws = await AnalyticsTestApi.WebsocketAsync(server, ct).ConfigureAwait(false))
+                {
+                    Check.Equal("1", Text(await OperateAsync(ws, "JobList", null, new { Kind = "Rename", State = "Failed" }, 200, ct).ConfigureAwait(false), "TotalRecords"), "listed over WebSocket");
+                    await OperateAsync(ws, "JobList", null, new { Stat = "Failed" }, 400, ct).ConfigureAwait(false);
+                    Check.Equal("Failed", Text(await OperateAsync(ws, "JobRead", id, null, 200, ct).ConfigureAwait(false), "State"), "read over WebSocket");
+                    Check.Equal("1", Text(KindOf(await OperateAsync(ws, "JobSummary", null, null, 200, ct).ConfigureAwait(false), "Rename"), "Failed"), "summary over WebSocket");
+                    Check.True((await OperateAsync(ws, "JobKindList", null, null, 200, ct).ConfigureAwait(false)).EnumerateArray().Any(kind => Text(kind, "Kind") == "Rename"), "kinds over WebSocket");
+                    await OperateAsync(ws, "JobRead", "job_none", null, 404, ct).ConfigureAwait(false);
+                    await OperateAsync(ws, "JobRead", null, null, 400, ct).ConfigureAwait(false);
+                    await OperateAsync(ws, "JobCancel", id, null, 409, ct).ConfigureAwait(false);
+                    JsonElement retried = await OperateAsync(ws, "JobRetry", id, null, 202, ct).ConfigureAwait(false);
+                    Check.Equal("Queued", Text(retried, "State"), "queued again over WebSocket");
+                    await OperateAsync(ws, "JobRetry", id, null, 409, ct).ConfigureAwait(false);
+                }
+
+                Check.Equal("1", Text(AnalyticsTestApi.McpResult(await AnalyticsTestApi.McpHttpAsync(server, "pepperx_job_list", "{\"kind\":\"Rename\",\"state\":\"Queued\",\"container\":\"moves\"}", ct).ConfigureAwait(false)), "TotalRecords"), "listed over MCP");
+                Check.Equal(id, Text(AnalyticsTestApi.McpResult(await AnalyticsTestApi.McpTcpAsync(server, "pepperx_job_get", "{\"id\":\"" + id + "\"}", ct).ConfigureAwait(false)), "Id"), "read over MCP");
+                Check.Equal("1", Text(KindOf(AnalyticsTestApi.McpResult(await AnalyticsTestApi.McpTcpAsync(server, "pepperx_job_summary", "{}", ct).ConfigureAwait(false)), "Rename"), "Queued"), "summary over MCP");
+                Check.True(AnalyticsTestApi.McpResult(await AnalyticsTestApi.McpTcpAsync(server, "pepperx_job_kinds", "{}", ct).ConfigureAwait(false)).EnumerateArray().Any(kind => Text(kind, "Kind") == "ExpirySweep"), "kinds over MCP");
+                string wrong = await AnalyticsTestApi.McpTcpAsync(server, "pepperx_job_list", "{\"state\":\"Sleeping\"}", ct).ConfigureAwait(false);
+                Check.True(wrong.Contains("state must be one of", StringComparison.Ordinal), "a state that does not exist: " + wrong);
+                string refused = await AnalyticsTestApi.McpTcpAsync(server, "pepperx_job_cancel", "{\"id\":\"" + id + "\"}", ct).ConfigureAwait(false);
+                Check.True(refused.Contains("cannot be cancelled", StringComparison.Ordinal), "a Rename job is not cancelled over MCP: " + refused);
+                string again = await AnalyticsTestApi.McpTcpAsync(server, "pepperx_job_retry", "{\"id\":\"" + id + "\"}", ct).ConfigureAwait(false);
+                Check.True(again.Contains("only a Failed job is retried", StringComparison.Ordinal), "a Queued job is not retried over MCP: " + again);
+
+                // The job runs to the end and stays listed as Completed; reads see the new names.
+                Check.True(await server.Server.StorageAdmin!.JobHost.RunPendingAsync(PepperX.Core.Jobs.JobKinds.Rename, ct).ConfigureAwait(false) >= 1, "the job ran");
+                JsonElement done = await GetAsync(server, _Jobs + "/" + id, ct).ConfigureAwait(false);
+                Check.Equal("Completed False", Text(done, "State") + " " + Text(done, "Cancellable"), "completed: " + done);
+                Check.Equal("a/x", Encoding.UTF8.GetString(await server.Client.GetByteArrayAsync("/v1.0/containers/moves/object?key=b/x", ct).ConfigureAwait(false)), "the object written as a/x reads as b/x");
+
+                await ScheduleChecksAsync(server, ct).ConfigureAwait(false);
+
+                // Liveness loops of this controller.
+                JsonElement loops = await WaitForNameAsync(server, _Jobs + "/liveness", "jobs.monitor", ct).ConfigureAwait(false);
+                List<string> names = loops.EnumerateArray().Select(loop => Text(loop, "Name")).ToList();
+                foreach (string name in new string[] { "jobs.scheduler", "jobs.monitor", "files.handle-lease" }) Check.True(names.Contains(name), name + " is listed: " + loops);
+                Check.True(loops.EnumerateArray().All(loop => Enum.TryParse(Text(loop, "State"), out PepperX.Core.Enums.LivenessStateEnum _)), "every loop has a state: " + loops);
+                using (ClientWebSocket ws = await AnalyticsTestApi.WebsocketAsync(server, ct).ConfigureAwait(false))
+                    Check.Equal(names.Count, (await OperateAsync(ws, "LivenessList", null, null, 200, ct).ConfigureAwait(false)).GetArrayLength(), "liveness over WebSocket");
+                Check.True(AnalyticsTestApi.McpResult(await AnalyticsTestApi.McpTcpAsync(server, "pepperx_liveness_list", "{}", ct).ConfigureAwait(false)).EnumerateArray().Any(loop => Text(loop, "Name") == "jobs.scheduler"), "liveness over MCP");
+            }
+        }
+
+        private static async Task ScheduleChecksAsync(RestTestServer server, CancellationToken ct)
+        {
+            // The job host creates the schedules of its kinds once it started.
+            JsonElement schedules = await WaitForNameAsync(server, _Jobs + "/schedules", "expiry-sweep", ct).ConfigureAwait(false);
+            Check.True(schedules.EnumerateArray().Any(schedule => Text(schedule, "Name") == "expiry-sweep"), "the expiry-sweep schedule is listed: " + schedules);
+            JsonElement sweep = schedules.EnumerateArray().First(schedule => Text(schedule, "Name") == "expiry-sweep");
+            string scheduleId = Text(sweep, "Id");
+            Check.Equal("ExpirySweep False", Text(sweep, "Kind") + " " + Text(sweep, "Overridden"), "the expiry-sweep schedule: " + sweep);
+            string defaultEnabled = Text(sweep, "Enabled");
+            string defaultInterval = Text(sweep, "IntervalSeconds");
+            Check.Equal(scheduleId, Text(await GetAsync(server, _Jobs + "/schedules/expiry-sweep", ct).ConfigureAwait(false), "Id"), "read by name");
+            Check.Equal("expiry-sweep", Text(await GetAsync(server, _Jobs + "/schedules/" + scheduleId, ct).ConfigureAwait(false), "Name"), "read by identifier");
+            await RefusedAsync(server, "GET", _Jobs + "/schedules/nothing", null, 404, "NotFound", "nothing", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "PUT", _Jobs + "/schedules/nothing", new { Enabled = true }, 404, "NotFound", "nothing", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "POST", _Jobs + "/schedules/nothing/run", null, 404, "NotFound", "nothing", ct).ConfigureAwait(false);
+
+            JsonElement changed = await SendAsync(server, "PUT", _Jobs + "/schedules/expiry-sweep", new { IntervalSeconds = _NewInterval }, 200, ct).ConfigureAwait(false);
+            Check.Equal(_NewInterval + "  True", Text(changed, "IntervalSeconds") + " " + Text(changed, "Cron") + " " + Text(changed, "Overridden"), "a new interval: " + changed);
+            await RefusedAsync(server, "PUT", _Jobs + "/schedules/expiry-sweep", new { Cron = "every minute" }, 400, "BadRequest", String.Empty, ct).ConfigureAwait(false);
+            await RefusedAsync(server, "PUT", _Jobs + "/schedules/expiry-sweep", new { Cron = "61 * * * *" }, 400, "BadRequest", String.Empty, ct).ConfigureAwait(false);
+            await RefusedAsync(server, "PUT", _Jobs + "/schedules/expiry-sweep", new { IntervalSeconds = 0 }, 400, "BadRequest", "IntervalSeconds must be", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "PUT", _Jobs + "/schedules/expiry-sweep", new { IntervalSeconds = 60, Cron = "* * * * *" }, 400, "BadRequest", "not both", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "PUT", _Jobs + "/schedules/expiry-sweep", new { Reset = true, Enabled = false }, 400, "BadRequest", "Reset", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "PUT", _Jobs + "/schedules/expiry-sweep", new { }, 400, "BadRequest", "Give Enabled", ct).ConfigureAwait(false);
+            await SendAsync(server, "PUT", _Jobs + "/schedules/expiry-sweep", new { Interval = 60 }, 400, ct).ConfigureAwait(false);
+            JsonElement cron = await SendAsync(server, "PUT", _Jobs + "/schedules/expiry-sweep", new { Cron = "*/5 * * * *" }, 200, ct).ConfigureAwait(false);
+            Check.Equal(" */5 * * * *", Text(cron, "IntervalSeconds") + " " + Text(cron, "Cron"), "a cron expression replaces the interval: " + cron);
+            Check.Equal("False", Text(await SendAsync(server, "PUT", _Jobs + "/schedules/expiry-sweep", new { Enabled = false }, 200, ct).ConfigureAwait(false), "Enabled"), "disabled");
+            JsonElement reset = await SendAsync(server, "PUT", _Jobs + "/schedules/expiry-sweep", new { Reset = true }, 200, ct).ConfigureAwait(false);
+            Check.Equal(defaultEnabled + " " + defaultInterval + "  False", Text(reset, "Enabled") + " " + Text(reset, "IntervalSeconds") + " " + Text(reset, "Cron") + " " + Text(reset, "Overridden"), "reset to the defaults: " + reset);
+
+            JsonElement run = await SendAsync(server, "POST", _Jobs + "/schedules/expiry-sweep/run", null, 202, ct).ConfigureAwait(false);
+            string runId = Text(run, "Id");
+            Check.Equal("ExpirySweep " + scheduleId, Text(run, "Kind") + " " + Text(run, "ScheduleId"), "run now: " + run);
+            Check.True(Ids(await GetAsync(server, _Jobs + "?scheduleId=" + scheduleId, ct).ConfigureAwait(false)).Contains(runId), "the run is listed by its schedule");
+            Check.True(Ids(await SendAsync(server, "POST", _Jobs + "/enumerate", new { Kind = "ExpirySweep", ScheduleId = scheduleId }, 200, ct).ConfigureAwait(false)).Contains(runId), "the run is enumerated by kind and schedule");
+
+            using (ClientWebSocket ws = await AnalyticsTestApi.WebsocketAsync(server, ct).ConfigureAwait(false))
+            {
+                Check.True((await OperateAsync(ws, "JobScheduleList", null, null, 200, ct).ConfigureAwait(false)).EnumerateArray().Any(schedule => Text(schedule, "Id") == scheduleId), "schedules over WebSocket");
+                Check.Equal(scheduleId, Text(await OperateAsync(ws, "JobScheduleRead", "expiry-sweep", null, 200, ct).ConfigureAwait(false), "Id"), "a schedule over WebSocket");
+                await OperateAsync(ws, "JobScheduleRead", "nothing", null, 404, ct).ConfigureAwait(false);
+                Check.Equal(_NewInterval.ToString(), Text(await OperateAsync(ws, "JobScheduleUpdate", "expiry-sweep", new { IntervalSeconds = _NewInterval }, 200, ct).ConfigureAwait(false), "IntervalSeconds"), "changed over WebSocket");
+                await OperateAsync(ws, "JobScheduleUpdate", "expiry-sweep", null, 400, ct).ConfigureAwait(false);
+                await OperateAsync(ws, "JobScheduleUpdate", "expiry-sweep", new { Cron = "nonsense" }, 400, ct).ConfigureAwait(false);
+                Check.Equal(scheduleId, Text(await OperateAsync(ws, "JobScheduleRun", "expiry-sweep", null, 202, ct).ConfigureAwait(false), "ScheduleId"), "run over WebSocket");
+            }
+
+            Check.True(AnalyticsTestApi.McpResult(await AnalyticsTestApi.McpTcpAsync(server, "pepperx_job_schedule_list", "{}", ct).ConfigureAwait(false)).EnumerateArray().Any(schedule => Text(schedule, "Name") == "expiry-sweep"), "schedules over MCP");
+            Check.Equal(_McpInterval.ToString(), Text(AnalyticsTestApi.McpResult(await AnalyticsTestApi.McpTcpAsync(server, "pepperx_job_schedule_update", "{\"schedule\":\"expiry-sweep\",\"intervalSeconds\":" + _McpInterval + "}", ct).ConfigureAwait(false)), "IntervalSeconds"), "changed over MCP");
+            Check.Equal(scheduleId, Text(AnalyticsTestApi.McpResult(await AnalyticsTestApi.McpHttpAsync(server, "pepperx_job_schedule_run", "{\"schedule\":\"" + scheduleId + "\"}", ct).ConfigureAwait(false)), "ScheduleId"), "run over MCP");
+        }
+
+        private static async Task<JsonElement> WaitForNameAsync(RestTestServer server, string path, string name, CancellationToken ct)
+        {
+            DateTime deadline = DateTime.UtcNow.AddSeconds(_WaitSeconds);
+            while (true)
+            {
+                JsonElement answer = await GetAsync(server, path, ct).ConfigureAwait(false);
+                if (answer.EnumerateArray().Any(item => Text(item, "Name") == name)) return answer;
+                Check.True(DateTime.UtcNow < deadline, path + " never listed " + name + ": " + answer);
+                await Task.Delay(_PollMs, ct).ConfigureAwait(false);
+            }
+        }
+
+        private static JsonElement KindOf(JsonElement summary, string kind)
+        {
+            Check.True(summary.GetProperty("Kinds").EnumerateArray().Any(item => Text(item, "Kind") == kind), kind + " is in the summary: " + summary);
+            return summary.GetProperty("Kinds").EnumerateArray().First(item => Text(item, "Kind") == kind);
+        }
+
+        private static async Task JobsMemoryAsync(CancellationToken ct)
+        {
+            await using (RestTestServer server = await RestTestServer.StartAsync(TestTargetEnum.Memory, false, false, true, true, null, ct).ConfigureAwait(false))
+            {
+                Check.Equal("0", Text(await GetAsync(server, _Jobs, ct).ConfigureAwait(false), "TotalRecords"), "no job");
+                Check.Equal("0", Text(await SendAsync(server, "POST", _Jobs + "/enumerate", new { Kind = "Rename" }, 200, ct).ConfigureAwait(false), "TotalRecords"), "no job enumerated");
+                Check.Equal("0", Text(await GetAsync(server, _Jobs + "/summary", ct).ConfigureAwait(false), "Pending"), "nothing pending");
+                Check.Equal(JsonValueKind.Array, (await GetAsync(server, _Jobs + "/kinds", ct).ConfigureAwait(false)).ValueKind, "kinds");
+                Check.Equal(JsonValueKind.Array, (await GetAsync(server, _Jobs + "/schedules", ct).ConfigureAwait(false)).ValueKind, "schedules");
+                await WaitForNameAsync(server, _Jobs + "/liveness", "jobs.scheduler", ct).ConfigureAwait(false);
+                await RefusedAsync(server, "GET", _Jobs + "/job_x", null, 404, "NotFound", "job_x", ct).ConfigureAwait(false);
+                await RefusedAsync(server, "POST", _Jobs + "/job_x/cancel", null, 404, "NotFound", "job_x", ct).ConfigureAwait(false);
+                await RefusedAsync(server, "POST", _Jobs + "/job_x/retry", null, 404, "NotFound", "job_x", ct).ConfigureAwait(false);
+                await RefusedAsync(server, "GET", _Jobs + "/schedules/nothing", null, 404, "NotFound", "nothing", ct).ConfigureAwait(false);
+                using (ClientWebSocket ws = await AnalyticsTestApi.WebsocketAsync(server, ct).ConfigureAwait(false))
+                {
+                    Check.Equal("0", Text(await OperateAsync(ws, "JobList", null, null, 200, ct).ConfigureAwait(false), "TotalRecords"), "no job over WebSocket");
+                    await OperateAsync(ws, "JobSummary", null, null, 200, ct).ConfigureAwait(false);
+                    await OperateAsync(ws, "LivenessList", null, null, 200, ct).ConfigureAwait(false);
+                }
+                Check.Equal("0", Text(AnalyticsTestApi.McpResult(await AnalyticsTestApi.McpTcpAsync(server, "pepperx_job_list", "{}", ct).ConfigureAwait(false)), "TotalRecords"), "no job over MCP");
+            }
+        }
+
+        private static async Task<object?> ScalarAsync(NpgsqlDataSource database, string sql, CancellationToken ct)
+        {
+            await using (NpgsqlCommand command = database.CreateCommand(sql))
+                return await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        }
+
         private static async Task OpenApiAsync(RestTestServer server, List<StorageNodeHarness> storage, CancellationToken ct)
         {
             JsonElement document = await GetAsync(server, "/openapi.json", ct).ConfigureAwait(false);
@@ -651,6 +880,8 @@ namespace Test.Shared.Suites
             Check.Equal(String.Empty, String.Join(", ", missing.Distinct()), "schemas that are not there");
             int routes = document.GetProperty("paths").EnumerateObject().Count(path => path.Name.StartsWith(_Base, StringComparison.Ordinal));
             Check.Equal(36, routes, "storage paths");
+            int jobs = document.GetProperty("paths").EnumerateObject().Count(path => path.Name == _Jobs || path.Name.StartsWith(_Jobs + "/", StringComparison.Ordinal));
+            Check.Equal(11, jobs, "job paths");
         }
 
         private static void Collect(JsonElement element, HashSet<string> schemas, List<string> missing)

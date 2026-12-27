@@ -11,6 +11,7 @@
 import ApiClient, { ApiError, ENVELOPE_CONTENT_TYPE, buildQuery, keyQuery, versionQuery } from '@utils/api.js';
 import { downloadBlob } from '@utils/chartExport.js';
 import { resolveKey } from '@utils/keys.js';
+import i18n from '../../i18n/index.js';
 import { UNAUTHORIZED_EVENT } from './transport.js';
 
 /**
@@ -80,6 +81,8 @@ export default class WardenDataClient extends ApiClient {
     this.nodeScope = Boolean(nodeScope);
     /** Whether the caller is a system administrator, who may read the node-wide analytics views. */
     this.systemAdmin = Boolean(systemAdmin);
+    /** A plain link to this client's URLs carries no session and would be refused (`@utils/download.js`). */
+    this.signsRequests = true;
   }
 
   /**
@@ -110,6 +113,8 @@ export default class WardenDataClient extends ApiClient {
           if (!parsed?.Error && parsed?.error) error.errorType = parsed.error;
           if (!parsed?.Message && parsed?.message) error.message = parsed.message;
           if (parsed?.details) error.details = parsed.details;
+          // Every page shows this message; Warden's own says that the request is refused, and only `details` says why.
+          if (error.status === 403 && parsed?.details?.requiredPermission) error.message = i18n.t('warden.dataPlane.denied', { permission: parsed.details.requiredPermission });
         } catch {
           // Not JSON: keep what the base client derived.
         }

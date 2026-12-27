@@ -229,13 +229,493 @@ namespace PepperX.Core.Database.Postgresql
                 new SchemaMigration(21, "Search catalog of a snapshot", new List<string>
                 {
                     "ALTER TABLE snapshots ADD COLUMN IF NOT EXISTS search_catalog jsonb NULL;"
-                })
+                }),
+
+                // archive/FILE_PROTOCOLS_PLAN.md FP1.1. Additive: every existing row is the single-extent form with default attributes and
+                // gets an object ID (one per key), every existing container gets a root object ID, and no payload moves.
+                new SchemaMigration(22, "Unified storage model: object IDs, attributes, inline content, piece lists, manifests", UnifiedStorageModel()),
+
+                // archive/FILE_PROTOCOLS_PLAN.md FP3.1. Keys that are not paths are renamed by the F20 rules (each recorded in key_renames),
+                // then the entry tree is built from the keys (no payload moves) and an object's current row is unique by object ID
+                // instead of by key. The key stays on each row as the key it was written under (OQ3).
+                new SchemaMigration(PostgresqlNamespaceSchema.MigrationVersion, "Namespace by reference: the entry tree, key renames, and object identity by ID", PostgresqlNamespaceSchema.Migration()),
+
+                // archive/FILE_PROTOCOLS_PLAN.md FP1.9 and FP2.
+                new SchemaMigration(24, "File data path: multipart file attributes", FileDataPath()),
+
+                // archive/FILE_PROTOCOLS_PLAN.md FP5.1 and FP13.1. New tables only: file protocol state (NFS and SMB) held cluster-wide (F11).
+                new SchemaMigration(25, "File protocol state: instances, clients, opens, share reservations, locks, caching grants, grace", FileProtocolState()),
+                new SchemaMigration(PostgresqlNamespaceOpsSchema.MigrationVersion, "Namespace operations: entry cache, file operations, rename, listing walk", PostgresqlNamespaceOpsSchema.Migration()),
+
+                // archive/FILE_PROTOCOLS_PLAN.md FP7.2. New tables only: NFS exports and the filehandle secret.
+                new SchemaMigration(PostgresqlNfsExportSchema.MigrationVersion, "NFS exports and the NFS filehandle secret", PostgresqlNfsExportSchema.Migration()),
+
+                // archive/FILE_PROTOCOLS_PLAN.md FP8.2: SMB shares and accounts of the controllers.
+                new SchemaMigration(28, "SMB shares and accounts", SmbSharesAndAccounts()),
+
+                // archive/FILE_PROTOCOLS_PLAN.md F27, F25, FP3.10. storage_jobs becomes the table of every job kind (new columns and indexes,
+                // no data moved) and job_schedules holds recurring work; a folder rename records a job that rewrites the stored keys
+                // under the folder in the background, and readers resolve keys under an old prefix through the entry tree meanwhile.
+                new SchemaMigration(PostgresqlRenameJobSchema.MigrationVersion, "Unified job table and schedules; partly asynchronous folder rename as its first kind", PostgresqlRenameJobSchema.Migration()),
+
+                // archive/FILE_PROTOCOLS_PLAN.md FP3.11 (F26). Additive: the deferred-delete table, the 'Unlinked' row index, and the deferral functions.
+                new SchemaMigration(PostgresqlDeferredDeleteSchema.MigrationVersion, "Unlink while open: deferred deletes keyed by object ID", PostgresqlDeferredDeleteSchema.Migration()),
+
+                // archive/FILE_PROTOCOLS_PLAN.md FP3.12. A symbolic link overwritten by content becomes a file. Moves no data.
+                new SchemaMigration(PostgresqlSymlinkSchema.MigrationVersion, "Symbolic links overwritten by content become files", PostgresqlSymlinkSchema.Migration()),
+
+                // archive/FILE_PROTOCOLS_PLAN.md FP3.12. New table only: the container root folder's attributes, so its times move like any folder's.
+                new SchemaMigration(PostgresqlRootAttributesSchema.MigrationVersion, "Container root folder attributes", PostgresqlRootAttributesSchema.Migration()),
+
+                // archive/FILE_PROTOCOLS_PLAN.md FP12.2. A new table and a function: the times of folders when any protocol changes the names in them.
+                new SchemaMigration(PostgresqlFolderTimesSchema.MigrationVersion, "Folder times for changes made by every protocol", PostgresqlFolderTimesSchema.Migration()),
+
+                // archive/FILE_PROTOCOLS_PLAN.md FP27. Additive: a rerun flag on jobs, and an index for the clones that still read a snapshot.
+                new SchemaMigration(PostgresqlFeatureJobSchema.MigrationVersion, "Background work as jobs: reruns, and snapshots kept by open clones", PostgresqlFeatureJobSchema.Migration()),
+
+                // archive/FILE_PROTOCOLS_PLAN.md FP4.9. A nullable column: the metadata object of a version without a file of its own. Moves no data.
+                new SchemaMigration(PostgresqlMetadataObjectSchema.MigrationVersion, "Metadata object of inline and multi-piece versions", PostgresqlMetadataObjectSchema.Migration()),
+
+                // archive/FILE_PROTOCOLS_PLAN.md FP6.7. A function: names in any case. Moves no data.
+                new SchemaMigration(PostgresqlDirectorySchema.MigrationVersion, "Case-insensitive names in the filesystem API", PostgresqlDirectorySchema.Migration()),
+
+                // archive/FILE_PROTOCOLS_PLAN.md FP9.8, FP10.6. New tables and nullable columns: file protocol state Warden keeps on the nodes. Moves no data.
+                new SchemaMigration(PostgresqlFileStateOwnerSchema.MigrationVersion, "File protocol state of servers outside the cluster", PostgresqlFileStateOwnerSchema.Migration()),
+
+                // archive/FILE_PROTOCOLS_PLAN.md FP4.10 and FP6.8. Triggers and functions: the names of hard-linked files in the object manifests.
+                // Queues one record for each file that has more than one name.
+                new SchemaMigration(PostgresqlLinkManifestSchema.MigrationVersion, "Hard link names in the object manifests", PostgresqlLinkManifestSchema.Migration()),
+
+                // archive/FILE_PROTOCOLS_PLAN.md FP25. A new table and an index: the folders of a snapshot, and its entries by the hash of their key.
+                new SchemaMigration(PostgresqlSnapshotTreeSchema.MigrationVersion, "Snapshots as read-only folders for file clients", PostgresqlSnapshotTreeSchema.Migration()),
+
+                // archive/FILE_PROTOCOLS_PLAN.md FP16.6. A nullable column and a table: who opened an SMB file, and orders to release what a client holds.
+                new SchemaMigration(PostgresqlFileHoldSchema.MigrationVersion, "Release of file locks and opens by an administrator", PostgresqlFileHoldSchema.Migration()),
+
+                // archive/FILE_PROTOCOLS_PLAN.md FP26. A column and an index: which snapshots have a manifest that names the pieces of their files.
+                new SchemaMigration(PostgresqlSnapshotManifestSchema.MigrationVersion, "Snapshot manifests with the pieces of files", PostgresqlSnapshotManifestSchema.Migration()),
+
+                // archive/FILE_PROTOCOLS_PLAN.md FP28. Functions and a trigger: a file deleted in a versioned container leaves its folder.
+                new SchemaMigration(PostgresqlRemovedNameSchema.MigrationVersion, "Names of files deleted in versioned containers", PostgresqlRemovedNameSchema.Migration()),
+
+                // archive/FILE_PROTOCOLS_PLAN.md L12. Two new tables and a sequence: NFSv3 clients that are told when their locks are lost.
+                new SchemaMigration(PostgresqlNfsMonitorSchema.MigrationVersion, "NFSv3 clients to notify after a failure", PostgresqlNfsMonitorSchema.Migration()),
+                new SchemaMigration(PostgresqlCachingIndexSchema.MigrationVersion, "Containers with caching grants by protocol", PostgresqlCachingIndexSchema.Migration())
             };
         }
 
         #endregion
 
         #region Private-Methods
+
+        // archive/FILE_PROTOCOLS_PLAN.md FP1.9 and FP2. Every statement is idempotent.
+        private static List<string> FileDataPath()
+        {
+            return new List<string>
+            {
+                // The completed object's file attributes, named at CreateMultipartUpload.
+                @"ALTER TABLE multipart_uploads ADD COLUMN IF NOT EXISTS file_attributes jsonb;"
+            };
+        }
+
+        // archive/FILE_PROTOCOLS_PLAN.md "Locks, opens, and caching state", FP5.1, and the caching-grant schema FP13 uses. Every row names the
+        // object it is about (container_id, object_id) when the protocol key can be resolved to one, the instance that owns it, and
+        // the controller (node_id) that instance runs on. Leases are per instance (fs_state_instances) and, for NFS, per client
+        // (fs_clients), so a renewal updates one row, not every lock. Byte offsets are unsigned 64-bit and kept as numeric(20, 0).
+        // Every statement is idempotent.
+        // archive/FILE_PROTOCOLS_PLAN.md FP8.2. A share names a container (deleted with it) and the object ID of the folder it offers;
+        // an account keeps its NT one-way function value encrypted with the account key (smb_secrets, unless Smb.AccountKey is
+        // set). Names are unique ignoring case, as Windows compares them. Every statement is idempotent.
+        private static List<string> SmbSharesAndAccounts()
+        {
+            return new List<string>
+            {
+                @"CREATE TABLE IF NOT EXISTS smb_shares (
+                    id varchar(64) PRIMARY KEY,
+                    name varchar(80) NOT NULL,
+                    name_folded varchar(80) NOT NULL,
+                    container_id varchar(64) NOT NULL REFERENCES containers(id) ON DELETE CASCADE,
+                    path text NOT NULL,
+                    folder_object_id bigint NOT NULL,
+                    client_networks text[] NOT NULL,
+                    read_only boolean NOT NULL,
+                    accounts text[] NULL,
+                    guest_access varchar(16) NOT NULL,
+                    encryption varchar(16) NOT NULL,
+                    write_through_always boolean NOT NULL,
+                    last_client_address varchar(64) NULL,
+                    last_client_utc timestamptz NULL,
+                    created_utc timestamptz NOT NULL,
+                    last_update_utc timestamptz NOT NULL
+                );",
+                @"CREATE UNIQUE INDEX IF NOT EXISTS ux_smb_shares_name ON smb_shares (name_folded);",
+                @"CREATE INDEX IF NOT EXISTS ix_smb_shares_container ON smb_shares (container_id);",
+                @"CREATE TABLE IF NOT EXISTS smb_accounts (
+                    name varchar(32) NOT NULL,
+                    name_folded varchar(32) PRIMARY KEY,
+                    uid bigint NOT NULL,
+                    gid bigint NOT NULL,
+                    groups bigint[] NOT NULL,
+                    nt_hash text NULL,
+                    password_set_utc timestamptz NULL,
+                    created_utc timestamptz NOT NULL,
+                    last_update_utc timestamptz NOT NULL
+                );",
+                @"CREATE TABLE IF NOT EXISTS smb_secrets (
+                    name varchar(64) PRIMARY KEY,
+                    value text NOT NULL
+                );"
+            };
+        }
+
+        private static List<string> FileProtocolState()
+        {
+            return new List<string>
+            {
+                // One row per protocol server instance (an OpenNFS server or an OpenCIFS host) with its lease. The owning controller
+                // renews every instance it runs; an instance whose lease lapsed has failed, and the janitor releases its state.
+                @"CREATE TABLE IF NOT EXISTS fs_state_instances (
+                    protocol varchar(8) NOT NULL,
+                    instance_id varchar(256) NOT NULL,
+                    node_id varchar(64) NOT NULL,
+                    lease_ms bigint NOT NULL,
+                    registered_utc timestamptz NOT NULL,
+                    expires_utc timestamptz NOT NULL,
+                    PRIMARY KEY (protocol, instance_id)
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_state_instances_node ON fs_state_instances (node_id);",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_state_instances_expires ON fs_state_instances (protocol, expires_utc);",
+
+                // NFSv4 client records (RFC 7530 9.1, RFC 8881 2.4) with their own lease (null: never expires).
+                @"CREATE TABLE IF NOT EXISTS fs_clients (
+                    client_key text PRIMARY KEY,
+                    identity text NOT NULL,
+                    instance_id varchar(256) NOT NULL,
+                    node_id varchar(64) NOT NULL,
+                    client_protocol varchar(32) NOT NULL,
+                    expires_utc timestamptz NULL,
+                    updated_utc timestamptz NOT NULL
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_clients_identity ON fs_clients (identity);",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_clients_instance ON fs_clients (instance_id);",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_clients_expires ON fs_clients (expires_utc) WHERE expires_utc IS NOT NULL;",
+
+                // Opens of both protocols. file_key is the protocol's key as given; file_match is the form keys are compared in
+                // (NFS path keys compare case-insensitively). client_key is the NFS client key or the SMB client GUID.
+                @"CREATE TABLE IF NOT EXISTS fs_opens (
+                    id bigserial PRIMARY KEY,
+                    protocol varchar(8) NOT NULL,
+                    open_key text NOT NULL,
+                    file_key text NOT NULL,
+                    file_match text NOT NULL,
+                    container_id varchar(64) NULL,
+                    object_id bigint NULL,
+                    client_key text NULL,
+                    owner_key text NULL,
+                    instance_id varchar(256) NOT NULL,
+                    node_id varchar(64) NOT NULL,
+                    desired_access bigint NOT NULL DEFAULT 0,
+                    is_directory boolean NOT NULL DEFAULT false,
+                    is_detached boolean NOT NULL DEFAULT false,
+                    ordinal integer NOT NULL DEFAULT 0,
+                    created_utc timestamptz NOT NULL
+                );",
+                @"CREATE UNIQUE INDEX IF NOT EXISTS ux_fs_opens_key ON fs_opens (protocol, file_match, open_key);",
+                @"CREATE UNIQUE INDEX IF NOT EXISTS ux_fs_opens_nfs_key ON fs_opens (open_key) WHERE protocol = 'Nfs';",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_opens_client ON fs_opens (client_key) WHERE client_key IS NOT NULL;",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_opens_instance ON fs_opens (protocol, instance_id);",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_opens_object ON fs_opens (container_id, object_id) WHERE object_id IS NOT NULL;",
+
+                // The share reservation of an open (NFSv4 OPEN share_access and share_deny, SMB DesiredAccess and ShareAccess),
+                // in protocol-neutral bits beside the protocol's own, so a check on one object can see both protocols.
+                @"CREATE TABLE IF NOT EXISTS fs_share_reservations (
+                    open_id bigint PRIMARY KEY REFERENCES fs_opens(id) ON DELETE CASCADE,
+                    protocol varchar(8) NOT NULL,
+                    file_match text NOT NULL,
+                    container_id varchar(64) NULL,
+                    object_id bigint NULL,
+                    instance_id varchar(256) NOT NULL,
+                    node_id varchar(64) NOT NULL,
+                    access_read boolean NOT NULL,
+                    access_write boolean NOT NULL,
+                    access_delete boolean NOT NULL,
+                    deny_read boolean NOT NULL,
+                    deny_write boolean NOT NULL,
+                    deny_delete boolean NOT NULL,
+                    share_access integer NOT NULL,
+                    share_deny integer NOT NULL
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_share_reservations_file ON fs_share_reservations (file_match);",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_share_reservations_object ON fs_share_reservations (container_id, object_id) WHERE object_id IS NOT NULL;",
+
+                // Byte-range locks (NFSv4 LOCK, NLM, SMB LOCK). first_byte and last_byte are inclusive; range_offset and range_length
+                // are the protocol's own form (length 0 means to the end of the file in NFS and an empty range in SMB).
+                @"CREATE TABLE IF NOT EXISTS fs_locks (
+                    id bigserial PRIMARY KEY,
+                    protocol varchar(8) NOT NULL,
+                    file_key text NOT NULL,
+                    file_match text NOT NULL,
+                    container_id varchar(64) NULL,
+                    object_id bigint NULL,
+                    client_key text NULL,
+                    owner_key text NOT NULL,
+                    owner_caller text NULL,
+                    owner_pid integer NULL,
+                    owner_handle bytea NULL,
+                    instance_id varchar(256) NOT NULL,
+                    node_id varchar(64) NOT NULL,
+                    first_byte numeric(20, 0) NOT NULL,
+                    last_byte numeric(20, 0) NOT NULL,
+                    range_offset numeric(20, 0) NOT NULL,
+                    range_length numeric(20, 0) NOT NULL,
+                    exclusive boolean NOT NULL,
+                    ordinal integer NOT NULL DEFAULT 0,
+                    created_utc timestamptz NOT NULL
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_locks_file ON fs_locks (protocol, file_match, first_byte);",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_locks_client ON fs_locks (client_key) WHERE client_key IS NOT NULL;",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_locks_instance ON fs_locks (protocol, instance_id);",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_locks_object ON fs_locks (container_id, object_id) WHERE object_id IS NOT NULL;",
+
+                // NFSv4 lock owners that hold locks on a file, for reclaim checks after a failure.
+                @"CREATE TABLE IF NOT EXISTS fs_lock_owners (
+                    client_key text NOT NULL,
+                    owner_key text NOT NULL,
+                    file_match text NOT NULL,
+                    file_key text NOT NULL,
+                    instance_id varchar(256) NOT NULL,
+                    node_id varchar(64) NOT NULL,
+                    PRIMARY KEY (client_key, owner_key, file_match)
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_lock_owners_instance ON fs_lock_owners (instance_id);",
+
+                // Caching grants (FP13): NFS read and write delegations, SMB oplocks, and SMB file and directory leases. An SMB grant
+                // belongs to its open (open_id) and goes with it; an NFS delegation is keyed by its delegation key. recall_requested_utc
+                // marks a grant another instance or protocol asked to be recalled or broken.
+                @"CREATE TABLE IF NOT EXISTS fs_caching_grants (
+                    id bigserial PRIMARY KEY,
+                    protocol varchar(8) NOT NULL,
+                    grant_key text NOT NULL,
+                    kind varchar(24) NOT NULL,
+                    file_key text NOT NULL,
+                    file_match text NOT NULL,
+                    container_id varchar(64) NULL,
+                    object_id bigint NULL,
+                    open_id bigint NULL REFERENCES fs_opens(id) ON DELETE CASCADE,
+                    client_key text NULL,
+                    instance_id varchar(256) NOT NULL,
+                    node_id varchar(64) NOT NULL,
+                    oplock_level smallint NOT NULL DEFAULT 0,
+                    lease_key uuid NULL,
+                    lease_state integer NOT NULL DEFAULT 0,
+                    is_breaking boolean NOT NULL DEFAULT false,
+                    recall_requested_utc timestamptz NULL,
+                    granted_utc timestamptz NOT NULL
+                );",
+                @"CREATE UNIQUE INDEX IF NOT EXISTS ux_fs_caching_grants_key ON fs_caching_grants (protocol, grant_key) WHERE open_id IS NULL;",
+                @"CREATE UNIQUE INDEX IF NOT EXISTS ux_fs_caching_grants_open ON fs_caching_grants (open_id) WHERE open_id IS NOT NULL;",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_caching_grants_file ON fs_caching_grants (protocol, file_match);",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_caching_grants_object ON fs_caching_grants (container_id, object_id) WHERE object_id IS NOT NULL;",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_caching_grants_recall ON fs_caching_grants (instance_id) WHERE recall_requested_utc IS NOT NULL;",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_caching_grants_client ON fs_caching_grants (client_key) WHERE client_key IS NOT NULL;",
+
+                // The versioned record per SMB file the OpenCIFS store compares and swaps on, and its delete-pending flag.
+                @"CREATE SEQUENCE IF NOT EXISTS fs_smb_version_seq;",
+                @"CREATE TABLE IF NOT EXISTS fs_smb_files (
+                    volume_id varchar(256) NOT NULL,
+                    file_id bigint NOT NULL,
+                    file_match text NOT NULL,
+                    container_id varchar(64) NULL,
+                    object_id bigint NULL,
+                    version bigint NOT NULL,
+                    is_delete_pending boolean NOT NULL DEFAULT false,
+                    updated_utc timestamptz NOT NULL,
+                    PRIMARY KEY (volume_id, file_id)
+                );",
+
+                // SMB break requests on their way from one instance to the instance that owns the open, and the answer back.
+                @"CREATE TABLE IF NOT EXISTS fs_break_requests (
+                    id bigserial PRIMARY KEY,
+                    target_instance_id varchar(256) NOT NULL,
+                    target_open_id varchar(256) NOT NULL,
+                    volume_id varchar(256) NOT NULL,
+                    file_id bigint NOT NULL,
+                    break_caching integer NOT NULL,
+                    requester_instance_id varchar(256) NULL,
+                    created_utc timestamptz NOT NULL,
+                    claimed_utc timestamptz NULL,
+                    completed_utc timestamptz NULL,
+                    outcome integer NULL,
+                    remaining_caching integer NULL
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_break_requests_target ON fs_break_requests (target_instance_id) WHERE claimed_utc IS NULL;",
+
+                // The NFS grace period (one per cluster) and what each client may reclaim in it (RFC 7530 9.6.2, RFC 8881 8.4.2).
+                @"CREATE SEQUENCE IF NOT EXISTS fs_grace_generation_seq;",
+                @"CREATE TABLE IF NOT EXISTS fs_grace (
+                    protocol varchar(8) PRIMARY KEY,
+                    generation bigint NOT NULL,
+                    starts_utc timestamptz NOT NULL,
+                    ends_utc timestamptz NOT NULL,
+                    reason integer NOT NULL,
+                    instance_ids text[] NOT NULL
+                );",
+                @"CREATE TABLE IF NOT EXISTS fs_reclaims (
+                    id bigserial PRIMARY KEY,
+                    protocol varchar(8) NOT NULL,
+                    kind varchar(16) NOT NULL,
+                    identity text NOT NULL,
+                    owner_key text NULL,
+                    file_key text NOT NULL,
+                    file_match text NOT NULL,
+                    container_id varchar(64) NULL,
+                    object_id bigint NULL,
+                    share_access integer NOT NULL DEFAULT 0,
+                    share_deny integer NOT NULL DEFAULT 0,
+                    first_byte numeric(20, 0) NOT NULL DEFAULT 0,
+                    last_byte numeric(20, 0) NOT NULL DEFAULT 0,
+                    exclusive boolean NOT NULL DEFAULT false
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_reclaims_identity ON fs_reclaims (protocol, identity, kind);",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_reclaims_file ON fs_reclaims (protocol, file_match);"
+            };
+        }
+
+        // archive/FILE_PROTOCOLS_PLAN.md FP1.1 and docs/MULTIPROTOCOL_STORAGE_LAYOUT.md 4.2 to 4.15. Every statement is idempotent.
+        private static List<string> UnifiedStorageModel()
+        {
+            return new List<string>
+            {
+                // 4.1: object IDs come from one cluster-wide sequence and are never reused. Every version of a key shares one.
+                @"CREATE SEQUENCE IF NOT EXISTS object_id_seq;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS object_id bigint;",
+                @"WITH k AS (SELECT container_id, object_key, nextval('object_id_seq') AS oid
+                        FROM (SELECT DISTINCT container_id, object_key FROM extents WHERE object_id IS NULL) d)
+                    UPDATE extents e SET object_id = k.oid FROM k
+                    WHERE e.object_id IS NULL AND e.container_id = k.container_id AND e.object_key = k.object_key;",
+                @"ALTER TABLE extents ALTER COLUMN object_id SET DEFAULT nextval('object_id_seq');",
+                @"ALTER TABLE extents ALTER COLUMN object_id SET NOT NULL;",
+                @"CREATE INDEX IF NOT EXISTS ix_extents_object ON extents (object_id);",
+
+                // 4.2, 4.3: the content form (0 one extent, 1 inline, 2 pieces, 3 none) and inline bytes.
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS content_form smallint NOT NULL DEFAULT 0;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS inline_content bytea;",
+
+                // 4.6: POSIX attributes. The defaults are what every existing object has: 0644, owner and group 0, one link,
+                // the archive bit; a null time means the version's own times. The change counter is the existing version column.
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS mode integer NOT NULL DEFAULT 420;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS uid bigint NOT NULL DEFAULT 0;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS gid bigint NOT NULL DEFAULT 0;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS nlink integer NOT NULL DEFAULT 1;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS atime_utc timestamptz;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS mtime_utc timestamptz;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS ctime_utc timestamptz;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS birth_utc timestamptz;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS dos_attributes integer NOT NULL DEFAULT 32;",
+
+                // 4.10: whether manifest records describe the object (a rebuild restores it from them).
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS manifested boolean NOT NULL DEFAULT false;",
+
+                // 4.4: piece lists. Destroying a version row drops its pieces (CASCADE); the database refuses to drop an extent a
+                // piece names (RESTRICT). Pieces never overlap; a gap is a hole.
+                @"CREATE TABLE IF NOT EXISTS content_pieces (
+                    version_row_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+                    piece_index integer NOT NULL,
+                    object_offset bigint NOT NULL,
+                    length bigint NOT NULL,
+                    extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE RESTRICT,
+                    extent_offset bigint NOT NULL,
+                    crc32c integer,
+                    PRIMARY KEY (version_row_id, piece_index),
+                    CHECK (length > 0 AND object_offset >= 0 AND extent_offset >= 0)
+                );",
+                @"CREATE UNIQUE INDEX IF NOT EXISTS ux_content_pieces_offset ON content_pieces (version_row_id, object_offset);",
+                @"CREATE INDEX IF NOT EXISTS ix_content_pieces_extent ON content_pieces (extent_id);",
+                @"CREATE INDEX IF NOT EXISTS ix_extents_piece ON extents (id) WHERE state = 'Piece';",
+
+                // 4.15, OQ17: a multipart part can be a data extent a completion references (FP2.6 fills these).
+                @"ALTER TABLE multipart_parts ADD COLUMN IF NOT EXISTS extent_id varchar(64) REFERENCES extents(id) ON DELETE RESTRICT;",
+                @"ALTER TABLE multipart_parts ADD COLUMN IF NOT EXISTS piece_crc32c integer[];",
+                @"CREATE INDEX IF NOT EXISTS ix_multipart_parts_extent ON multipart_parts (extent_id) WHERE extent_id IS NOT NULL;",
+
+                // F3, F14, OQ2: the piece size and name case fixed at creation, the root directory's object ID, and the default
+                // attributes of objects written without any (null: the Files settings).
+                @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS root_object_id bigint;",
+                @"UPDATE containers SET root_object_id = nextval('object_id_seq') WHERE root_object_id IS NULL;",
+                @"ALTER TABLE containers ALTER COLUMN root_object_id SET DEFAULT nextval('object_id_seq');",
+                @"ALTER TABLE containers ALTER COLUMN root_object_id SET NOT NULL;",
+                @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS piece_bytes integer NOT NULL DEFAULT 4194304;",
+                @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS name_case varchar(16) NOT NULL DEFAULT 'Sensitive';",
+                @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS default_uid bigint;",
+                @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS default_gid bigint;",
+                @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS default_file_mode integer;",
+                @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS default_directory_mode integer;",
+
+                // FP1.7: what each controller's build understands, and features the cluster turned on once every controller did.
+                @"ALTER TABLE nodes ADD COLUMN IF NOT EXISTS capabilities text[] NOT NULL DEFAULT '{}';",
+                @"CREATE TABLE IF NOT EXISTS cluster_features (
+                    name varchar(64) PRIMARY KEY,
+                    enabled_utc timestamptz NOT NULL DEFAULT now()
+                );",
+
+                // 4.10, OQ11: manifest records wait here, queued in the transaction of the change they describe, until a writer
+                // puts them in a segment (a system extent of kind ObjectManifest) on the storage nodes.
+                @"CREATE TABLE IF NOT EXISTS manifest_queue (
+                    id bigserial PRIMARY KEY,
+                    container_id varchar(64) NOT NULL,
+                    object_id bigint NOT NULL,
+                    xid xid8 NOT NULL DEFAULT pg_current_xact_id(),
+                    record jsonb NOT NULL,
+                    created_utc timestamptz NOT NULL DEFAULT now()
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_manifest_queue_container ON manifest_queue (container_id, id);",
+                @"CREATE INDEX IF NOT EXISTS ix_manifest_queue_object ON manifest_queue (object_id, xid);",
+
+                // The segments written for each container: deltas, and checkpoints (the full manifested state of the container),
+                // after which every earlier segment is retired.
+                @"CREATE SEQUENCE IF NOT EXISTS manifest_segment_seq;",
+                @"CREATE TABLE IF NOT EXISTS manifest_segments (
+                    container_id varchar(64) NOT NULL,
+                    segment bigint NOT NULL,
+                    checkpoint boolean NOT NULL DEFAULT false,
+                    records integer NOT NULL DEFAULT 0,
+                    created_utc timestamptz NOT NULL DEFAULT now(),
+                    PRIMARY KEY (container_id, segment)
+                );",
+
+                // When a manifested object's current row stops being current and no manifested row replaced it in the same
+                // transaction, a release record says the object is gone (Deleted) or that its extent header describes it again.
+                // When a manifested version row is destroyed, a purge record says a rebuild must not bring it back.
+                @"CREATE OR REPLACE FUNCTION pepperx_manifest_release() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF TG_OP = 'DELETE' AND OLD.state <> 'Active' THEN
+                        INSERT INTO manifest_queue (container_id, object_id, record) VALUES (OLD.container_id, OLD.object_id,
+                            jsonb_build_object('Kind', 'Purge', 'ObjectId', OLD.object_id, 'ContainerId', OLD.container_id,
+                                'VersionRowId', OLD.id, 'ChangeCounter', OLD.version));
+                        RETURN NULL;
+                    END IF;
+                    IF EXISTS (SELECT 1 FROM extents a WHERE a.object_id = OLD.object_id AND a.state = 'Active' AND a.manifested) THEN
+                        RETURN NULL;
+                    END IF;
+                    IF EXISTS (SELECT 1 FROM manifest_queue q WHERE q.object_id = OLD.object_id AND q.xid = pg_current_xact_id()
+                        AND q.record->>'Kind' = 'Release') THEN
+                        RETURN NULL;
+                    END IF;
+                    INSERT INTO manifest_queue (container_id, object_id, record) VALUES (OLD.container_id, OLD.object_id,
+                        jsonb_build_object('Kind', 'Release', 'ObjectId', OLD.object_id, 'ContainerId', OLD.container_id,
+                            'VersionRowId', OLD.id, 'ChangeCounter', OLD.version,
+                            'Deleted', NOT EXISTS (SELECT 1 FROM extents a WHERE a.object_id = OLD.object_id AND a.state = 'Active')));
+                    RETURN NULL;
+                END;
+                $$;",
+                @"DROP TRIGGER IF EXISTS trg_extents_manifest_release_update ON extents;",
+                @"DROP TRIGGER IF EXISTS trg_extents_manifest_release_delete ON extents;",
+                @"CREATE CONSTRAINT TRIGGER trg_extents_manifest_release_update AFTER UPDATE OF state ON extents DEFERRABLE INITIALLY DEFERRED
+                    FOR EACH ROW WHEN (OLD.manifested AND OLD.state = 'Active' AND NEW.state <> 'Active') EXECUTE FUNCTION pepperx_manifest_release();",
+                @"CREATE CONSTRAINT TRIGGER trg_extents_manifest_release_delete AFTER DELETE ON extents DEFERRABLE INITIALLY DEFERRED
+                    FOR EACH ROW WHEN (OLD.manifested AND OLD.state IN ('Active', 'Noncurrent', 'Deleting', 'Retained')) EXECUTE FUNCTION pepperx_manifest_release();"
+            };
+        }
 
         // archive/STORAGE_BACKEND_PLAN.md ST3 to ST12. A pure addition: no existing row changes, and nothing in these tables is needed to read
         // what an earlier version wrote.

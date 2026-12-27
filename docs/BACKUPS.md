@@ -7,7 +7,7 @@ so the backup can be restored byte for byte later.
 
 Backups are a Durable-mode feature. A Memory-mode controller refuses them (see [Memory mode](#memory-mode)).
 
-This document covers PepperX v0.6.0, which is alpha software. The design is decision D37 in
+This document covers PepperX v0.7.0, which is alpha software. The design is decision D37 in
 [`archive/V020_PLAN.md`](../archive/V020_PLAN.md).
 
 ---
@@ -25,7 +25,7 @@ This document covers PepperX v0.6.0, which is alpha software. The design is deci
 - [WebSockets and MCP](#websockets-and-mcp)
 - [Settings](#settings)
 - [Retention](#retention)
-- [The janitor](#the-janitor)
+- [Cleanup](#cleanup)
 - [Statistics, metrics, and events](#statistics-metrics-and-events)
 - [Memory mode](#memory-mode)
 - [Limitations and recorded deviations](#limitations-and-recorded-deviations)
@@ -62,7 +62,8 @@ with periodic snapshot extents. A backup:
    current snapshot extent if that snapshot holds the version the transaction sees, or writes a new snapshot of
    that version first and references it once the transaction ends;
 4. writes a metadata export (each object's key, labels, tags, metadata object, content type, expiry,
-   and extent, and for a string its user metadata, content headers, checksum, and part layout)
+   and extent, and for a string its user metadata, content headers, checksum, part layout, and file attributes; for a
+   version stored inline, its bytes, and for a piece-list version, its piece list with each data extent's file)
    to an extent of its own on the storage nodes, under the default protection policy. The backup's `ExportLocation` is
    `backups/<backup id>`. A key
    that is valid UTF-8 is written as `Key`; any other key as `"Key": null` plus `KeyBase64`, its bytes
@@ -103,7 +104,7 @@ the others say why a file exists.
 **Write intents.** Every extent file write (a string, a completed multipart upload, a structured-value
 snapshot) first records a `Pending` row naming the file. The transaction that commits the value
 promotes the row. A write that never commits (a crash, an aborted transaction) leaves the `Pending`
-row, and the janitor reclaims it and its file after `Storage.PendingExtentTimeoutSeconds`. So every
+row, and the `extent-cleanup` schedule reclaims it and its file after `Storage.PendingExtentTimeoutSeconds`. So every
 file PepperX writes has a row that names it, and a file is never judged garbage because a row is
 missing.
 
@@ -114,7 +115,7 @@ takes a lock on the same row through its foreign key, so a reference cannot appe
 being destroyed.
 
 **Retained extents** are invisible everywhere except the backup statistics. When the last reference
-goes (the backup is deleted, or retention removes it), the next reclaim or janitor pass destroys the
+goes (the backup is deleted, or retention removes it), the next reclaim or `extent-cleanup` pass destroys the
 file.
 
 **Snapshots** are one immutable extent row per snapshot of a structured value, with
@@ -192,8 +193,13 @@ answers `202` at once with the record in state `Creating`; read it to follow `Pr
 | `Error` | Why a `Failed` backup failed |
 
 A backup of a missing container is `404`. A backup that fails releases its references and keeps its
-record in state `Failed` so the error can be read. If the controller taking a backup dies, the janitor marks
-the backup `Failed` once it has made no progress for `Backups.StaleCreatingSeconds`.
+record in state `Failed` so the error can be read.
+
+**A backup is a job.** Taking, restoring, and deleting a backup run as `Backup`, `Restore`, and `BackupDelete` jobs
+([JOBS.md](JOBS.md)); `PlannedObjects`, `ProcessedObjects`, and `Progress` come from the job. If the controller dies, another one
+takes the job over: a backup that had not captured its scope yet captures it then, and it is `Completed` only once its
+export is written. Retrying the job of a `Failed` backup takes it again. A client that disconnects does not stop a backup or a restore;
+cancel the job. A cancelled backup is `Failed` and holds nothing.
 
 ---
 
@@ -304,6 +310,25 @@ export first.
 
 Each restored object publishes a `Written` event, and the restore publishes one `BackupRestored`
 event.
+
+**Export format versions.** The export starts with `FormatVersion`. Version 2 (0.7.0) adds the
+`InlineContent` (base64) of a version stored inline, the `Pieces` of a piece-list version (each
+piece's object offset, length, data extent, extent offset, CRC-32C, and file location), and `Posix`
+(file attributes) to the object records; the backup references the data extents through the version
+rows, and a registration from the export adds them as `Retained`. A version 1 export, from an earlier
+build, still restores: whole-object versions as before, and inline or piece-list versions through
+their rows in the database that took the backup. Into a database that never saw them, those are
+skipped with a warning and come back from the object manifests (see [`STORAGE.md`](STORAGE.md#object-content-and-manifests)).
+Version 3 (0.7.0) adds `Links` to the record of a file with more than one name (hard links): its other names, as full
+keys. Every version 2 record already carries the object's `ObjectId`.
+
+**What a restore brings back of a file (format 3).** A restore gives each restored object the record's object ID when
+that ID is free in the target, so a restore in place over the original (`ClearTarget`, or after the originals were
+deleted) brings back the same object IDs, and a restore beside the live originals (another `TargetContainer`) gives
+new ones. The file attributes (`Posix`: mode, owner, group, times) come back with each object. A symbolic link comes
+back as a link (its target is its content, as everywhere). A file with hard links comes back as one object under all
+of its names. Version 1 and 2 exports restore unchanged: their objects get object IDs, default file attributes where
+the record has none, and one name each.
 
 ---
 
@@ -424,8 +449,8 @@ The dashboard has a Backups page, and the C#, Python, and JavaScript SDKs have b
 |---|---|---|---|
 | `Backups.RetentionDays` | `0` | 0 to 36,500 | Days a new backup is kept, unless its request says otherwise. `0` keeps it until deleted. Set on each backup when it is created (its `ExpiresUtc`), so changing it does not affect existing backups. |
 | `Backups.MaxBackups` | `0` | 0 to 100,000 | Most completed backups kept; the oldest beyond it are deleted. `0` for no limit. |
-| `Backups.StaleCreatingSeconds` | `900` | 60 to 86,400 | A backup in `Creating` with no progress for this long is marked `Failed` (its controller died). |
-| `Storage.PendingExtentTimeoutSeconds` | `3600` | 60 to 604,800 | How long a write intent may stay uncommitted before the janitor reclaims it and its file. Must be longer than any write can take. |
+| `Backups.StaleCreatingSeconds` | `900` | 60 to 86,400 | A backup in `Creating` with no progress for this long and no job (an older version was taking it) is marked `Failed`. |
+| `Storage.PendingExtentTimeoutSeconds` | `3600` | 60 to 604,800 | How long a write intent may stay uncommitted before it is reclaimed with its file. Must be longer than any write can take. |
 
 Values outside a range are clamped. These settings are read from the settings file at startup.
 
@@ -433,23 +458,24 @@ Values outside a range are clamped. These settings are read from the settings fi
 
 ## Retention
 
-On every janitor pass the backup service deletes completed backups whose `ExpiresUtc` has passed,
+The `backup-retention` schedule deletes completed backups whose `ExpiresUtc` has passed,
 then the oldest completed backups beyond `Backups.MaxBackups`. Each deletion releases references
 exactly as `DELETE /v1.0/backups/{id}` does and publishes `BackupDeleted`.
 
 ---
 
-## The janitor
+## Cleanup
 
-The janitor runs every `Cluster.JanitorIntervalSeconds` on each controller. For backups and references it:
+Schedules do the cleanup, each as one job for the cluster every `Cluster.JanitorIntervalSeconds`:
 
-- reclaims `Pending` rows older than `Storage.PendingExtentTimeoutSeconds` and their files (a write
+- `extent-cleanup` reclaims `Pending` rows older than `Storage.PendingExtentTimeoutSeconds` and their files (a write
   that committed has already consumed its intent, so it is never touched);
-- reclaims `Retained` extents whose last reference has gone;
-- runs retention and fails stale `Creating` backups;
-- publishes the reference figures for the statistics and gauges.
+- `extent-cleanup` also reclaims `Retained` extents whose last reference has gone;
+- `backup-retention` runs retention.
 
-Once an hour it also lists extents that the database has shards of but no row for. They are logged at Warn and
+Each controller refreshes the reference figures for the statistics and gauges itself.
+
+Once an hour, `unreferenced-files` lists extents that the database has shards of but no row for. They are logged at Warn and
 counted in the `pepperx.storage.unreferenced_files` and `pepperx.storage.unreferenced_bytes` gauges. `rehydrate --mode Verify` lists
 them, and `rehydrate --mode Repair` adopts them. Files on a storage node that the database does not know at all are counted apart, in
 `OrphanShards` of the storage health. PepperX deletes neither by itself, because the database may be an older copy:
@@ -470,7 +496,7 @@ them, and `rehydrate --mode Repair` adopts them. Files on a storage node that th
 | `RetainedExtents`, `RetainedBytes` | Extents kept only because a backup or a restored object references them |
 | `PendingExtents` | Write intents not yet committed |
 | `SnapshotExtents` | Current structured-value snapshot extents |
-| `UnreferencedFiles`, `UnreferencedBytes` | Extents that no row names, and their bytes, as of the janitor's last pass |
+| `UnreferencedFiles`, `UnreferencedBytes` | Extents that no row names, and their bytes, as of the last `unreferenced-files` job |
 
 Metrics, exported when telemetry is on (see [`TELEMETRY.md`](TELEMETRY.md)):
 
@@ -525,12 +551,12 @@ The WebSocket operations and MCP tools return the same error, `POST /v1.0/admin/
   Strings keep theirs.
 - ~~**Strings and structured values are captured at slightly different moments.**~~ Fixed in v0.6.0: strings and
   structured values are read in one `REPEATABLE READ` transaction, so a backup shows every object as of one point in
-  time. While a backup is `Creating`, no extent in its scope is reclaimed, and the janitor releases what was kept once
+  time. While a backup is `Creating`, no extent in its scope is reclaimed, and `extent-cleanup` releases what was kept once
   it finishes. If the capture meets a conflicting change anyway, it starts over (up to three attempts).
 - **A restore holds the export in memory.** Restoring a backup of millions of objects needs memory in
   proportion to its object count.
 - **`ExpiredRemoved` in a rehydration report** now means "not restored, file kept": the object had
-  expired, so it was not made live, and its file stays for the janitor and any backup that needs it.
+  expired, so it was not made live, and its file stays for the cleanup and any backup that needs it.
 - **A storage-only rebuild does not recover `Retained` objects.** `rehydrate --mode Rebuild` rebuilds
   live objects only; use `rehydrate --from-backup` to bring back what a backup holds.
 - **Backups share the storage.** A backup and its data are on the same storage nodes and in the same

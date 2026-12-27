@@ -64,6 +64,7 @@ namespace PepperX.Core.Services
         private readonly MemoryStore? _MemoryStore;
         private readonly ServerModeEnum _RunningMode;
         private readonly bool _RunningWithSeeds;
+        private readonly HashSet<string> _RunningProtocols;
         private readonly object _Sync = new object();
         private readonly Dictionary<string, string> _AtStart = new Dictionary<string, string>(StringComparer.Ordinal);
         private ClusterSettingsRecord _Cluster = new ClusterSettingsRecord();
@@ -96,6 +97,7 @@ namespace PepperX.Core.Services
             _MemoryStore = memoryStore;
             _RunningMode = memoryStore != null ? ServerModeEnum.Memory : settings.GetMode();
             _RunningWithSeeds = settings.Storage.Distributed.Seeds.Count > 0;
+            _RunningProtocols = ServerSettingsResponse.FromSettings(settings, nodeId).Protocols.Where(p => p.Enabled).Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
         }
 
         #endregion
@@ -109,6 +111,7 @@ namespace PepperX.Core.Services
         public ServerSettingsResponse Read()
         {
             ServerSettingsResponse response = ServerSettingsResponse.FromSettings(_Settings, _NodeId);
+            foreach (ProtocolEndpoint protocol in response.Protocols) protocol.Running = _RunningProtocols.Contains(protocol.Name);
             lock (_Sync) response.SetForCluster = _Cluster.Settings.Keys.Order(StringComparer.Ordinal).ToList();
             return response;
         }
@@ -385,6 +388,78 @@ namespace PepperX.Core.Services
             if (u.SnapshotsCloneCopyBatchSize.HasValue) Range("SnapshotsCloneCopyBatchSize", u.SnapshotsCloneCopyBatchSize.Value, 10, 10000);
             if (u.SnapshotsExclusiveBytesIntervalSeconds.HasValue) Range("SnapshotsExclusiveBytesIntervalSeconds", u.SnapshotsExclusiveBytesIntervalSeconds.Value, 60, 86400);
             if (u.SnapshotsStaleJobSeconds.HasValue) Range("SnapshotsStaleJobSeconds", u.SnapshotsStaleJobSeconds.Value, 60, 86400);
+            if (u.FilesPieceBytes.HasValue) Range("FilesPieceBytes", u.FilesPieceBytes.Value, Settings.FilesSettings.MinPieceBytes, Settings.FilesSettings.MaxPieceBytes);
+            if (u.FilesInlineMaxBytes.HasValue) Range("FilesInlineMaxBytes", u.FilesInlineMaxBytes.Value, 0, Settings.FilesSettings.MaxInlineBytes);
+            if (u.FilesManifestCheckpointEvery.HasValue) Range("FilesManifestCheckpointEvery", u.FilesManifestCheckpointEvery.Value, 1, 4096);
+            if (u.FilesDefaultFileMode.HasValue) FileMode("FilesDefaultFileMode", u.FilesDefaultFileMode.Value);
+            if (u.FilesDefaultDirectoryMode.HasValue) FileMode("FilesDefaultDirectoryMode", u.FilesDefaultDirectoryMode.Value);
+            if (u.FilesDefaultUid.HasValue) Range("FilesDefaultUid", u.FilesDefaultUid.Value, 0, Settings.FilesSettings.MaxPosixId);
+            if (u.FilesDefaultGid.HasValue) Range("FilesDefaultGid", u.FilesDefaultGid.Value, 0, Settings.FilesSettings.MaxPosixId);
+            if (u.FilesFeatureCheckIntervalSeconds.HasValue) Range("FilesFeatureCheckIntervalSeconds", u.FilesFeatureCheckIntervalSeconds.Value, 1, 3600);
+            if (u.FilesEntryCacheEntries.HasValue) Range("FilesEntryCacheEntries", u.FilesEntryCacheEntries.Value, 0, 10000000);
+            if (u.FilesWriteBackMaxBytes.HasValue) Range("FilesWriteBackMaxBytes", u.FilesWriteBackMaxBytes.Value, Settings.FilesSettings.MinWriteBackBytes, Settings.FilesSettings.MaxWriteBackBytes);
+            if (u.FilesWriteBackMaxAgeMs.HasValue) Range("FilesWriteBackMaxAgeMs", u.FilesWriteBackMaxAgeMs.Value, Settings.FilesSettings.MinWriteBackAgeMs, Settings.FilesSettings.MaxWriteBackAgeMs);
+            if (u.FilesCompactionMaxBytesPerSecond.HasValue) Range("FilesCompactionMaxBytesPerSecond", u.FilesCompactionMaxBytesPerSecond.Value, 0L, Settings.FilesSettings.MaxCompactionBytesPerSecond);
+            if (u.FilesLockLeaseSeconds.HasValue) Range("FilesLockLeaseSeconds", u.FilesLockLeaseSeconds.Value, Settings.FilesSettings.MinLockLeaseSeconds, Settings.FilesSettings.MaxLockLeaseSeconds);
+            if (u.FilesRecallTimeoutSeconds.HasValue) Range("FilesRecallTimeoutSeconds", u.FilesRecallTimeoutSeconds.Value, Settings.FilesSettings.MinRecallTimeoutSeconds, Settings.FilesSettings.MaxRecallTimeoutSeconds);
+            if (u.FilesRenameBatchKeys.HasValue) Range("FilesRenameBatchKeys", u.FilesRenameBatchKeys.Value, Settings.FilesSettings.MinRenameBatchKeys, Settings.FilesSettings.MaxRenameBatchKeys);
+            if (u.FilesRenameWorkers.HasValue) Range("FilesRenameWorkers", u.FilesRenameWorkers.Value, 0, Settings.FilesSettings.MaxRenameWorkers);
+            if (u.FilesDeferredDeleteIntervalSeconds.HasValue) Range("FilesDeferredDeleteIntervalSeconds", u.FilesDeferredDeleteIntervalSeconds.Value, Settings.FilesSettings.MinDeferredDeleteIntervalSeconds, Settings.FilesSettings.MaxDeferredDeleteIntervalSeconds);
+            if (u.FilesDeferredDeleteBatchSize.HasValue) Range("FilesDeferredDeleteBatchSize", u.FilesDeferredDeleteBatchSize.Value, Settings.FilesSettings.MinDeferredDeleteBatchSize, Settings.FilesSettings.MaxDeferredDeleteBatchSize);
+            if (u.FilesMaxSymlinkDepth.HasValue) Range("FilesMaxSymlinkDepth", u.FilesMaxSymlinkDepth.Value, 1, Settings.FilesSettings.LargestMaxSymlinkDepth);
+            if (u.FilesMaxLinkCount.HasValue) Range("FilesMaxLinkCount", u.FilesMaxLinkCount.Value, Settings.FilesSettings.SmallestMaxLinkCount, Settings.FilesSettings.LargestMaxLinkCount);
+            if (u.FilesDeferredDeleteWorkers.HasValue) Range("FilesDeferredDeleteWorkers", u.FilesDeferredDeleteWorkers.Value, 0, Settings.FilesSettings.MaxDeferredDeleteWorkers);
+            if (u.JobsLeaseSeconds.HasValue) Range("JobsLeaseSeconds", u.JobsLeaseSeconds.Value, Settings.JobsSettings.MinLeaseSeconds, Settings.JobsSettings.MaxLeaseSeconds);
+            if (u.JobsPollMs.HasValue) Range("JobsPollMs", u.JobsPollMs.Value, Settings.JobsSettings.MinPollMs, Settings.JobsSettings.MaxPollMs);
+            if (u.JobsMaxAttempts.HasValue) Range("JobsMaxAttempts", u.JobsMaxAttempts.Value, Settings.JobsSettings.MinMaxAttempts, Settings.JobsSettings.MaxMaxAttempts);
+            if (u.JobsBackoffBaseSeconds.HasValue) Range("JobsBackoffBaseSeconds", u.JobsBackoffBaseSeconds.Value, Settings.JobsSettings.MinBackoffBaseSeconds, Settings.JobsSettings.MaxBackoffBaseSeconds);
+            if (u.JobsBackoffMaxSeconds.HasValue) Range("JobsBackoffMaxSeconds", u.JobsBackoffMaxSeconds.Value, Settings.JobsSettings.MinBackoffMaxSeconds, Settings.JobsSettings.MaxBackoffMaxSeconds);
+            if (u.JobsRetentionHours.HasValue) Range("JobsRetentionHours", u.JobsRetentionHours.Value, Settings.JobsSettings.MinRetentionHours, Settings.JobsSettings.MaxRetentionHours);
+            if (u.JobsSchedulerIntervalMs.HasValue) Range("JobsSchedulerIntervalMs", u.JobsSchedulerIntervalMs.Value, Settings.JobsSettings.MinSchedulerIntervalMs, Settings.JobsSettings.MaxSchedulerIntervalMs);
+            if (u.JobsSummaryIntervalSeconds.HasValue) Range("JobsSummaryIntervalSeconds", u.JobsSummaryIntervalSeconds.Value, Settings.JobsSettings.MinSummaryIntervalSeconds, Settings.JobsSettings.MaxSummaryIntervalSeconds);
+            if (u.NfsGracePeriodSeconds.HasValue) Range("NfsGracePeriodSeconds", u.NfsGracePeriodSeconds.Value, Settings.NfsSettings.MinGracePeriodSeconds, Settings.NfsSettings.MaxGracePeriodSeconds);
+            if (u.NfsHostname != null && !Settings.NfsSettings.IsListenHostname(u.NfsHostname)) Fail("NfsHostname", "use *, an IP address, or a host name");
+            if (u.NfsPort.HasValue) Range("NfsPort", u.NfsPort.Value, Settings.NfsSettings.MinPort, Settings.NfsSettings.MaxPort);
+            if (u.NfsMountPort.HasValue) Range("NfsMountPort", u.NfsMountPort.Value, Settings.NfsSettings.MinPort, Settings.NfsSettings.MaxPort);
+            if (u.NfsLockManagerPort.HasValue) Range("NfsLockManagerPort", u.NfsLockManagerPort.Value, Settings.NfsSettings.MinPort, Settings.NfsSettings.MaxPort);
+            if (u.NfsRpcBindPort.HasValue) Range("NfsRpcBindPort", u.NfsRpcBindPort.Value, 0, Settings.NfsSettings.MaxPort);
+            if (u.NfsNsmPort.HasValue) Range("NfsNsmPort", u.NfsNsmPort.Value, 0, Settings.NfsSettings.MaxPort);
+            foreach (string name in u.NfsServerHostnames ?? new List<string>())
+            {
+                if (!Settings.NfsSettings.IsServerHostname(name)) Fail("NfsServerHostnames", "'" + name + "' is not a host name or an IP address");
+            }
+            if (u.NfsProxyProtocolHeaderTimeoutMs.HasValue)
+                Range("NfsProxyProtocolHeaderTimeoutMs", u.NfsProxyProtocolHeaderTimeoutMs.Value, Settings.ProxyProtocolSettings.MinHeaderTimeoutMs, Settings.ProxyProtocolSettings.MaxHeaderTimeoutMs);
+            if (u.NfsMaxConnections.HasValue) Range("NfsMaxConnections", u.NfsMaxConnections.Value, Settings.NfsSettings.MinConnections, Settings.NfsSettings.MaxConnectionsLimit);
+            if (u.NfsMaxIoBytes.HasValue) Range("NfsMaxIoBytes", u.NfsMaxIoBytes.Value, Settings.NfsSettings.MinIoBytes, Settings.NfsSettings.MaxIoBytesLimit);
+            if (NfsChanged(u))
+            {
+                PepperXSettings nfs = new PepperXSettings();
+                nfs.Nfs = _Settings.Nfs.Clone();
+                u.ApplyTo(nfs);
+                if (!nfs.Nfs.Validate(out string? nfsError)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, nfsError ?? "Nfs: invalid.");
+            }
+            if (u.SmbPort.HasValue) Range("SmbPort", u.SmbPort.Value, 1, 65535);
+            if (u.SmbGuestUid.HasValue) Range("SmbGuestUid", u.SmbGuestUid.Value, 0, Settings.FilesSettings.MaxPosixId);
+            if (u.SmbGuestGid.HasValue) Range("SmbGuestGid", u.SmbGuestGid.Value, 0, Settings.FilesSettings.MaxPosixId);
+            if (u.SmbMinAccountPasswordLength.HasValue) Range("SmbMinAccountPasswordLength", u.SmbMinAccountPasswordLength.Value, Settings.SmbSettings.MinPasswordLengthFloor, Settings.SmbSettings.MaxPasswordLength);
+            if (u.SmbMaxConnections.HasValue) Range("SmbMaxConnections", u.SmbMaxConnections.Value, 1, Settings.SmbSettings.MaxConnectionsCeiling);
+            if (u.SmbMaxCredits.HasValue) Range("SmbMaxCredits", u.SmbMaxCredits.Value, 1, Settings.SmbSettings.MaxCreditsCeiling);
+            if (u.SmbMinDialect != null || u.SmbMaxDialect != null || u.SmbServerName != null)
+            {
+                Settings.SmbSettings smb = _Settings.Smb.Clone();
+                if (u.SmbMinDialect != null) smb.MinDialect = u.SmbMinDialect.Trim();
+                if (u.SmbMaxDialect != null) smb.MaxDialect = u.SmbMaxDialect.Trim();
+                if (u.SmbServerName != null) smb.ServerName = u.SmbServerName.Trim().Length == 0 ? null : u.SmbServerName.Trim();
+                if (!smb.Validate(out string? smbError)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, smbError ?? "The SMB settings are not valid.");
+            }
+            if (NfsChanged(u) || u.SmbEnabled.HasValue || u.SmbPort.HasValue)
+            {
+                // A port in use would be saved, and the controller would not start again.
+                PepperXSettings changed = Copy(_Settings);
+                u.ApplyTo(changed);
+                if (!changed.ValidateFilePorts(out string? portError)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, portError ?? "Two listeners share a port.");
+            }
             if (u.RespMaxSubscriptionsPerConnection.HasValue) Range("RespMaxSubscriptionsPerConnection", u.RespMaxSubscriptionsPerConnection.Value, 1, 1000000);
             if (u.RespPubSubOutputBufferBytes.HasValue) Range("RespPubSubOutputBufferBytes", u.RespPubSubOutputBufferBytes.Value, _MiB, _GiB);
             if (u.RespStreamNodeMaxEntries.HasValue) Range("RespStreamNodeMaxEntries", u.RespStreamNodeMaxEntries.Value, 0, 1000000);
@@ -482,10 +557,24 @@ namespace PepperX.Core.Services
                 throw new PepperXException(ApiErrorEnum.BadRequest, 400, "DistributedSeeds: " + error);
         }
 
+        private static bool NfsChanged(UpdateSettingsRequest u)
+        {
+            return u.NfsEnabled.HasValue || u.NfsPort.HasValue || u.NfsMountPort.HasValue || u.NfsLockManagerPort.HasValue || u.NfsRpcBindPort.HasValue || u.NfsNsmPort.HasValue
+                || u.NfsEnableV3.HasValue || u.NfsEnableV40.HasValue || u.NfsEnableV41.HasValue || u.NfsEnableV42.HasValue
+                || u.NfsTlsPemCertificateFile != null || u.NfsTlsPemPrivateKeyFile != null || u.NfsTlsRequired.HasValue
+                || u.NfsProxyProtocolEnabled.HasValue || u.NfsTrustedProxies != null;
+        }
+
         private static void Range(string field, long value, long min, long max, string prefix = "")
         {
             if (value < min || value > max)
                 Fail(field, value + " is out of range; use " + prefix + min + " to " + max);
+        }
+
+        private static void FileMode(string field, int value)
+        {
+            if (value < 0 || value > Settings.FilesSettings.ModeMask)
+                Fail(field, value + " is out of range; use 0 to " + Settings.FilesSettings.ModeMask + ", as a decimal number: octal 0644 is 420");
         }
 
         private static void Fail(string field, string message)
@@ -581,6 +670,83 @@ namespace PepperX.Core.Services
             Add(u.SnapshotsCloneCopyBatchSize.HasValue, "Snapshots.CloneCopyBatchSize", true, live, restart);
             Add(u.SnapshotsExclusiveBytesIntervalSeconds.HasValue, "Snapshots.ExclusiveBytesIntervalSeconds", true, live, restart);
             Add(u.SnapshotsStaleJobSeconds.HasValue, "Snapshots.StaleJobSeconds", true, live, restart);
+
+            // The content path and the container service read these from the shared settings on every operation.
+            Add(u.FilesPieceBytes.HasValue, "Files.PieceBytes", true, live, restart);
+            Add(u.FilesInlineMaxBytes.HasValue, "Files.InlineMaxBytes", true, live, restart);
+            Add(u.FilesManifestCheckpointEvery.HasValue, "Files.ManifestCheckpointEvery", true, live, restart);
+            Add(u.FilesDefaultFileMode.HasValue, "Files.DefaultFileMode", true, live, restart);
+            Add(u.FilesDefaultDirectoryMode.HasValue, "Files.DefaultDirectoryMode", true, live, restart);
+            Add(u.FilesDefaultUid.HasValue, "Files.DefaultUid", true, live, restart);
+            Add(u.FilesDefaultGid.HasValue, "Files.DefaultGid", true, live, restart);
+            Add(u.FilesFeatureCheckIntervalSeconds.HasValue, "Files.FeatureCheckIntervalSeconds", true, live, restart);
+            Add(u.FilesEntryCacheEntries.HasValue, "Files.EntryCacheEntries", true, live, restart);
+            Add(u.FilesWriteBackMaxBytes.HasValue, "Files.WriteBackMaxBytes", true, live, restart);
+            Add(u.FilesWriteBackMaxAgeMs.HasValue, "Files.WriteBackMaxAgeMs", true, live, restart);
+            Add(u.FilesCompactionMaxBytesPerSecond.HasValue, "Files.CompactionMaxBytesPerSecond", true, live, restart);
+
+            // The file protocol state service reads these on every renewal and janitor pass.
+            Add(u.FilesLockLeaseSeconds.HasValue, "Files.LockLeaseSeconds", true, live, restart);
+            Add(u.FilesRecallTimeoutSeconds.HasValue, "Files.RecallTimeoutSeconds", true, live, restart);
+            Add(u.NfsSnapshotDirectory.HasValue, "Nfs.SnapshotDirectory", true, live, restart);
+            Add(u.NfsGracePeriodSeconds.HasValue, "Nfs.GracePeriodSeconds", true, live, restart);
+            Add(u.FilesEnforceModeBits.HasValue, "Files.EnforceModeBits", true, live, restart);
+            Add(u.NfsEnabled.HasValue, "Nfs.Enabled", false, live, restart);
+            Add(u.NfsHostname != null, "Nfs.Hostname", false, live, restart);
+            Add(u.NfsPort.HasValue, "Nfs.Port", false, live, restart);
+            Add(u.NfsMountPort.HasValue, "Nfs.MountPort", false, live, restart);
+            Add(u.NfsLockManagerPort.HasValue, "Nfs.LockManagerPort", false, live, restart);
+            Add(u.NfsRpcBindPort.HasValue, "Nfs.RpcBindPort", false, live, restart);
+            Add(u.NfsNsmPort.HasValue, "Nfs.NsmPort", false, live, restart);
+            Add(u.NfsEnableNsmUdp.HasValue, "Nfs.EnableNsmUdp", false, live, restart);
+            Add(u.NfsServerHostnames != null, "Nfs.ServerHostnames", true, live, restart);
+            Add(u.NfsEnableV3.HasValue, "Nfs.EnableV3", false, live, restart);
+            Add(u.NfsEnableV40.HasValue, "Nfs.EnableV40", false, live, restart);
+            Add(u.NfsEnableV41.HasValue, "Nfs.EnableV41", false, live, restart);
+            Add(u.NfsEnableV42.HasValue, "Nfs.EnableV42", false, live, restart);
+            Add(u.NfsTlsPemCertificateFile != null, "Nfs.Tls.PemCertificateFile", false, live, restart);
+            Add(u.NfsTlsPemPrivateKeyFile != null, "Nfs.Tls.PemPrivateKeyFile", false, live, restart);
+            Add(u.NfsTlsRequired.HasValue, "Nfs.Tls.Required", false, live, restart);
+            Add(u.NfsProxyProtocolEnabled.HasValue, "Nfs.ProxyProtocol.Enabled", false, live, restart);
+            Add(u.NfsTrustedProxies != null, "Nfs.ProxyProtocol.TrustedProxies", false, live, restart);
+            Add(u.NfsProxyProtocolHeaderTimeoutMs.HasValue, "Nfs.ProxyProtocol.HeaderTimeoutMs", false, live, restart);
+            Add(u.NfsMaxConnections.HasValue, "Nfs.MaxConnections", false, live, restart);
+            Add(u.NfsMaxIoBytes.HasValue, "Nfs.MaxIoBytes", false, live, restart);
+
+            // F25: the rename job handler reads the batch size before each batch; its number of workers is fixed when the controller starts.
+            Add(u.FilesRenameBatchKeys.HasValue, "Files.RenameBatchKeys", true, live, restart);
+            Add(u.FilesRenameWorkers.HasValue, "Files.RenameWorkers", false, live, restart);
+
+            // Deferred-delete jobs (F26) read the interval on every look; their number of workers is fixed when the controller starts.
+            Add(u.FilesDeferredDeleteIntervalSeconds.HasValue, "Files.DeferredDeleteIntervalSeconds", true, live, restart);
+            Add(u.FilesDeferredDeleteBatchSize.HasValue, "Files.DeferredDeleteBatchSize", true, live, restart);
+            Add(u.FilesMaxSymlinkDepth.HasValue, "Files.MaxSymlinkDepth", true, live, restart);
+            Add(u.FilesMaxLinkCount.HasValue, "Files.MaxLinkCount", true, live, restart);
+            Add(u.FilesDeferredDeleteWorkers.HasValue, "Files.DeferredDeleteWorkers", false, live, restart);
+
+            // The job framework (F27) reads its settings on every claim, wait, and pass.
+            Add(u.JobsLeaseSeconds.HasValue, "Jobs.LeaseSeconds", true, live, restart);
+            Add(u.JobsPollMs.HasValue, "Jobs.PollMs", true, live, restart);
+            Add(u.JobsMaxAttempts.HasValue, "Jobs.MaxAttempts", true, live, restart);
+            Add(u.JobsBackoffBaseSeconds.HasValue, "Jobs.BackoffBaseSeconds", true, live, restart);
+            Add(u.JobsBackoffMaxSeconds.HasValue, "Jobs.BackoffMaxSeconds", true, live, restart);
+            Add(u.JobsRetentionHours.HasValue, "Jobs.RetentionHours", true, live, restart);
+            Add(u.JobsSchedulerIntervalMs.HasValue, "Jobs.SchedulerIntervalMs", true, live, restart);
+            Add(u.JobsSummaryIntervalSeconds.HasValue, "Jobs.SummaryIntervalSeconds", true, live, restart);
+
+            // The SMB listener reads these when it starts; guest access, credits, and password length apply to the next connection or change.
+            Add(u.SmbEnabled.HasValue, "Smb.Enabled", false, live, restart);
+            Add(u.SmbPort.HasValue, "Smb.Port", false, live, restart);
+            Add(u.SmbMinDialect != null, "Smb.MinDialect", false, live, restart);
+            Add(u.SmbMaxDialect != null, "Smb.MaxDialect", false, live, restart);
+            Add(u.SmbServerName != null, "Smb.ServerName", false, live, restart);
+            Add(u.SmbMaxConnections.HasValue, "Smb.MaxConnections", false, live, restart);
+            Add(u.SmbMaxCredits.HasValue, "Smb.MaxCredits", true, live, restart);
+            Add(u.SmbPreviousVersions.HasValue, "Smb.PreviousVersions", true, live, restart);
+            Add(u.SmbAllowGuest.HasValue, "Smb.AllowGuest", true, live, restart);
+            Add(u.SmbGuestUid.HasValue, "Smb.GuestUid", true, live, restart);
+            Add(u.SmbGuestGid.HasValue, "Smb.GuestGid", true, live, restart);
+            Add(u.SmbMinAccountPasswordLength.HasValue, "Smb.MinAccountPasswordLength", true, live, restart);
 
             // Between an empty list and one with entries lies a different shape of cluster, which only a start can build.
             Add(u.DistributedSeeds != null, "Storage.Distributed.Seeds", durable && u.DistributedSeeds?.Count > 0 && _RunningWithSeeds, live, restart);

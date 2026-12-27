@@ -15,6 +15,7 @@ Example:
 
 from __future__ import annotations
 
+import base64
 import dataclasses
 import json
 from collections.abc import AsyncIterator, Generator, Iterator, Mapping
@@ -47,6 +48,8 @@ from .warden_models import (
     WardenAdministratorRequest,
     WardenAuditQuery,
     WardenAuditRecord,
+    WardenClientCertificate,
+    WardenClientCertificateRequest,
     WardenContainer,
     WardenCredential,
     WardenCredentialRequest,
@@ -56,7 +59,18 @@ from .warden_models import (
     WardenEffectivePermissions,
     WardenEnumerationQuery,
     WardenEnumerationResult,
+    WardenFileHold,
+    WardenFileHoldQuery,
+    WardenFileHoldReleaseRequest,
+    WardenFileHoldReleaseResult,
+    WardenFileProtocolsConnect,
+    WardenFilesSettings,
     WardenHealth,
+    WardenKerberosPrincipalMap,
+    WardenKerberosPrincipalMapRequest,
+    WardenKerberosRealm,
+    WardenKerberosRealmRequest,
+    WardenNfsListenerSettings,
     WardenPermission,
     WardenPermissionRequest,
     WardenProtectionPolicyPublication,
@@ -73,7 +87,10 @@ from .warden_models import (
     WardenS3ProtocolSettings,
     WardenSession,
     WardenSettingsUpdateResult,
+    WardenSmbListenerSettings,
     WardenTenant,
+    WardenTenantFileProtocols,
+    WardenTenantFileProtocolsRequest,
     WardenTenantNukeResult,
     WardenTenantProtectionPolicy,
     WardenTenantRequest,
@@ -89,7 +106,7 @@ from .warden_models import (
 
 T = TypeVar("T")
 R = TypeVar("R")
-QT = TypeVar("QT", WardenEnumerationQuery, WardenAuditQuery, WardenRequestHistoryQuery)
+QT = TypeVar("QT", WardenEnumerationQuery, WardenAuditQuery, WardenRequestHistoryQuery, WardenFileHoldQuery)
 
 
 _DEFAULT_TIMEOUT = 100.0
@@ -297,6 +314,76 @@ def _audit_ops(tenant_id: str | None) -> _Ops[WardenAuditRecord, WardenAuditQuer
     return _Ops(_tenant_path(tenant_id, "audit"), WardenAuditRecord.from_wire, WardenAuditQuery)
 
 
+def _certificate_ops(
+    credentials: _Ops[Any, WardenEnumerationQuery], credential_id: str
+) -> _Ops[WardenClientCertificate, WardenEnumerationQuery]:
+    return _Ops(
+        credentials.item(credential_id, "/certificates"), WardenClientCertificate.from_wire, WardenEnumerationQuery
+    )
+
+
+def _principal_ops(
+    realms: _Ops[Any, WardenEnumerationQuery], realm_id: str
+) -> _Ops[WardenKerberosPrincipalMap, WardenEnumerationQuery]:
+    return _Ops(realms.item(realm_id, "/principals"), WardenKerberosPrincipalMap.from_wire, WardenEnumerationQuery)
+
+
+def _keytab_call(realms: _Ops[Any, WardenEnumerationQuery], realm_id: str, keytab_base64: str) -> _Call[Any]:
+    if not keytab_base64:
+        raise ValueError("A keytab is required.")
+    body = {"keytabBase64": keytab_base64}
+    return _Call("PUT", realms.item(realm_id, "/keytab"), _record(WardenKerberosRealm.from_wire), body=body)
+
+
+def _smb_password_call(path: str, password: str) -> _Call[WardenUser]:
+    if not password:
+        raise ValueError("A password is required.")
+    return _Call("PUT", path, _record(WardenUser.from_wire), body={"password": password})
+
+
+def _keytab_base64(keytab: bytes) -> str:
+    if not keytab:
+        raise ValueError("A keytab is required.")
+    return base64.b64encode(bytes(keytab)).decode("ascii")
+
+
+def _file_protocols_path(tenant_id: str) -> str:
+    return _tenant_path(tenant_id, "file-protocols")
+
+
+def _get_file_protocols(tenant_id: str) -> _Call[WardenTenantFileProtocols]:
+    return _Call("GET", _file_protocols_path(tenant_id), _record(WardenTenantFileProtocols.from_wire))
+
+
+def _get_file_protocols_connect(tenant_id: str) -> _Call[WardenFileProtocolsConnect]:
+    path = _file_protocols_path(tenant_id) + "/connect"
+    return _Call("GET", path, _record(WardenFileProtocolsConnect.from_wire))
+
+
+def _set_file_access(path: str, nfs: bool | None, smb: bool | None, read_only: bool | None) -> _Call[WardenContainer]:
+    fields = {"nfs": nfs, "smb": smb, "readOnly": read_only}
+    body = {name: value for name, value in fields.items() if value is not None}
+    return _Call("PUT", path, _record(WardenContainer.from_wire), body=body)
+
+
+def _update_file_protocols(
+    tenant_id: str, request: WardenTenantFileProtocolsRequest
+) -> _Call[WardenTenantFileProtocols]:
+    path = _file_protocols_path(tenant_id)
+    return _Call("PUT", path, _record(WardenTenantFileProtocols.from_wire), body=request.to_wire())
+
+
+def _file_hold_ops(tenant_id: str) -> _Ops[WardenFileHold, WardenFileHoldQuery]:
+    return _Ops(_file_protocols_path(tenant_id) + "/holds", WardenFileHold.from_wire, WardenFileHoldQuery)
+
+
+def _release_file_holds(
+    holds: _Ops[WardenFileHold, WardenFileHoldQuery], request: WardenFileHoldReleaseRequest
+) -> _Call[WardenFileHoldReleaseResult]:
+    parse = _record(WardenFileHoldReleaseResult.from_wire)
+    return _Call("POST", holds.path + "/release", parse, body=request.to_wire())
+
+
 class _ApiKeyAuth(httpx.Auth):
     """Sends a Warden admin API key."""
 
@@ -393,6 +480,15 @@ class WardenUserCollection(WardenCollection[WardenUser, WardenUserRequest]):
             _Call("DELETE", self._ops.item(user_id, "/nuke"), _record(WardenUserNukeResult.from_wire))
         )
 
+    def set_smb_password(self, user_id: str, password: str) -> WardenUser:
+        """Set or replace a user's SMB password (12 to 256 characters, not the login password). It is never returned;
+        SMB sessions made with the password before it end."""
+        return self._client._run(_smb_password_call(self._ops.item(user_id, "/smb-password"), password))
+
+    def remove_smb_password(self, user_id: str) -> None:
+        """Remove a user's SMB password. SMB sessions made with it end."""
+        self._client._run(_Call("DELETE", self._ops.item(user_id, "/smb-password"), _none))
+
     def revoke_sessions(self, user_id: str) -> None:
         """Revoke every session of a user."""
         self._client._run(_Call("DELETE", self._ops.item(user_id, "/sessions"), _none))
@@ -428,6 +524,14 @@ class WardenCredentialCollection(WardenReadCollection[WardenCredential, WardenEn
     def permissions(self, credential_id: str) -> WardenEffectivePermissions:
         """A credential's effective permissions."""
         return self._client._run(_effective(self._ops.item(credential_id, "/permissions")))
+
+    def certificates(
+        self, credential_id: str
+    ) -> WardenCollection[WardenClientCertificate, WardenClientCertificateRequest]:
+        """The TLS client certificates registered on a credential, for NFS over mutual TLS
+        (``.../credentials/{credential_id}/certificates``). ``create`` registers one (``certificate_pem`` required);
+        ``update`` changes only ``name`` and ``active``. Sends no request by itself."""
+        return WardenCollection(self._client, _certificate_ops(self._ops, credential_id))
 
 
 class WardenSessionCollection(WardenListCollection[WardenSession, WardenEnumerationQuery]):
@@ -477,6 +581,14 @@ class WardenContainerCollection(WardenReadCollection[WardenContainer, WardenEnum
         path = self._ops.item(container_id, "/resp-index")
         return self._client._run(_Call("PUT", path, _record(WardenContainer.from_wire), body={"index": index}))
 
+    def set_file_access(
+        self, container_id: str, *, nfs: bool | None = None, smb: bool | None = None, read_only: bool | None = None
+    ) -> WardenContainer:
+        """Offer a container to NFS and SMB clients, withdraw it, or let them only read. Fields left None keep their
+        values; at least one is needed. Connected clients follow. Needs Update on the container."""
+        path = self._ops.item(container_id, "/file-access")
+        return self._client._run(_set_file_access(path, nfs, smb, read_only))
+
 
 class WardenAuditCollection(WardenReadCollection[WardenAuditRecord, WardenAuditQuery]):
     """Audit records, system-wide (``client.audit``) or for one tenant (``client.tenant(t).audit``)."""
@@ -518,6 +630,85 @@ class WardenRequestHistoryCollection(WardenReadCollection[WardenRequestHistoryEn
         return self._client._run(_summary_call(bucket_minutes, from_utc, to_utc, query))
 
 
+class WardenKerberosPrincipalCollection(WardenReadCollection[WardenKerberosPrincipalMap, WardenEnumerationQuery]):
+    """The principals mapped to users in one Kerberos realm (``.../kerberos-realms/{realm_id}/principals``). A
+    mapping cannot be updated: delete it and create another."""
+
+    def create(self, request: WardenKerberosPrincipalMapRequest) -> WardenKerberosPrincipalMap:
+        """Map a principal (without its realm) to a user."""
+        return self._client._run(self._ops.create(request))
+
+    def delete(self, map_id: str) -> None:
+        """Remove a principal mapping."""
+        self._client._run(self._ops.delete(map_id))
+
+
+class WardenKerberosRealmCollection(WardenCollection[WardenKerberosRealm, WardenKerberosRealmRequest]):
+    """A tenant's Kerberos realms for NFS (``/v1.0/tenants/{tenant_id}/kerberos-realms``), with their service keytab
+    and principal mappings. The keytab is never returned."""
+
+    def upload_keytab(self, realm_id: str, keytab: bytes) -> WardenKerberosRealm:
+        """Upload the realm's service keytab (an MIT keytab of at most 1 MiB holding an AES key of an ``nfs/`` or ``cifs/``
+        principal of the realm), replacing any earlier one. The bytes are sent base64 encoded."""
+        return self.upload_keytab_base64(realm_id, _keytab_base64(keytab))
+
+    def upload_keytab_base64(self, realm_id: str, keytab_base64: str) -> WardenKerberosRealm:
+        """Upload the realm's service keytab, already base64 encoded."""
+        return self._client._run(_keytab_call(self._ops, realm_id, keytab_base64))
+
+    def remove_keytab(self, realm_id: str) -> None:
+        """Remove the realm's service keytab."""
+        self._client._run(_Call("DELETE", self._ops.item(realm_id, "/keytab"), _none))
+
+    def principals(self, realm_id: str) -> WardenKerberosPrincipalCollection:
+        """The principal mappings of a realm. Sends no request by itself."""
+        return WardenKerberosPrincipalCollection(self._client, _principal_ops(self._ops, realm_id))
+
+
+class WardenFileHoldCollection(WardenListCollection[WardenFileHold, WardenFileHoldQuery]):
+    """The files that NFS and SMB clients have open in a tenant's containers and the byte ranges they have locked
+    (``/v1.0/tenants/{tenant_id}/file-protocols/holds``), the oldest first, and their release. Container names are the
+    tenant's; what a client holds elsewhere is neither listed nor released. Needs Admin on Tenant."""
+
+    def release(self, request: WardenFileHoldReleaseRequest) -> WardenFileHoldReleaseResult:
+        """Release one open file or lock (``id``), or everything a client holds in the tenant's containers
+        (``client_id``).
+
+        Meant for a client that is known to be gone: nothing checks that it is. A client that is still there loses its
+        lock or open file without being asked, and another client may change the file. An open takes its locks along.
+        The call takes up to about 10 seconds; what the server that serves the client has not answered by then is
+        ``PENDING``, and that server does it when it can. Audited as ``FILE_HOLDS_RELEASED``. Raises
+        :class:`~pepperx.WardenError` when the request names neither or both of the two, or the client ID of 32 zeros
+        (400), when nothing in the tenant's containers matches any more (404), and when no node answered (503): then the
+        release may have been done."""
+        return self._client._run(_release_file_holds(self._ops, request))
+
+
+class WardenFileProtocols:
+    """A tenant's file-protocol settings (``/v1.0/tenants/{tenant_id}/file-protocols``): whether it offers NFS and
+    with which methods."""
+
+    def __init__(self, client: WardenManagementClient, tenant_id: str) -> None:
+        self._client = client
+        self._tenant_id = tenant_id
+        self.holds = WardenFileHoldCollection(client, _file_hold_ops(tenant_id))
+        """Open files and locks of NFS and SMB clients in the tenant's containers."""
+
+    def get(self) -> WardenTenantFileProtocols:
+        """The tenant's settings and what the system allows."""
+        return self._client._run(_get_file_protocols(self._tenant_id))
+
+    def get_connect(self) -> WardenFileProtocolsConnect:
+        """What connecting needs: the methods in force, host names, ports, and SMB encryption. Any principal of the
+        tenant may read it, whatever its roles."""
+        return self._client._run(_get_file_protocols_connect(self._tenant_id))
+
+    def update(self, request: WardenTenantFileProtocolsRequest) -> WardenTenantFileProtocols:
+        """Change the tenant's settings; fields left None keep their values. A refused combination (NFS on with
+        neither method, or a method the system does not allow) raises :class:`~pepperx.WardenError` (400)."""
+        return self._client._run(_update_file_protocols(self._tenant_id, request))
+
+
 class WardenTenantScope:
     """The management collections of one tenant (``/v1.0/tenants/{tenant_id}/...``)."""
 
@@ -552,6 +743,10 @@ class WardenTenantScope:
         self.protection_policies: WardenListCollection[WardenTenantProtectionPolicy, WardenEnumerationQuery] = (
             WardenListCollection(client, _tenant_ops(t, "protection-policies", WardenTenantProtectionPolicy.from_wire))
         )
+        self.kerberos_realms = WardenKerberosRealmCollection(
+            client, _tenant_ops(t, "kerberos-realms", WardenKerberosRealm.from_wire)
+        )
+        self.file_protocols = WardenFileProtocols(client, t)
 
 
 class WardenManagementClient:
@@ -717,6 +912,32 @@ class WardenManagementClient:
         ``DataPlane.S3Protocol.BaseDomains``."""
         return self._run(_update_s3_settings(settings))
 
+    def get_files_settings(self) -> WardenFilesSettings:
+        """File-protocol settings (``files`` of ``GET /v1.0/settings``)."""
+        return _files_settings(self.get_settings())
+
+    def update_files_settings(self, settings: WardenFilesSettings) -> WardenSettingsUpdateResult:
+        """Change file-protocol settings: sends ``{"files": {...}}`` with only the fields set. Applies live."""
+        return self._run(_update_files_settings(settings))
+
+    def get_nfs_settings(self) -> WardenNfsListenerSettings:
+        """The NFS data plane's settings (``dataPlane.nfs`` of ``GET /v1.0/settings``)."""
+        return _nfs_settings(self.get_settings())
+
+    def update_nfs_settings(self, settings: WardenNfsListenerSettings) -> WardenSettingsUpdateResult:
+        """Change NFS data plane settings: sends ``{"dataPlane": {"nfs": {...}}}`` with only the fields set. Every
+        field but ``server_hostnames`` needs a restart (``restart_required``)."""
+        return self._run(_update_nfs_settings(settings))
+
+    def get_smb_settings(self) -> WardenSmbListenerSettings:
+        """The SMB data plane's settings (``dataPlane.smb`` of ``GET /v1.0/settings``)."""
+        return _smb_settings(self.get_settings())
+
+    def update_smb_settings(self, settings: WardenSmbListenerSettings) -> WardenSettingsUpdateResult:
+        """Change SMB data plane settings: sends ``{"dataPlane": {"smb": {...}}}`` with only the fields set. Every
+        field but ``server_hostnames`` needs a restart (``restart_required``)."""
+        return self._run(_update_smb_settings(settings))
+
     def restart(self) -> None:
         """Ask Warden to drain and exit (202); a supervisor is expected to start it again."""
         self._run(_RESTART)
@@ -744,6 +965,35 @@ def _s3_settings(settings: Mapping[str, Any]) -> WardenS3ProtocolSettings:
     data_plane = settings.get("dataPlane")
     section = data_plane.get("s3Protocol") if isinstance(data_plane, Mapping) else None
     return WardenS3ProtocolSettings.from_wire(section if isinstance(section, Mapping) else {})
+
+
+def _update_files_settings(settings: WardenFilesSettings) -> _Call[WardenSettingsUpdateResult]:
+    return _update_settings({"files": settings.to_wire()})
+
+
+def _update_nfs_settings(settings: WardenNfsListenerSettings) -> _Call[WardenSettingsUpdateResult]:
+    return _update_settings({"dataPlane": {"nfs": settings.to_wire()}})
+
+
+def _update_smb_settings(settings: WardenSmbListenerSettings) -> _Call[WardenSettingsUpdateResult]:
+    return _update_settings({"dataPlane": {"smb": settings.to_wire()}})
+
+
+def _files_settings(settings: Mapping[str, Any]) -> WardenFilesSettings:
+    section = settings.get("files")
+    return WardenFilesSettings.from_wire(section if isinstance(section, Mapping) else {})
+
+
+def _nfs_settings(settings: Mapping[str, Any]) -> WardenNfsListenerSettings:
+    data_plane = settings.get("dataPlane")
+    section = data_plane.get("nfs") if isinstance(data_plane, Mapping) else None
+    return WardenNfsListenerSettings.from_wire(section if isinstance(section, Mapping) else {})
+
+
+def _smb_settings(settings: Mapping[str, Any]) -> WardenSmbListenerSettings:
+    data_plane = settings.get("dataPlane")
+    section = data_plane.get("smb") if isinstance(data_plane, Mapping) else None
+    return WardenSmbListenerSettings.from_wire(section if isinstance(section, Mapping) else {})
 
 
 def _overridden_fields(settings: Mapping[str, Any]) -> list[str]:
@@ -835,6 +1085,15 @@ class AsyncWardenUserCollection(AsyncWardenCollection[WardenUser, WardenUserRequ
         path = self._ops.item(user_id, "/nuke")
         return await self._client._run(_Call("DELETE", path, _record(WardenUserNukeResult.from_wire)))
 
+    async def set_smb_password(self, user_id: str, password: str) -> WardenUser:
+        """Set or replace a user's SMB password (12 to 256 characters, not the login password). It is never returned;
+        SMB sessions made with the password before it end."""
+        return await self._client._run(_smb_password_call(self._ops.item(user_id, "/smb-password"), password))
+
+    async def remove_smb_password(self, user_id: str) -> None:
+        """Remove a user's SMB password. SMB sessions made with it end."""
+        await self._client._run(_Call("DELETE", self._ops.item(user_id, "/smb-password"), _none))
+
     async def revoke_sessions(self, user_id: str) -> None:
         """Revoke every session of a user."""
         await self._client._run(_Call("DELETE", self._ops.item(user_id, "/sessions"), _none))
@@ -870,6 +1129,13 @@ class AsyncWardenCredentialCollection(AsyncWardenReadCollection[WardenCredential
     async def permissions(self, credential_id: str) -> WardenEffectivePermissions:
         """A credential's effective permissions."""
         return await self._client._run(_effective(self._ops.item(credential_id, "/permissions")))
+
+    def certificates(
+        self, credential_id: str
+    ) -> AsyncWardenCollection[WardenClientCertificate, WardenClientCertificateRequest]:
+        """The TLS client certificates registered on a credential, for NFS over mutual TLS. Sends no request by
+        itself."""
+        return AsyncWardenCollection(self._client, _certificate_ops(self._ops, credential_id))
 
 
 class AsyncWardenSessionCollection(AsyncWardenListCollection[WardenSession, WardenEnumerationQuery]):
@@ -910,6 +1176,13 @@ class AsyncWardenContainerCollection(AsyncWardenReadCollection[WardenContainer, 
         """Set (or clear, with None) the RESP database index of a container."""
         path = self._ops.item(container_id, "/resp-index")
         return await self._client._run(_Call("PUT", path, _record(WardenContainer.from_wire), body={"index": index}))
+
+    async def set_file_access(
+        self, container_id: str, *, nfs: bool | None = None, smb: bool | None = None, read_only: bool | None = None
+    ) -> WardenContainer:
+        """Offer a container to NFS and SMB clients, withdraw it, or let them only read."""
+        path = self._ops.item(container_id, "/file-access")
+        return await self._client._run(_set_file_access(path, nfs, smb, read_only))
 
 
 class AsyncWardenAuditCollection(AsyncWardenReadCollection[WardenAuditRecord, WardenAuditQuery]):
@@ -954,6 +1227,72 @@ class AsyncWardenRequestHistoryCollection(
         return await self._client._run(_summary_call(bucket_minutes, from_utc, to_utc, query))
 
 
+class AsyncWardenKerberosPrincipalCollection(
+    AsyncWardenReadCollection[WardenKerberosPrincipalMap, WardenEnumerationQuery]
+):
+    """The principals mapped to users in one Kerberos realm (asynchronous). A mapping cannot be updated."""
+
+    async def create(self, request: WardenKerberosPrincipalMapRequest) -> WardenKerberosPrincipalMap:
+        """Map a principal (without its realm) to a user."""
+        return await self._client._run(self._ops.create(request))
+
+    async def delete(self, map_id: str) -> None:
+        """Remove a principal mapping."""
+        await self._client._run(self._ops.delete(map_id))
+
+
+class AsyncWardenKerberosRealmCollection(AsyncWardenCollection[WardenKerberosRealm, WardenKerberosRealmRequest]):
+    """A tenant's Kerberos realms for NFS, with their service keytab and principal mappings (asynchronous)."""
+
+    async def upload_keytab(self, realm_id: str, keytab: bytes) -> WardenKerberosRealm:
+        """Upload the realm's service keytab; the bytes are sent base64 encoded."""
+        return await self.upload_keytab_base64(realm_id, _keytab_base64(keytab))
+
+    async def upload_keytab_base64(self, realm_id: str, keytab_base64: str) -> WardenKerberosRealm:
+        """Upload the realm's service keytab, already base64 encoded."""
+        return await self._client._run(_keytab_call(self._ops, realm_id, keytab_base64))
+
+    async def remove_keytab(self, realm_id: str) -> None:
+        """Remove the realm's service keytab."""
+        await self._client._run(_Call("DELETE", self._ops.item(realm_id, "/keytab"), _none))
+
+    def principals(self, realm_id: str) -> AsyncWardenKerberosPrincipalCollection:
+        """The principal mappings of a realm. Sends no request by itself."""
+        return AsyncWardenKerberosPrincipalCollection(self._client, _principal_ops(self._ops, realm_id))
+
+
+class AsyncWardenFileHoldCollection(AsyncWardenListCollection[WardenFileHold, WardenFileHoldQuery]):
+    """The open files and locks of NFS and SMB clients in a tenant's containers (asynchronous)."""
+
+    async def release(self, request: WardenFileHoldReleaseRequest) -> WardenFileHoldReleaseResult:
+        """Release one open file or lock, or everything a client holds in the tenant's containers. Meant for a client
+        that is known to be gone: nothing checks that it is, and a client that is still there loses its lock or open
+        file without being asked. As :meth:`WardenFileHoldCollection.release`."""
+        return await self._client._run(_release_file_holds(self._ops, request))
+
+
+class AsyncWardenFileProtocols:
+    """A tenant's file-protocol settings (asynchronous)."""
+
+    def __init__(self, client: AsyncWardenManagementClient, tenant_id: str) -> None:
+        self._client = client
+        self._tenant_id = tenant_id
+        self.holds = AsyncWardenFileHoldCollection(client, _file_hold_ops(tenant_id))
+        """Open files and locks of NFS and SMB clients in the tenant's containers."""
+
+    async def get(self) -> WardenTenantFileProtocols:
+        """The tenant's settings and what the system allows."""
+        return await self._client._run(_get_file_protocols(self._tenant_id))
+
+    async def get_connect(self) -> WardenFileProtocolsConnect:
+        """What connecting needs. Any principal of the tenant may read it."""
+        return await self._client._run(_get_file_protocols_connect(self._tenant_id))
+
+    async def update(self, request: WardenTenantFileProtocolsRequest) -> WardenTenantFileProtocols:
+        """Change the tenant's settings; fields left None keep their values."""
+        return await self._client._run(_update_file_protocols(self._tenant_id, request))
+
+
 class AsyncWardenTenantScope:
     """The management collections of one tenant (asynchronous)."""
 
@@ -994,6 +1333,10 @@ class AsyncWardenTenantScope:
                 client, _tenant_ops(t, "protection-policies", WardenTenantProtectionPolicy.from_wire)
             )
         )
+        self.kerberos_realms = AsyncWardenKerberosRealmCollection(
+            client, _tenant_ops(t, "kerberos-realms", WardenKerberosRealm.from_wire)
+        )
+        self.file_protocols = AsyncWardenFileProtocols(client, t)
 
 
 class AsyncWardenManagementClient:
@@ -1145,6 +1488,30 @@ class AsyncWardenManagementClient:
         """Change S3 data plane settings, sending only the fields set; behaves as
         :meth:`WardenManagementClient.update_s3_settings`."""
         return await self._run(_update_s3_settings(settings))
+
+    async def get_files_settings(self) -> WardenFilesSettings:
+        """File-protocol settings (``files`` of ``GET /v1.0/settings``)."""
+        return _files_settings(await self.get_settings())
+
+    async def update_files_settings(self, settings: WardenFilesSettings) -> WardenSettingsUpdateResult:
+        """Change file-protocol settings: sends ``{"files": {...}}`` with only the fields set. Applies live."""
+        return await self._run(_update_files_settings(settings))
+
+    async def get_nfs_settings(self) -> WardenNfsListenerSettings:
+        """The NFS data plane's settings (``dataPlane.nfs`` of ``GET /v1.0/settings``)."""
+        return _nfs_settings(await self.get_settings())
+
+    async def update_nfs_settings(self, settings: WardenNfsListenerSettings) -> WardenSettingsUpdateResult:
+        """Change NFS data plane settings: sends ``{"dataPlane": {"nfs": {...}}}`` with only the fields set."""
+        return await self._run(_update_nfs_settings(settings))
+
+    async def get_smb_settings(self) -> WardenSmbListenerSettings:
+        """The SMB data plane's settings (``dataPlane.smb`` of ``GET /v1.0/settings``)."""
+        return _smb_settings(await self.get_settings())
+
+    async def update_smb_settings(self, settings: WardenSmbListenerSettings) -> WardenSettingsUpdateResult:
+        """Change SMB data plane settings: sends ``{"dataPlane": {"smb": {...}}}`` with only the fields set."""
+        return await self._run(_update_smb_settings(settings))
 
     async def restart(self) -> None:
         """Ask Warden to drain and exit (202); a supervisor is expected to start it again."""

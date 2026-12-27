@@ -13,6 +13,7 @@ namespace PepperX.Server.Api.Mcp
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.FileState;
     using PepperX.Core.Helpers;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
@@ -30,7 +31,7 @@ namespace PepperX.Server.Api.Mcp
     /// Hosts the MCP protocol surface over Streamable HTTP (<c>/mcp</c>) and TCP JSON-RPC, exposing
     /// REST-equivalent operations as MCP tools built on Voltaic.
     /// </summary>
-    public sealed class McpProtocolHandler
+    public sealed partial class McpProtocolHandler
     {
         #region Public-Members
 
@@ -56,6 +57,16 @@ namespace PepperX.Server.Api.Mcp
         /// an error.
         /// </summary>
         public MemoryAdminService? Memory { get; set; } = null;
+
+        /// <summary>
+        /// The node filesystem API for the file tools (FP6.5), or null: the tools then answer an error.
+        /// </summary>
+        public FileSystemApiService? Files { get; set; } = null;
+
+        /// <summary>
+        /// The 0.7.0 key renames for <c>pepperx_key_renames</c> (F20), or null when the driver keeps none (Memory mode lists none).
+        /// </summary>
+        public PepperX.Core.Database.Interfaces.IKeyRenameMethods? KeyRenames { get; set; } = null;
 
         #endregion
 
@@ -230,6 +241,8 @@ namespace PepperX.Server.Api.Mcp
             RegisterSnapshotTools();
             RegisterStorageTools();
             RegisterMemoryTools();
+            RegisterFileTools();
+            RegisterHoldTools();
             if (_Analytics != null)
             {
                 RegisterAnalyticsTool();
@@ -332,7 +345,7 @@ namespace PepperX.Server.Api.Mcp
                 return Ok(await _Expiry.UpdateAsync(a.Container ?? string.Empty, ObjectKey(a), req, ct).ConfigureAwait(false));
             });
 
-            Reg("pepperx_object_read", "Read an object, or with versionId one version of it (from pepperx_object_versions; a delete marker has no content and is an error). A string returns its bytes as dataBase64 (size-capped) with valueType String and its VersionId. A structured value (hash, list, set, sorted set, stream) returns valueType and value, its JSON envelope: {\"Type\",\"Encoding\",\"Count\",\"Value\",...}, members in a stable order, Count the total even when paged. Page a large value with offset and count. Encoding Base64 means every string in Value is base64. Send the same envelope back with pepperx_object_write to replace the value.", SchemaObjectRead(), async (a, ct) =>
+            Reg("pepperx_object_read", "Read an object, or with versionId one version of it (from pepperx_object_versions; a delete marker has no content and is an error). A string returns its bytes as dataBase64 (size-capped) with valueType String, its VersionId, its Etag (the entity tag S3 and REST report), and its FileAttributes (ObjectId, Mode, Uid, Gid, LinkCount, times, ChangeCounter). A structured value (hash, list, set, sorted set, stream) returns valueType and value, its JSON envelope: {\"Type\",\"Encoding\",\"Count\",\"Value\",...}, members in a stable order, Count the total even when paged. Page a large value with offset and count. Encoding Base64 means every string in Value is base64. Send the same envelope back with pepperx_object_write to replace the value.", SchemaObjectRead(), async (a, ct) =>
             {
                 string container = a.Container ?? string.Empty;
                 string key = ObjectKey(a);
@@ -365,12 +378,12 @@ namespace PepperX.Server.Api.Mcp
                     {
                         await handle.Payload.CopyToAsync(ms, ct).ConfigureAwait(false);
                         ObjectAttributes? attrs = handle.Extent.Attributes;
-                        return Ok(KeyJson.WithKey(new { Key = KeyJson.Text(handle.Extent.Key), ExtentId = handle.Extent.Id, handle.Extent.SizeBytes, handle.Extent.Sha256, handle.Extent.ContentType, ValueType = ValueTypeEnum.String.ToString(), handle.Extent.Version, handle.Extent.VersionId, UserMetadata = attrs?.UserMetadata, ContentDisposition = attrs?.ContentDisposition, ContentEncoding = attrs?.ContentEncoding, ContentLanguage = attrs?.ContentLanguage, CacheControl = attrs?.CacheControl, ExpiresHeader = attrs?.ExpiresHeader, DataBase64 = Convert.ToBase64String(ms.ToArray()) }, handle.Extent.Key));
+                        return Ok(KeyJson.WithKey(new { Key = KeyJson.Text(handle.Extent.Key), ExtentId = handle.Extent.Id, handle.Extent.SizeBytes, handle.Extent.Sha256, handle.Extent.ContentType, ValueType = ValueTypeEnum.String.ToString(), handle.Extent.Version, handle.Extent.VersionId, UserMetadata = attrs?.UserMetadata, ContentDisposition = attrs?.ContentDisposition, ContentEncoding = attrs?.ContentEncoding, ContentLanguage = attrs?.ContentLanguage, CacheControl = attrs?.CacheControl, ExpiresHeader = attrs?.ExpiresHeader, Etag = S3.S3ProtocolHandler.ResolveEtag(handle.Extent.Etag, handle.Extent.Md5, handle.Extent.Sha256), FileAttributes = PepperX.Core.Models.FileAttributes.From(handle.Extent), DataBase64 = Convert.ToBase64String(ms.ToArray()) }, handle.Extent.Key));
                     }
                 }
             });
 
-            Reg("pepperx_object_read_metadata", "Read an object's metadata (labels, tags, content type, size, expiry, VersionId, IsLatest, IsDeleteMarker, and when set UserMetadata, ContentDisposition, ContentEncoding, ContentLanguage, CacheControl, ExpiresHeader, ChecksumAlgorithm, ChecksumValue, ChecksumType, and PartCount), or with versionId the metadata of that version or delete marker.", SchemaObjectVersioned("Version to describe, from pepperx_object_versions, or null for the null version. Omit for the current version."), async (a, ct) =>
+            Reg("pepperx_object_read_metadata", "Read an object's metadata (labels, tags, content type, size, expiry, VersionId, IsLatest, IsDeleteMarker, and when set UserMetadata, ContentDisposition, ContentEncoding, ContentLanguage, CacheControl, ExpiresHeader, ChecksumAlgorithm, ChecksumValue, ChecksumType, and PartCount, and for a string its FileAttributes), or with versionId the metadata of that version or delete marker.", SchemaObjectVersioned("Version to describe, from pepperx_object_versions, or null for the null version. Omit for the current version."), async (a, ct) =>
             {
                 string? versionId = ObjectVersions.Parse(a.VersionId);
                 ObjectMetadata? meta = versionId != null
@@ -380,7 +393,7 @@ namespace PepperX.Server.Api.Mcp
             });
 
             Reg("pepperx_object_update_metadata", "Update an object's metadata, or with versionId the metadata of one version. A noncurrent version takes labels and tags only; a delete marker has no metadata (an error).", SchemaObjectMetadata(), async (a, ct) =>
-                Ok(await ObjectVersions.UpdateMetadataAsync(_Reads, _Writes, a.Container ?? string.Empty, ObjectKey(a), new UpdateMetadataRequest { Labels = a.Labels, Tags = a.Tags, Object = a.Object }, ObjectVersions.Parse(a.VersionId), ct).ConfigureAwait(false)));
+                Ok(await ObjectVersions.UpdateMetadataAsync(_Reads, _Writes, a.Container ?? string.Empty, ObjectKey(a), new UpdateMetadataRequest { Labels = a.Labels, Tags = a.Tags, Object = a.Object, FileAttributes = a.FileAttributes }, ObjectVersions.Parse(a.VersionId), ct).ConfigureAwait(false)));
 
             Reg("pepperx_object_delete", "Delete an object. In a versioned container this leaves a delete marker and keeps the previous version (restore it with pepperx_object_restore_version). With versionId it permanently removes that version or delete marker; removing the latest delete marker undeletes the key. Returns Deleted, VersionId (the marker created or the version removed), IsDeleteMarker, DeleteMarkerCreated, DeleteMarkerVersionId, and PromotedVersionId.", SchemaObjectVersioned("Version or delete marker to remove permanently, from pepperx_object_versions, or null for the null version. Omit to delete the current version."), async (a, ct) =>
             {
@@ -516,7 +529,7 @@ namespace PepperX.Server.Api.Mcp
                 metric = Prop("string", "series: requests, errors, latency, or throughput. gauges: gauge names, comma-separated (for example Connections,ConnectionsPeak)."),
                 measure = Prop("string", "histogram: ttfb, total, requestBytes, or responseBytes."),
                 latency = Prop("string", "series latency: total (default) or ttfb."),
-                protocol = Prop("string", "Rest, S3, Resp, Websocket, McpHttp, McpTcp; comma-separated."),
+                protocol = Prop("string", "Rest, S3, Resp, Websocket, McpHttp, McpTcp, Nfs, Smb; comma-separated."),
                 operation = Prop("string", "Operation names, comma-separated (GET /v1.0/containers/{container}/object, ObjectRead, GET, HSET)."),
                 container = Prop("string", "Container name."),
                 containers = StringArray("Only these containers, at most 1000 names; names that match no container are skipped. Applies to series, breakdown, histogram, gauges (per-container gauges), slowRequests, topKeys, live (multipart uploads), and catalog (container list)."),
@@ -602,6 +615,65 @@ namespace PepperX.Server.Api.Mcp
                 continuationToken = Prop("string", "ContinuationToken from the previous page, to fetch the next one.")
             }), async (a, ct) =>
                 Ok(await RequireStorage().Jobs.EnumerateAsync(Page(a, new StorageJobQuery { Kind = ParseEnum<StorageJobKindEnum>("kind", a.Kind), State = ParseEnum<StorageJobStateEnum>("state", a.State) }), ct).ConfigureAwait(false)));
+
+            Reg("pepperx_job_list", "List background jobs of every kind, newest first: backups, restores, clones, container and snapshot deletes, folder renames, sweeps, compaction, cleanup and retention passes, and the data protection kinds. pepperx_job_kinds lists them all. Progress is UnitsDone of UnitsTotal in Unit. A Failed job stopped after repeated errors (Error and ErrorCode say why) and needs pepperx_job_retry. Finished jobs are kept for Jobs.RetentionHours.", Schema(new
+            {
+                kind = Prop("string", "Only jobs of this kind (pepperx_job_kinds lists them)."),
+                state = EnumProp<JobStateEnum>("Only jobs in this state."),
+                container = Prop("string", "Only jobs of this container (its name)."),
+                parentJobId = Prop("string", "Only the jobs that this job started."),
+                scheduleId = Prop("string", "Only the jobs that this schedule enqueued."),
+                maxResults = Prop("integer", "Maximum results to return (1-1000). Defaults to 100."),
+                skip = Prop("integer", "Records to skip. Not with continuationToken."),
+                continuationToken = Prop("string", "ContinuationToken from the previous page, to fetch the next one.")
+            }), async (a, ct) =>
+                Ok(await RequireStorage().JobAdmin.EnumerateAsync(Page(a, new JobQuery { Kind = String.IsNullOrEmpty(a.Kind) ? null : a.Kind, State = ParseEnum<JobStateEnum>("state", a.State), Container = String.IsNullOrEmpty(a.Container) ? null : a.Container, ParentJobId = String.IsNullOrEmpty(a.ParentJobId) ? null : a.ParentJobId, ScheduleId = String.IsNullOrEmpty(a.ScheduleId) ? null : a.ScheduleId }), ct).ConfigureAwait(false)));
+
+            Reg("pepperx_job_get", "Read one background job: its state, progress (UnitsDone of UnitsTotal in Unit, bytes), payload, lease owner and epoch, attempts, and last error. Cancellable says whether pepperx_job_cancel applies now.", Schema(new
+            {
+                id = Prop("string", "Job identifier (job_...).")
+            }, "id"), async (a, ct) =>
+                Ok(await RequireStorage().JobAdmin.ReadAsync(RequireNonEmptyArg(a.Id, "id"), ct).ConfigureAwait(false)));
+
+            Reg("pepperx_job_cancel", "Cancel a background job whose kind allows it. Some kinds cannot be cancelled (Rename, BackupDelete, and others: pepperx_job_kinds says which), because that would leave their work half done; they answer Conflict. A Completed or Cancelled job answers Conflict too.", Schema(new
+            {
+                id = Prop("string", "Job identifier (job_...).")
+            }, "id"), async (a, ct) =>
+                Ok(await RequireStorage().JobAdmin.CancelAsync(RequireNonEmptyArg(a.Id, "id"), ct).ConfigureAwait(false)));
+
+            Reg("pepperx_job_retry", "Queue a Failed background job again, from the last step it committed. A Queued or Running job answers Conflict: it goes on by itself.", Schema(new
+            {
+                id = Prop("string", "Job identifier (job_...).")
+            }, "id"), async (a, ct) =>
+                Ok(await RequireStorage().JobAdmin.RetryAsync(RequireNonEmptyArg(a.Id, "id"), ct).ConfigureAwait(false)));
+
+            Reg("pepperx_job_summary", "Open background jobs at a glance: per kind the Queued, Running, and Failed counts, LagSeconds (the age of the oldest open job), and UnitsPerSecond; then Pending, Failed, and the largest lag over every kind.", SchemaNoArgs(), async (a, ct) =>
+                Ok(await RequireStorage().JobAdmin.SummaryAsync(ct).ConfigureAwait(false)));
+
+            Reg("pepperx_job_kinds", "List the background job kinds: what each does, the unit its progress counts, whether its jobs can be cancelled or retried, and how many run at once on a controller.", SchemaNoArgs(), (a, ct) =>
+                Task.FromResult(Ok(RequireStorage().JobAdmin.ListKinds())));
+
+            Reg("pepperx_job_schedule_list", "List the job schedules: recurring work (such as expiry-sweep) that enqueues an ordinary job once for the cluster, on an interval or a cron expression, with Enabled, the next and last run, the last result, and the counters Runs, Failures, and Skipped.", SchemaNoArgs(), async (a, ct) =>
+                Ok(await RequireStorage().JobAdmin.ListSchedulesAsync(ct).ConfigureAwait(false)));
+
+            Reg("pepperx_job_schedule_update", "Change a job schedule for the whole cluster: enabled, intervalSeconds or cron (not both), or reset alone to return it to its defaults. Returns the schedule after the change.", Schema(new
+            {
+                schedule = Prop("string", "Schedule identifier (jsc_...) or name, such as expiry-sweep."),
+                enabled = Prop("boolean", "Turn the schedule on or off."),
+                intervalSeconds = Prop("integer", "Run every this many seconds (1-2592000). Not with cron."),
+                cron = Prop("string", "Five-field cron expression (minute hour day-of-month month day-of-week), in UTC. Not with intervalSeconds."),
+                reset = Prop("boolean", "Return the schedule to its defaults. Alone.")
+            }, "schedule"), async (a, ct) =>
+                Ok(await RequireStorage().JobAdmin.UpdateScheduleAsync(RequireNonEmptyArg(a.Schedule, "schedule"), new JobScheduleUpdateRequest { Enabled = a.Enabled, IntervalSeconds = a.IntervalSeconds, Cron = a.Cron, Reset = a.Reset }, ct).ConfigureAwait(false)));
+
+            Reg("pepperx_job_schedule_run", "Enqueue a job schedule's job now, outside its timing. Returns the job (its ScheduleId names the schedule); when the schedule's last job is still open, that job is returned instead of a second one.", Schema(new
+            {
+                schedule = Prop("string", "Schedule identifier (jsc_...) or name, such as expiry-sweep.")
+            }, "schedule"), async (a, ct) =>
+                Ok(await RequireStorage().JobAdmin.RunScheduleNowAsync(RequireNonEmptyArg(a.Schedule, "schedule"), ct).ConfigureAwait(false)));
+
+            Reg("pepperx_liveness_list", "List the in-process loops of this controller (jobs.scheduler, jobs.monitor, files.handle-lease) with State (Healthy, Degraded, Stalled, Stopped), the last tick, seconds since it, ticks, failures, and the last error. Use it when jobs or schedules seem not to move.", SchemaNoArgs(), (a, ct) =>
+                Task.FromResult(Ok(RequireStorage().JobAdmin.ListLiveness())));
         }
 
         private StorageAdminServices RequireStorage()
@@ -622,6 +694,12 @@ namespace PepperX.Server.Api.Mcp
             if (String.IsNullOrEmpty(value)) return null;
             if (!Char.IsLetter(value[0]) || !Enum.TryParse(value, true, out T parsed)) throw new ArgumentException(name + " must be one of " + String.Join(", ", Enum.GetNames<T>()) + ".");
             return parsed;
+        }
+
+        private static string RequireNonEmptyArg(string? value, string name)
+        {
+            if (String.IsNullOrEmpty(value)) throw new ArgumentException(name + " is required.");
+            return value;
         }
 
         private static object EnumProp<T>(string description) where T : struct, Enum
@@ -847,6 +925,13 @@ namespace PepperX.Server.Api.Mcp
                 Ok(await RequireSnapshots().ReadLineageAsync(a.Container ?? string.Empty, ct).ConfigureAwait(false)));
         }
 
+        // FP6.8: tools that read, write, or delete an object. The file tools check share modes themselves.
+        private static bool ChecksShareModes(string name)
+        {
+            return name.StartsWith("pepperx_object_", StringComparison.Ordinal) || String.Equals(name, "pepperx_command", StringComparison.Ordinal)
+                || String.Equals(name, "pepperx_transaction", StringComparison.Ordinal);
+        }
+
         private static bool IsSnapshotTool(string name)
         {
             return name.StartsWith("pepperx_snapshot_", StringComparison.Ordinal) || name.StartsWith("pepperx_clone_", StringComparison.Ordinal)
@@ -878,8 +963,8 @@ namespace PepperX.Server.Api.Mcp
 
         private static string ObjectKey(McpToolArgs a)
         {
-            // key or keyBase64 (M24.6); the object tools cannot address the empty key (D40), pepperx_command and
-            // pepperx_transaction can.
+            // key or keyBase64 (M24.6); the empty key is refused on every protocol (F15), and the object tools refuse it
+            // here with the message every object surface uses.
             string? key = RequestKeys.Resolve(a.Key, a.KeyBase64);
             if (key == null) throw new ArgumentException("key or keyBase64 is required.");
             if (key.Length == 0) throw new ArgumentException(ObjectWriteService.EmptyKeyMessage);
@@ -978,7 +1063,7 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name."),
-                    key = KeyProp("Object key (or keyBase64). May contain slashes and any other character. The empty key is refused; use pepperx_command for it."),
+                    key = KeyProp("Object key (or keyBase64): a file path such as 'a/b.txt'. The empty key is refused on every protocol."),
                     keyBase64 = KeyBase64Prop()
                 },
                 "container");
@@ -990,7 +1075,7 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name."),
-                    key = KeyProp("Object key (or keyBase64). May contain slashes and any other character. The empty key is refused; use pepperx_command for it."),
+                    key = KeyProp("Object key (or keyBase64): a file path such as 'a/b.txt'. The empty key is refused on every protocol."),
                     keyBase64 = KeyBase64Prop(),
                     versionId = new { type = new[] { "string", "null" }, description = versionIdDescription }
                 },
@@ -1057,7 +1142,7 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name."),
-                    key = KeyProp("Object key (or keyBase64). May contain slashes and any other character. The empty key is refused; use pepperx_command for it."),
+                    key = KeyProp("Object key (or keyBase64): a file path such as 'a/b.txt'. The empty key is refused on every protocol."),
                     keyBase64 = KeyBase64Prop(),
                     dataBase64 = Prop("string", "Payload, base64-encoded. Omit for an empty object."),
                     contentType = Prop("string", "MIME type of the payload, for example application/json."),
@@ -1086,7 +1171,7 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name."),
-                    key = KeyProp("Object key (or keyBase64). May contain slashes and any other character. The empty key is refused; use pepperx_command for it."),
+                    key = KeyProp("Object key (or keyBase64): a file path such as 'a/b.txt'. The empty key is refused on every protocol."),
                     keyBase64 = KeyBase64Prop(),
                     offset = new { type = "integer", minimum = 0, description = "Structured values: members to skip. Ignored for strings." },
                     count = new { type = "integer", minimum = 0, description = "Structured values: members to return. Ignored for strings." },
@@ -1164,7 +1249,7 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name."),
-                    key = KeyProp("Object key (or keyBase64). The empty key is refused; use pepperx_command for it."),
+                    key = KeyProp("Object key (or keyBase64): a file path. The empty key is refused on every protocol."),
                     keyBase64 = KeyBase64Prop(),
                     ttlSeconds = Prop("integer", "Expire the object this many seconds from now. Zero or less expires it immediately."),
                     expiresUtc = Prop("string", "Expire the object at this ISO 8601 UTC time. A past time expires it immediately."),
@@ -1179,11 +1264,25 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name."),
-                    key = KeyProp("Object key (or keyBase64). The empty key is refused; use pepperx_command for it."),
+                    key = KeyProp("Object key (or keyBase64): a file path. The empty key is refused on every protocol."),
                     keyBase64 = KeyBase64Prop(),
                     labels = StringArray("Complete replacement label list. Omit to leave labels unchanged."),
                     tags = StringMap("Complete replacement tag map. Omit to leave tags unchanged."),
                     @object = new { description = "Replacement freeform JSON metadata. Omit to leave it unchanged. A noncurrent version's cannot change." },
+                    fileAttributes = new
+                    {
+                        type = "object",
+                        description = "File attributes to change in place (they belong to the object, so not with versionId); a field left out keeps its value. pepperx_object_read_metadata returns them in FileAttributes.",
+                        properties = new
+                        {
+                            mode = Prop("string", "Permission bits in octal, for example 0640."),
+                            uid = Prop("integer", "Owner, 0 to 4294967294."),
+                            gid = Prop("integer", "Group, 0 to 4294967294."),
+                            accessedUtc = Prop("string", "Last access time, ISO 8601 UTC."),
+                            modifiedUtc = Prop("string", "Last modification time, ISO 8601 UTC."),
+                            dosAttributes = StringArray("Windows attributes: ReadOnly, Hidden, System, Archive, Temporary, Offline, NotContentIndexed.")
+                        }
+                    },
                     versionId = new { type = new[] { "string", "null" }, description = "Version to update, from pepperx_object_versions, or null for the null version. Omit for the current version." }
                 },
                 "container");
@@ -1281,6 +1380,7 @@ namespace PepperX.Server.Api.Mcp
                 {
                     McpToolArgs args = Parse(input);
                     parsed = args;
+                    using ShareModeScope? shares = ChecksShareModes(name) ? ShareModeScope.Begin() : null;
                     McpToolCallResult result = await handler(args, ct).ConfigureAwait(false);
                     if (result.IsError == true) status = 400;
                     return result;

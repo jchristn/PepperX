@@ -23,6 +23,16 @@ namespace PepperX.Server.Api.S3
         public const string StorageUnavailableMessage = "Storage is not available at the moment. Please try again.";
 
         /// <summary>
+        /// The S3 code for a key that cannot be an object name (F15), which the S3 library does not list.
+        /// </summary>
+        public const string InvalidObjectNameCode = "InvalidObjectName";
+
+        /// <summary>
+        /// HTTP status of <see cref="InvalidObjectNameCode"/>.
+        /// </summary>
+        public const int InvalidObjectNameStatus = 400;
+
+        /// <summary>
         /// Amazon S3's message for <c>409 ConditionalRequestConflict</c> (S13).
         /// </summary>
         public const string ConditionalConflictMessage = "A conflicting operation occurred. If using PutObject you can retry the request. If using multipart upload you should initiate another CreateMultipartUpload request and re-upload each part.";
@@ -125,6 +135,23 @@ namespace PepperX.Server.Api.S3
                 return new S3Exception(unavailable);
             }
 
+            // F15: a key that cannot be a file path. S3 has the code; the message says what is wrong.
+            if (ex is InvalidKeyException invalidKey)
+            {
+                Error invalid = new Error(InvalidObjectNameCode, InvalidObjectNameStatus, invalidKey.Message);
+                invalid.Key = S3KeyRules.XmlSafe(key);
+                return new S3Exception(invalid);
+            }
+
+            // F14: S3 has no closer code for a name that differs only in case from one that exists.
+            // FP6.8: nor for a file that an NFS or SMB client has open without sharing the access.
+            if (ex is NameCaseConflictException || ex is ShareModeConflictException)
+            {
+                Error clash = new Error(ErrorCode.OperationAborted, S3KeyRules.XmlSafe(key));
+                clash.Message = ex.Message;
+                return new S3Exception(clash);
+            }
+
             // SN4.2: a snapshot read's own refusals, with PepperX's message, since S3 has no codes of its own for them.
             if (ex is PepperXException snapshotError && (snapshotError.ErrorType == ApiErrorEnum.SnapshotNotFound || snapshotError.ErrorType == ApiErrorEnum.SnapshotNotReady || snapshotError.ErrorType == ApiErrorEnum.SnapshotsDisabled))
             {
@@ -163,6 +190,7 @@ namespace PepperX.Server.Api.S3
                     ApiErrorEnum.BadRequest => ErrorCode.InvalidArgument,
                     ApiErrorEnum.TooLarge => ErrorCode.EntityTooLarge,
                     ApiErrorEnum.InsufficientStorage => ErrorCode.SlowDown,
+                    ApiErrorEnum.WriteBufferFull => ErrorCode.SlowDown,
                     ApiErrorEnum.StorageUnavailable => ErrorCode.ServiceUnavailable,
                     ApiErrorEnum.CaptureTimeout => ErrorCode.ServiceUnavailable,
                     ApiErrorEnum.PolicyUnsatisfiable => ErrorCode.InvalidArgument,

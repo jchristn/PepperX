@@ -1,0 +1,11 @@
+# Checks of the failover harness that fail, one per line:  <scenario>.<protocol>.<check>  <reason>
+# The run fails when a check that is not listed fails, and when a listed one passes: remove its line then.
+
+kill.smb.holder-goes-on   Not offered: opens and locks survive a move to another server only with persistent handles ([MS-SMB2] 3.3.5.9.12); OpenCIFS 0.4.0 also drops a connection that sends SMB2_FLAGS_REPLAY_OPERATION (2.2.1.2), as the Linux client does then (docs/SMB.md, Several controllers)
+kill.smb.lock-kept        Not offered, as kill.smb.holder-goes-on: the lock is released when the dead node's lease lapses
+
+short-pause.smb.holder-goes-on  Not offered, as kill.smb.holder-goes-on: the node gives up its opens when its lease lapses, and SMB has no reclaim
+short-pause.smb.lock-kept       Not offered, as kill.smb.lock-kept
+
+long-pause.3.holder-told        Linux: NFSv3 writes carry no lock, and a client that is told but finds its server paused until another client has the lock logs "failed to reclaim lock" and tells no program
+long-pause.3.no-double-lock     Linux, as long-pause.3.holder-told

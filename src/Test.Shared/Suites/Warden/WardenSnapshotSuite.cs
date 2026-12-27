@@ -38,6 +38,7 @@ namespace Test.Shared.Suites.Warden
                 {
                     new TestCaseDescriptor(_SuiteId, "Lifecycle", "Snapshots, rollback, clones, and deleting a container keep everything the tenant's and nothing another tenant's", ct => LifecycleAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Resp", "A RESP snapshot session reads the snapshot of the tenant's container, refuses writes, and ends on NONE", ct => RespAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "SeeOnly", "Editor and Viewer, of the tenant or of one container, see snapshots and clones, and can neither open nor change them over REST, WebSocket, MCP, RESP, and S3", ct => SeeOnlyAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Protocols", "WebSocket and MCP restore, delete, space, schedules, clones, clone status, and lineage: tenant names, clones in the namespace, ownership, audit, and nothing for another tenant", ct => ProtocolsAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "CloneFailed", "A clone with Wait whose copy fails answers 409 CloneFailed with tenant names, and the partial container stays the tenant's to read and delete", ct => CloneFailedAsync(ct))
                 });
@@ -389,6 +390,103 @@ namespace Test.Shared.Suites.Warden
                 await ExpectAuditAsync(h, a.Id, AuditEventTypeEnum.SnapshotRestored, ct).ConfigureAwait(false);
                 await ExpectAuditAsync(h, a.Id, AuditEventTypeEnum.SnapshotDeleted, ct).ConfigureAwait(false);
                 await ExpectAuditAsync(h, a.Id, AuditEventTypeEnum.ContainerCloned, ct).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task SeeOnlyAsync(CancellationToken ct)
+        {
+            WardenHarnessOptions options = Options(true);
+            options.McpHttp = true;
+            await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
+            {
+                Tenant a = await h.TenantAsync("snap-s", ct).ConfigureAwait(false);
+                Dictionary<string, string> admin = WardenHarness.Headers(await h.CredentialAsync(a.Id, "admin@snap-s.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false));
+                await CallAsync(h, HttpMethod.Put, "/v1.0/containers", admin, "{\"Name\":\"orders\"}", 201, ct).ConfigureAwait(false);
+                await WriteAsync(h, admin, "orders", "k", "inside", ct).ConfigureAwait(false);
+                JsonElement taken = await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots", admin, "{\"Name\":\"first\"}", 201, ct).ConfigureAwait(false);
+                string id = taken.GetProperty("Id").GetString()!;
+                await CallAsync(h, HttpMethod.Put, "/v1.0/containers/orders/snapshot-schedules/nightly", admin, "{\"Cron\":\"0 2 * * *\",\"KeepDaily\":7}", 201, ct).ConfigureAwait(false);
+                await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/clone", admin, "{\"Name\":\"orders-copy\",\"Wait\":true}", 201, ct).ConfigureAwait(false);
+                FrontendContainer orders = (await h.Server.Namespace!.ResolveAsync(a.Id, "orders", ct).ConfigureAwait(false))!;
+
+                foreach (string role in new string[] { BuiltInRoles.Editor, BuiltInRoles.Viewer })
+                {
+                    foreach (string? scope in new string?[] { null, orders.Id })
+                    {
+                        string who = role + (scope == null ? " of the tenant" : " of one container");
+                        CredentialSecret secret = await h.CredentialAsync(a.Id, (role + (scope == null ? "-all" : "-one")).ToLowerInvariant() + "@snap-s.example", role, scope, ct).ConfigureAwait(false);
+                        Dictionary<string, string> caller = WardenHarness.Headers(secret);
+
+                        // They see which snapshots and clones there are.
+                        foreach (string path in new string[]
+                        {
+                            "/v1.0/snapshots", "/v1.0/snapshots/" + id, "/v1.0/containers/orders/snapshots", "/v1.0/containers/orders/snapshots/first",
+                            "/v1.0/containers/orders/snapshot-space", "/v1.0/containers/orders/snapshot-schedules", "/v1.0/containers/orders/snapshot-schedules/nightly",
+                            "/v1.0/containers/orders/lineage"
+                        })
+                        {
+                            WardenRestReply seen = await RawAsync(h, HttpMethod.Get, path, caller, null, ct).ConfigureAwait(false);
+                            Check.Equal(200, seen.Status, who + " sees " + path + ": " + seen);
+                        }
+                        Check.True((await RawAsync(h, HttpMethod.Get, "/v1.0/snapshots", caller, null, ct).ConfigureAwait(false)).Body.Contains(id, StringComparison.Ordinal), who + " sees the snapshot in the list of all");
+                        if (scope == null) await CallAsync(h, HttpMethod.Get, "/v1.0/containers/orders-copy/clone", caller, null, 200, ct).ConfigureAwait(false);
+
+                        // They do nothing with them.
+                        const string s = "/v1.0/containers/orders/snapshots";
+                        foreach ((HttpMethod method, string path, string? json) in new (HttpMethod, string, string?)[]
+                        {
+                            (HttpMethod.Get, s + "/first/objects", null), (HttpMethod.Post, s + "/first/objects/enumerate", "{}"),
+                            (HttpMethod.Get, s + "/first/object?key=k", null), (HttpMethod.Head, s + "/first/object?key=k", null), (HttpMethod.Get, s + "/first/object/metadata?key=k", null),
+                            (HttpMethod.Get, s + "/first/fs/entry?path=k", null), (HttpMethod.Get, s + "/first/fs/entries?path=", null), (HttpMethod.Get, s + "/first/fs/data?path=k", null),
+                            (HttpMethod.Post, s, "{\"Name\":\"mine\"}"), (HttpMethod.Delete, s + "/first", null), (HttpMethod.Delete, "/v1.0/snapshots/" + id, null),
+                            (HttpMethod.Post, s + "/first/rollback", "{}"), (HttpMethod.Post, s + "/first/rollback/preview", "{}"), (HttpMethod.Post, s + "/first/restore", "{\"All\":true}"),
+                            (HttpMethod.Post, s + "/first/clone", "{\"Name\":\"stolen\"}"), (HttpMethod.Post, "/v1.0/containers/orders/clone", "{\"Name\":\"stolen\"}"),
+                            (HttpMethod.Put, "/v1.0/containers/orders/snapshot-schedules/mine", "{\"Cron\":\"0 2 * * *\",\"KeepDaily\":7}"),
+                            (HttpMethod.Delete, "/v1.0/containers/orders/snapshot-schedules/nightly", null), (HttpMethod.Delete, "/v1.0/containers/orders-copy?force=true", null)
+                        })
+                        {
+                            WardenRestReply refused = await RawAsync(h, method, path, caller, json, ct).ConfigureAwait(false);
+                            Check.Equal(403, refused.Status, who + " is refused " + method + " " + path + ": " + refused);
+                        }
+
+                        await using (WardenWsClient ws = await h.WebsocketAsync(caller, ct).ConfigureAwait(false))
+                        {
+                            string seen = await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"SnapshotRead\",\"Container\":\"orders\",\"Snapshot\":\"first\"}", ct).ConfigureAwait(false);
+                            Check.True(seen.Contains("\"StatusCode\":200", StringComparison.Ordinal), who + " sees it over WebSocket: " + seen);
+                            foreach (string op in new string[]
+                            {
+                                "\"SnapshotObjectList\",\"Container\":\"orders\",\"Snapshot\":\"first\"", "\"SnapshotObjectRead\",\"Container\":\"orders\",\"Snapshot\":\"first\",\"Key\":\"k\"",
+                                "\"SnapshotDelete\",\"Container\":\"orders\",\"Snapshot\":\"first\"", "\"SnapshotRestore\",\"Container\":\"orders\",\"Snapshot\":\"first\",\"Body\":{\"All\":true}",
+                                "\"SnapshotCreate\",\"Container\":\"orders\",\"Body\":{\"Name\":\"mine\"}", "\"CloneCreate\",\"Container\":\"orders\",\"Snapshot\":\"first\",\"Body\":{\"Name\":\"stolen\"}",
+                                "\"CloneCreate\",\"Container\":\"orders\",\"Body\":{\"Name\":\"stolen\"}"
+                            })
+                            {
+                                string reply = await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":" + op + "}", ct).ConfigureAwait(false);
+                                Check.True(reply.Contains("\"StatusCode\":403", StringComparison.Ordinal), who + " is refused over WebSocket: " + op + " -> " + reply);
+                            }
+                        }
+
+                        using (RespPushClient client = await h.RespAsync(ct).ConfigureAwait(false))
+                        {
+                            Check.Equal("+OK\r\n", await client.CommandAsync("AUTH", secret.Credential.AccessKey, secret.SecretKey).ConfigureAwait(false), "AUTH");
+                            string select = await client.CommandAsync("PEPPERX.SNAPSHOT.SELECT", "orders", "first").ConfigureAwait(false);
+                            Check.True(select.StartsWith("-NOPERM", StringComparison.Ordinal), who + " is refused a snapshot over RESP: " + select);
+                        }
+                    }
+                }
+
+                // The map is what S3, MCP, NFS, and SMB ask: opening is another permission than seeing, on each of them.
+                foreach (OperationScope open in new OperationScope[]
+                {
+                    OperationScopeMap.WithSnapshot("GetObject", OperationScopeMap.ClassifyS3("GetObject"), true), OperationScopeMap.WithSnapshot("ListObjectsV2", OperationScopeMap.ClassifyS3("ListObjectsV2"), true),
+                    OperationScopeMap.ClassifyMcp("tools/call", "pepperx_snapshot_object_list"), OperationScopeMap.ClassifyMcp("tools/call", "pepperx_snapshot_object_read"), OperationScopeMap.CloneFromSnapshot
+                })
+                {
+                    Check.Equal(ResourceTypeEnum.SnapshotContent, open.ResourceType, open.RequestType + " opens a snapshot");
+                    Check.Equal(OperationTypeEnum.Read, open.OperationType, open.RequestType + " reads");
+                }
+                Check.Equal("inside", await ReadAsync(h, admin, "/v1.0/containers/orders/snapshots/first/object?key=k", ct).ConfigureAwait(false), "the administrator still opens it");
+                Check.True(await h.Server.Namespace!.ResolveAsync(a.Id, "stolen", ct).ConfigureAwait(false) == null, "no clone was made");
             }
         }
 

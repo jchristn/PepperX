@@ -234,6 +234,66 @@ describe('object detail (S23.1)', () => {
   });
 });
 
+describe('object detail file attributes (FP1.6)', () => {
+  const client = { objectUrl: () => '#', updateObjectExpiry: vi.fn() };
+  const base = { Key: 'notes.txt', ContainerName: 'logs', SizeBytes: 1, CreatedUtc: '2026-12-01T00:00:00Z' };
+
+  it('shows the object ID, mode, owner, group, and modified time read-only', () => {
+    renderWith(
+      client,
+      <ObjectDetailBody
+        container="logs"
+        detail={{ ...base, FileAttributes: { ObjectId: 4182, Kind: 'File', Mode: '0640', Uid: 1001, Gid: 2002, ModifiedUtc: '2026-12-23T10:14:02Z' } }}
+      />,
+    );
+    expect(screen.getByRole('heading', { name: 'File attributes' })).toBeInTheDocument();
+    expect(screen.getByText('Object ID')).toBeInTheDocument();
+    expect(screen.getByText('4182')).toBeInTheDocument();
+    expect(screen.getByText('0640')).toBeInTheDocument();
+    expect(screen.getByText('Owner (uid)').nextElementSibling).toHaveTextContent('1001');
+    expect(screen.getByText('Group (gid)').nextElementSibling).toHaveTextContent('2002');
+    expect(screen.getByText('Modified').nextElementSibling.textContent).not.toBe('');
+    expect(screen.queryByRole('textbox', { name: 'Mode' })).toBeNull();
+  });
+
+  it('shows the link count, change counter, and ETag of a file written in place (FP4.7)', () => {
+    renderWith(
+      client,
+      <ObjectDetailBody
+        container="logs"
+        detail={{
+          ...base,
+          Etag: '000000000000004e0000000000000007-0',
+          FileAttributes: { ObjectId: 78, Kind: 'File', Mode: '0644', Uid: 0, Gid: 0, LinkCount: 2, ChangeCounter: 7 },
+        }}
+      />,
+    );
+    expect(screen.getByText('Links').nextElementSibling).toHaveTextContent('2');
+    expect(screen.getByText('Change counter').nextElementSibling).toHaveTextContent('7');
+    expect(screen.getByText('ETag')).toBeInTheDocument();
+  });
+
+  it('shows the times and the Windows attributes by name, and one it does not know as the server wrote it (FP4.9)', () => {
+    const at = '2026-12-23T10:14:02Z';
+    renderWith(
+      client,
+      <ObjectDetailBody
+        container="logs"
+        detail={{ ...base, FileAttributes: { ObjectId: 78, Kind: 'File', Mode: '0644', Uid: 0, Gid: 0, AccessedUtc: at, ModifiedUtc: at, ChangedUtc: at, BirthUtc: at, DosAttributes: ['ReadOnly', 'SomethingNew'] } }}
+      />,
+    );
+    for (const label of ['Accessed', 'Last content or attribute change', 'First created']) {
+      expect(screen.getByText(label).nextElementSibling, label).toHaveTextContent('2026');
+    }
+    expect(screen.getByText('Windows attributes').nextElementSibling).toHaveTextContent('Read-only, SomethingNew');
+  });
+
+  it('shows nothing when the metadata has no FileAttributes block', () => {
+    renderWith(client, <ObjectDetailBody container="logs" detail={base} />);
+    expect(screen.queryByRole('heading', { name: 'File attributes' })).toBeNull();
+  });
+});
+
 // ------------------------------------------------------------------ upload dialog
 
 describe('upload dialog (S23.2)', () => {

@@ -16,7 +16,7 @@ namespace PepperX.Warden.Server.Routes
 
     /// <summary>
     /// The container registry on the management port (W7, W15.2): a tenant's containers (list, enumerate, read, RESP
-    /// index), and for system administrators the reconciler's findings, adopt, and release (W7.7). Adopt, release, and
+    /// index, file access), and for system administrators the reconciler's findings, adopt, and release (W7.7). Adopt, release, and
     /// the RESP index authorize inside the W7 services, so PreRouting leaves them to the service (one decision, one
     /// audit record). Without the container services these routes answer 503. Thread-safe.
     /// </summary>
@@ -53,6 +53,8 @@ namespace PepperX.Warden.Server.Routes
             _Api.Post(server, basePath + "/{containerGuid}/release", r => _Api.HandleAsync(r, c => ReleaseAsync(c, r)), o => ManagementOpenApi.NoContent(ManagementOpenApi.Path(ManagementOpenApi.Tenant(o), "containerGuid"), _Tag, "System administrators only. Remove the container from the tenant and keep the backend container and its data."));
 
             _Api.Put(server, basePath + "/{containerGuid}/resp-index", r => _Api.HandleAsync(r, c => RespIndexAsync(c, r)), o => ManagementOpenApi.Write(ManagementOpenApi.Path(ManagementOpenApi.Tenant(o), "containerGuid"), _Tag, "Map (index) or clear (null) the tenant's RESP database index for the container. Needs Container:Update on it.", nameof(RespIndexRequest), nameof(ContainerRegistryEntry), 200));
+
+            _Api.Put(server, basePath + "/{containerGuid}/file-access", r => _Api.HandleAsync(r, c => FileAccessAsync(c, r)), o => ManagementOpenApi.Write(ManagementOpenApi.Path(ManagementOpenApi.Tenant(o), "containerGuid"), _Tag, "Offer the container over NFS or SMB, or withdraw it, or make it read-only for both; fields left out keep their values. Every container starts offered over both. It holds for connected clients too, and never grants more than the tenant's file-protocol settings and the caller's roles do. REST, S3, RESP, websockets, and MCP are not affected. Needs Container:Update on it.", nameof(ContainerFileAccessRequest), nameof(ContainerRegistryEntry), 200));
 
             _Api.Get(server, basePath, r => _Api.HandleAsync(r, c => ListAsync(c, r, QueryParameters.Enumeration(r))), o => ManagementOpenApi.List(ManagementOpenApi.Tenant(o), _Tag, "The tenant's containers the caller may read, as an EnumerationResult.", nameof(ContainerRegistryEntry)));
             _Api.Post(server, basePath + "/enumerate", r => _Api.HandleAsync(r, c => ListAsync(c, r, ManagementApi.ReadBody<EnumerationQuery>(r))), o => ManagementOpenApi.Enumerate(ManagementOpenApi.Tenant(o), _Tag, "Same as the GET list with the EnumerationQuery in the body.", nameof(ContainerRegistryEntry)));
@@ -109,6 +111,19 @@ namespace PepperX.Warden.Server.Routes
             return ContainerRegistryEntry.From(result.Container ?? container, result.RespIndex);
         }
 
+        private async Task<object> FileAccessAsync(RequestContext context, ApiRequest request)
+        {
+            string tenantId = ManagementApi.Tenant(request);
+            string containerId = ManagementApi.Parameter(request, "containerGuid");
+            ContainerFileAccessRequest body = ManagementApi.ReadBody<ContainerFileAccessRequest, ContainerFileAccess>(request);
+            if (body.Nfs == null && body.Smb == null && body.ReadOnly == null) throw new IdentityRuleException(IdentityRuleEnum.Invalid, "Give at least one of nfs, smb, and readOnly.");
+            if (!await _Api.Database.Containers.ChangeFileAccessAsync(tenantId, containerId, body.Nfs, body.Smb, body.ReadOnly, request.CancellationToken).ConfigureAwait(false)) throw new IdentityRuleException(IdentityRuleEnum.NotFound, "Container not found.");
+            await _Api.NotifyAsync(tenantId, request.CancellationToken).ConfigureAwait(false);
+            ContainerRegistryEntry entry = await EntryAsync(tenantId, containerId, request).ConfigureAwait(false);
+            await _Api.AuditAsync(AuditEventTypeEnum.ContainerFileAccessUpdated, context, tenantId, ResourceTypeEnum.Container, containerId, "file access of " + entry.Name + ": " + entry.FileAccess, 200, request.CancellationToken).ConfigureAwait(false);
+            return entry;
+        }
+
         private async Task<object> ListAsync(RequestContext context, ApiRequest request, EnumerationQuery query)
         {
             string tenantId = ManagementApi.Tenant(request);
@@ -139,8 +154,11 @@ namespace PepperX.Warden.Server.Routes
 
         private async Task<object> ReadAsync(ApiRequest request)
         {
-            string tenantId = ManagementApi.Tenant(request);
-            string containerId = ManagementApi.Parameter(request, "containerGuid");
+            return await EntryAsync(ManagementApi.Tenant(request), ManagementApi.Parameter(request, "containerGuid"), request).ConfigureAwait(false);
+        }
+
+        private async Task<ContainerRegistryEntry> EntryAsync(string tenantId, string containerId, ApiRequest request)
+        {
             FrontendContainer? container = await _Api.Database.Containers.ReadAsync(tenantId, containerId, request.CancellationToken).ConfigureAwait(false);
             if (container == null) throw new IdentityRuleException(IdentityRuleEnum.NotFound, "Container not found.");
             ContainerRespIndex? mapping = await _Api.Database.ContainerRespIndexes.ReadByContainerAsync(tenantId, containerId, request.CancellationToken).ConfigureAwait(false);

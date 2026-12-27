@@ -333,6 +333,20 @@ and `ReadObjectMetadataAsync`, exactly, non-ASCII included. Conditional writes a
 `WriteObjectRequest` with `IfMatch` or `IfNoneMatch` throws `NotSupportedException` before anything is sent, and
 `WriteValueAsync` refuses the attributes with `ArgumentException`, as over REST.
 
+`UpdateObjectMetadataAsync` changes labels, tags, the metadata object (or clears it with `ClearObject`), and file
+attributes through the `ObjectUpdateMetadata` operation, with the same `UpdateMetadataRequest` and
+`ObjectWriteResponse` as the REST client; the payload is kept. It takes a `string` or `byte[]` key (bytes that are
+not valid UTF-8 travel as `KeyBase64`) and an optional `versionId`: a noncurrent version takes labels and tags only,
+and file attributes are refused with a version ID.
+
+```csharp
+ObjectWriteResponse updated = await client.UpdateObjectMetadataAsync("events", "e-1", new UpdateMetadataRequest
+{
+    Labels = new List<string> { "processed" },
+    Tags = new Dictionary<string, string> { { "stage", "done" } }
+});
+```
+
 ### Change notifications
 
 Subscribe to object events on a connected `PepperXWebsocketClient` and handle them through
@@ -369,11 +383,17 @@ await using (PepperXWebsocketClient client = new PepperXWebsocketClient("ws://12
 }
 ```
 
-Event types are `Written`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`, and `Modified` for
+Event types are `Written`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`, `Modified`, and `Renamed` for
 objects, and `SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed` for a
 container's snapshots and clones. A few things to know:
 
 - Delivery is at-most-once with no replay, and events fan out across every controller in the cluster.
+- `Renamed` is one event per rename, also for a folder with everything under it: `Key` is the new key and `PreviousKey`
+  the old one (a folder's keys end in `/`). A previous key that is not valid UTF-8 arrives as `PreviousKey` null with
+  `PreviousKeyBase64`; `PreviousKeyBytes` gives the bytes either way. A rename that replaced a target also sends
+  `Deleted` for the target.
+- `ObjectId` is the object's ID, the one the filesystem API uses; it stays the same when the object is renamed. It is null
+  when it is not known.
 - `SubscribeAsync` returns before the subscription's first notification arrives.
 - Subscriptions end when the connection closes. A connection holds at most 32 subscriptions by
   default, and `SubscribeAsync` throws a `BadRequest` when notifications are disabled on the controller.
@@ -566,16 +586,14 @@ List<byte[]?> exact = keys.AsBytesList();
 ```
 
 **The empty key.** On the command interface, `""` is the empty key and null means a keyless command,
-so `ExecuteCommandAsync("app", "", "SET", "v")` sets the empty key and `ExecuteCommandAsync("app",
-null, "DBSIZE")` runs without a key. Both clients send the key in the request body (REST) or the
-envelope and body (WebSockets), so `""` is never dropped. The REST, WebSocket, S3, and MCP object
-operations cannot address the empty key: the server refuses it with a `PepperXException` whose
-message is "The empty key is reachable only over RESP and the command interface." Listings still
-return it as `Key` `""`.
+so `ExecuteCommandAsync("app", null, "DBSIZE")` runs without a key. Both clients send the key in the
+request body (REST) or the envelope and body (WebSockets), so `""` is never dropped. Keys must be file
+paths (F15), so the server refuses the empty key on every protocol: `ExecuteCommandAsync("app", "",
+"SET", "v")` fails with `InvalidKey`, and the REST, WebSocket, S3, and MCP object operations refuse it
+with a `PepperXException` whose message is "Keys must be file paths, so the empty key is refused on
+every protocol."
 
 ```csharp
-await client.ExecuteCommandAsync("app", "", "SET", "first");
-string? value = (await client.ExecuteCommandAsync("app", "", "GET")).AsString();
 await client.ReadObjectAsync("app", "");   // throws PepperXException (400)
 ```
 
@@ -728,6 +746,10 @@ await client.DeleteSnapshotAsync("app", "before-migration");
 | `ListSnapshotObjectsAsync(container, snapshot, request)` | `GET .../snapshots/{snapshot}/objects` |
 | `ReadSnapshotObjectAsync(container, snapshot, key, versionId)` | `GET .../snapshots/{snapshot}/object` |
 | `ReadSnapshotObjectMetadataAsync(container, snapshot, key, versionId)` | `GET .../snapshots/{snapshot}/object/metadata` |
+| `ListFolderSnapshotsAsync(container, objectId)` | `GET .../fs/objects/{id}/snapshots`: the snapshots that hold a live folder |
+| `ListSnapshotFilesAsync(container, snapshot, path, nodeId, maxResults, continuationToken)` | `GET .../snapshots/{snapshot}/fs/entries` |
+| `ReadSnapshotFileAsync(container, snapshot, path, nodeId)` | `GET .../snapshots/{snapshot}/fs/entry` |
+| `ReadSnapshotFileDataAsync(container, snapshot, path, offset, count, nodeId)` | `GET .../snapshots/{snapshot}/fs/data` |
 | `PreviewSnapshotRollbackAsync(container, snapshot)` | `POST .../snapshots/{snapshot}/rollback/preview` |
 | `RollbackSnapshotAsync(container, snapshot, request)` | `POST .../snapshots/{snapshot}/rollback` |
 | `RestoreSnapshotAsync(container, snapshot, request)` | `POST .../snapshots/{snapshot}/restore` |
@@ -798,7 +820,30 @@ Console.WriteLine(done.State == StorageJobStateEnum.Completed ? "drained" : "sto
 check `State`. It throws `TimeoutException` after `timeout`, when you give one.
 
 `Enumerate...Async` methods return one page and take a query (`StorageNodeQuery`, `StorageVolumeQuery`, `StorageJobQuery`, ...).
-`AllStorageNodesAsync`, `AllStorageVolumesAsync`, `AllStorageJobsAsync`, `AllRebalanceMovesAsync`, `AllUnreadableObjectsAsync`, and `AllOrphanShardsAsync` read every page.
+`AllStorageNodesAsync`, `AllStorageVolumesAsync`, `AllStorageJobsAsync`, `AllJobsAsync`, `AllRebalanceMovesAsync`, `AllUnreadableObjectsAsync`, and `AllOrphanShardsAsync` read every page.
+
+Every background job, whatever its kind (`Backup`, `Clone`, `ContainerDelete`, `Rename`, and the others of `GET /v1.0/admin/jobs/kinds`), is read through the jobs routes under `/v1.0/admin/jobs` (global administrators only).
+`ListJobsAsync` sends a `JobQuery` (`Kind`, `State`, `Container`, `TenantId`, `ParentJobId`, `ScheduleId`, and the paging fields) in
+the query string, `EnumerateJobsAsync` sends it as a body, and `AllJobsAsync` reads every page. `ReadJobAsync` reads one (null when
+there is none), `CancelJobAsync` cancels one (409 `Conflict` when its kind cannot be cancelled or it has ended), and `RetryJobAsync`
+queues a `Failed` one again (409 `Conflict` for any other state). `ReadJobSummaryAsync` returns `Pending`, `Failed`, `LagSeconds`, and
+the same for each kind; `ListJobKindsAsync` lists the kind registry (`JobKindInfo`). `ListJobSchedulesAsync`, `ReadJobScheduleAsync`,
+`UpdateJobScheduleAsync` (a `JobScheduleUpdateRequest`: `Enabled`, `IntervalSeconds` or `Cron`, or `Reset` alone), and
+`RunJobScheduleAsync` manage the schedules by identifier or name; `ListLivenessLoopsAsync` lists the liveness loops of the controller.
+The WebSocket client has the same methods (operations `JobList`, `JobRead`, `JobCancel`, `JobRetry`, `JobSummary`, `JobKindList`,
+`JobScheduleList`, `JobScheduleRead`, `JobScheduleUpdate`, `JobScheduleRun`, `LivenessList`).
+
+```csharp
+JobSummary summary = await client.ReadJobSummaryAsync();
+if (summary.Failed > 0)
+{
+    await foreach (Job job in client.AllJobsAsync(new JobQuery { State = JobStateEnum.Failed }))
+        await client.RetryJobAsync(job.Id);
+}
+
+await client.UpdateJobScheduleAsync("expiry-sweep", new JobScheduleUpdateRequest { IntervalSeconds = 600 });
+Job run = await client.RunJobScheduleAsync("expiry-sweep");
+```
 
 ```csharp
 StorageVolumeQuery full = new StorageVolumeQuery { MinFillPercent = 80, FullestFirst = true };
@@ -847,6 +892,254 @@ on them were not rebuilt elsewhere, and `PurgeOrphanShardsAsync` (`Confirm = tru
 `DataLossConfirmationRequiredException`. After a database restore, rehydrate before you purge.
 
 `Read...Async` methods return null and `DeleteProtectionPolicyAsync` returns false for an ID that does not exist; the others throw.
+
+## Key renames and file-path errors
+
+From 0.7.0 every key must also be a file path. The 0.7.0 migration renames the keys that cannot be (an empty part, a leading `/`, a
+`.` or `..` part, a NUL byte, a part over 255 bytes, a file and folder clash, or a taken target) and records each rename. The REST
+client lists the records ([Key renames](../../docs/REST_API.md#key-renames)); a Memory-mode node lists none:
+
+```csharp
+EnumerationResult<KeyRename> page = await client.EnumerateKeyRenamesAsync(new KeyRenameQuery { Container = "shop", Rule = KeyRenameRuleEnum.NulByte });
+await foreach (KeyRename rename in client.AllKeyRenamesAsync(new KeyRenameQuery { Container = "shop" }))
+{
+    Console.WriteLine((rename.OldKey ?? "base64:" + rename.OldKeyBase64) + " -> " + rename.NewKey + " (" + rename.Rule + ")");
+}
+string csv = await client.ExportKeyRenamesCsvAsync(new KeyRenameQuery { Container = "shop" }); // header row first, unpaged
+```
+
+`ExportKeyRenamesCsvAsync` applies `Container`, `Rule`, `CreatedAfterUtc`, and `CreatedBeforeUtc` and ignores paging.
+
+The file-path errors have exceptions of their own, all `PepperXException`: `InvalidKeyException` (400; `Key`, `Reason` as
+`InvalidKeyReasonEnum`, `ReasonText`, and `Part` from the error's `Context`), `AlreadyExistsException`, `NotADirectoryException`,
+`IsADirectoryException`, `NotAFileException`, `RenameCycleException`, and `NameCaseConflictException` (409 each).
+
+## Files
+
+The node filesystem API (`/v1.0/containers/{container}/fs`, see [docs/FILESYSTEM_API.md](../../docs/FILESYSTEM_API.md)) treats a container
+as a tree of folders and files. Objects are named by a numeric ID that does not change on rename;
+`PepperXRestClient.RootFolderId` (0) names the root folder. Path helpers resolve a path first.
+
+```csharp
+using System.Text;
+using PepperX.Sdk;
+using PepperX.Sdk.Models;
+
+FileObject folder = await client.CreateDirectoriesAsync("shop", "reports/2026");                      // mkdir -p
+FileEntry file = await client.CreateEntryAsync("shop", folder.ObjectId,
+    new FileEntryCreateRequest { Name = "q1.csv", Kind = FileKindEnum.File });
+
+await client.WriteFileAsync("shop", file.ObjectId, 0, Encoding.UTF8.GetBytes("id,sku,qty\n"));
+await client.WriteFileAsync("shop", file.ObjectId, 11, Encoding.UTF8.GetBytes("1,A-100,3\n"));
+FileReadResult? part = await client.ReadFileAsync("shop", file.ObjectId, 11, 9);                     // Data, Eof, ETag
+
+await client.RenamePathAsync("shop", "reports", "archive");
+await foreach (FileEntry entry in client.AllEntriesAsync("shop", folder.ObjectId, new FileEntryQuery { MaxResults = 100 }))
+{
+    Console.WriteLine(entry.Name + " " + entry.Kind);
+}
+
+FileResolution? found = await client.ResolvePathAsync("shop", "archive/2026/q1.csv");                // null when missing
+using (Stream? stream = await client.OpenFileAsync("shop", file.ObjectId)) { /* seekable, reads by range */ }
+await client.WriteFileByPathAsync("shop", "notes/todo.txt", Encoding.UTF8.GetBytes("ship it"), createParents: true);
+```
+
+| Method | Route |
+|---|---|
+| `ResolvePathAsync(container, path, followSymlinks)` | `GET .../fs/resolve`; null on 404 |
+| `ReadFileObjectAsync`, `UpdateFileAttributesAsync(container, id, FileAttributesUpdate, ifMatch)` | `GET`, `PATCH .../fs/objects/{id}`; read is null on 404 |
+| `EnumerateEntriesAsync(container, folderId, FileEntryQuery?)`, `AllEntriesAsync` | `POST .../entries/enumerate`; `AllEntriesAsync` follows `ContinuationToken` |
+| `CreateEntryAsync(container, parentId, FileEntryCreateRequest)`, `CreateDirectoriesAsync(container, path)` | `POST .../entries` |
+| `RemoveEntryAsync(container, parentId, name, expectKind)` | `DELETE .../entries?name=`; false on 404 |
+| `DeleteFilesAsync(container, entries)`, `ReadFileDeleteAsync`, `CancelFileDeleteAsync`, `WaitForFileDeleteAsync(container, jobId, timeout, pollInterval, progress)` | `POST .../fs/delete`, `GET` and `DELETE .../fs/delete/{jobId}`; folders go with everything in them |
+| `OpenZipAsync(container, entries)` | `POST .../fs/zip`; a `Stream` that arrives while the server writes it (REST only) |
+| `RenameAsync`, `RenamePathAsync(container, source, target, replace)`, `LinkAsync` | `POST .../fs/rename`, `POST .../fs/link` |
+| `ReadFileAsync(container, id, offset, count)`, `OpenFileAsync(container, id)` | `GET .../data?offset=&count=`; null on 404 |
+| `WriteFileAsync(container, id, offset, data, stable = true, ifMatch)`, `CommitFileAsync` | `PUT .../data`, `POST .../commit` |
+| `WriteFileByPathAsync(container, path, data, createParents)`, `ReadFileByPathAsync(container, path, offset, count)` | create, write at 0, truncate; resolve, read |
+
+A large delete goes on after the call. Wait for it, and look at what was left:
+
+```csharp
+FileDeleteStatus status = await client.DeleteFilesAsync("shop", new[] { new FileEntryReference("reports/2025") });
+status = await client.WaitForFileDeleteAsync("shop", status.JobId);
+foreach (FileDeleteFailure left in status.Failures) Console.WriteLine(left.Path + ": " + left.Message);
+```
+
+`WriteFileAsync` commits before it answers by default. `stable: false` buffers the write on the controller that took it and
+answers `Committed: false`; call `CommitFileAsync` on the same controller, and send the writes again when the commit's
+`WriteVerifier` differs from theirs. Behind a balancer that spreads requests, keep `stable: true`.
+
+The WebSocket client has the same methods over the `FileResolve`, `FileObjectRead`, `FileAttributesUpdate`, `FileEntryList`,
+`FileEntryCreate`, `FileEntryDelete`, `FileDelete`, `FileDeleteRead`, `FileDeleteCancel`, `FileRename`, `FileLink`, `FileDataRead`, `FileDataWrite`, and `FileCommit` operations; bytes
+travel in `DataBase64`, bounded by the server's message size.
+
+Errors, all `PepperXException`: `StaleObjectException` (404, the ID no longer names anything; `ObjectId`), `LockConflictException`
+(409; `Holder` with `ClientId`, `Owner`, `Offset`, `Length`, `InstanceId`), `ShareModeConflictException` and
+`TooManyLinksException` (409), `WriteBufferFullException` (503; `RetryAfter`), and the file-path exceptions above. A folder that is
+not empty is a `PepperXException` with `ApiErrorEnum.NotEmpty`.
+
+`PepperX.Sdk.Models.FileAttributes` has the same name as `System.IO.FileAttributes`; in a file that imports both namespaces, add
+`using FileAttributes = PepperX.Sdk.Models.FileAttributes;`.
+
+## NFS exports
+
+The REST client manages the controller's NFS exports (`/v1.0/admin/nfs/exports`, see the NFS exports section of
+[docs/REST_API.md](../../docs/REST_API.md)). An export publishes a folder of a container, the root by default, to clients in
+the given networks, which mount `host:/{Name}`. The export holds the folder's object ID, so it follows a later rename.
+
+```csharp
+using PepperX.Sdk;
+using PepperX.Sdk.Models;
+
+NfsExport export = await client.CreateNfsExportAsync(new NfsExportRequest
+{
+    Name = "shop",
+    ContainerName = "shop",
+    Path = "",                                            // the container root
+    ClientNetworks = new List<string> { "10.0.4.0/24" },
+    Squash = NfsSquashEnum.Root                           // the default; None and All are the others
+});
+foreach (string warning in export.Warnings ?? new List<string>()) Console.WriteLine(warning); // for example, NFS is off
+
+EnumerationResult<NfsExport> page = await client.EnumerateNfsExportsAsync(new NfsExportQuery { ContainerName = "shop" });
+await foreach (NfsExport each in client.AllNfsExportsAsync(new NfsExportQuery { Prefix = "shop" })) Console.WriteLine(each.Name);
+
+NfsExportRequest change = NfsExportRequest.FromExport((await client.ReadNfsExportAsync(export.Id))!);
+change.ReadOnly = true;
+export = await client.UpdateNfsExportAsync(export.Id, change);  // full replace
+bool deleted = await client.DeleteNfsExportAsync(export.Id);    // false when it did not exist
+```
+
+| Method | Route |
+|---|---|
+| `CreateNfsExportAsync(NfsExportRequest)` | `POST /v1.0/admin/nfs/exports`; the answer carries `Warnings` |
+| `EnumerateNfsExportsAsync(NfsExportQuery?)`, `AllNfsExportsAsync` | `POST .../enumerate` (`MaxResults`, `Skip`, `ContinuationToken`, `ContainerName`, `Prefix`); ordered by name |
+| `ReadNfsExportAsync(id)` | `GET .../{id}`; null on 404 |
+| `UpdateNfsExportAsync(id, NfsExportRequest)` | `PUT .../{id}`, a full replace; start from `NfsExportRequest.FromExport` |
+| `DeleteNfsExportAsync(id)` | `DELETE .../{id}`; false on 404 |
+
+`NfsExportRequest` defaults: `Path` `""`, `ReadOnly` false, `Squash` `Root`, `AnonymousUid` and `AnonymousGid` 65534 (0 to
+4294967294; the setters throw `ArgumentOutOfRangeException` outside that), `RequireTls` false. `Warnings` (create and update
+only) says when NFS is off on the controller, when `0.0.0.0/0` or `::/0` lets any address mount, and when `Squash` is `None`.
+`LastClientAddress` and `LastClientUtc` are the last client that mounted. Errors: an empty or invalid field is a
+`PepperXException` with `ApiErrorEnum.BadRequest` (400; the body's `Context.Field` names it), a missing container or folder
+`NotFound` (404), a taken name or `RequireTls` without an `Nfs.Tls` certificate `Conflict` (409), and a `Path` that names a file
+`NotADirectoryException` (409).
+
+### NFS settings
+
+`ServerSettings.Nfs` is the `Nfs` block of the settings: hostname, ports, versions, `Tls`, grace period, limits, and
+`ProxyProtocol`. It never holds the file handle secret, which is set only in the controller's environment
+(`PEPPERX_NFS_FILE_HANDLE_SECRET`). `Protocols` lists `NFS` with scheme `nfs`. `SettingsUpdateRequest` takes the fields below.
+`NfsGracePeriodSeconds`, `NfsSnapshotDirectory`, and `NfsServerHostnames` apply at once, the others at the next start; an empty string clears a TLS file.
+
+`NfsEnabled`, `NfsHostname`, `NfsPort`, `NfsMountPort`, `NfsLockManagerPort`, `NfsRpcBindPort`, `NfsNsmPort`,
+`NfsEnableNsmUdp`, `NfsServerHostnames`, `NfsEnableV3`, `NfsEnableV40`, `NfsEnableV41`, `NfsEnableV42`,
+`NfsTlsPemCertificateFile`, `NfsTlsPemPrivateKeyFile`, `NfsTlsRequired`, `NfsGracePeriodSeconds`,
+`NfsSnapshotDirectory`, `NfsProxyProtocolEnabled`, `NfsTrustedProxies`, `NfsProxyProtocolHeaderTimeoutMs`,
+`NfsMaxConnections`, `NfsMaxIoBytes`.
+
+`ServerSettings.Files` is the `Files` block ([docs/STORAGE.md](../../docs/STORAGE.md#files-settings)), changed with the fields below.
+`FilesRenameWorkers` and `FilesDeferredDeleteWorkers` apply at the next start, the others at once. The two modes are numbers, not octal strings:
+0644 is 420.
+
+`FilesPieceBytes`, `FilesInlineMaxBytes`, `FilesManifestCheckpointEvery`, `FilesDefaultFileMode`,
+`FilesDefaultDirectoryMode`, `FilesDefaultUid`, `FilesDefaultGid`, `FilesFeatureCheckIntervalSeconds`,
+`FilesEntryCacheEntries`, `FilesWriteBackMaxBytes`, `FilesWriteBackMaxAgeMs`, `FilesCompactionMaxBytesPerSecond`,
+`FilesLockLeaseSeconds`, `FilesRenameBatchKeys`, `FilesRenameWorkers`, `FilesDeferredDeleteIntervalSeconds`,
+`FilesDeferredDeleteBatchSize`, `FilesDeferredDeleteWorkers`, `FilesMaxSymlinkDepth`, `FilesMaxLinkCount`,
+`FilesEnforceModeBits`.
+
+## File sharing
+
+SMB shares and SMB accounts of the controller (`/v1.0/admin/smb/shares` and `/v1.0/admin/smb/accounts`, see
+[docs/SMB.md](../../docs/SMB.md)). They work whether or not `Smb.Enabled` is set; a change reaches this controller's listener at
+once. Shares are addressed by ID (`shr_...`), accounts by name, ignoring case.
+
+```csharp
+SmbAccount alice = await client.CreateSmbAccountAsync(new SmbAccountRequest
+{
+    Name = "alice", Uid = 1000, Gid = 1000, Groups = new List<long> { 2000 }, Password = "correct horse battery"
+});
+
+SmbShare share = await client.CreateSmbShareAsync(new SmbShareRequest
+{
+    Name = "shop",
+    ContainerName = "shop",
+    Path = "",                                            // the container root; a folder follows renames
+    ClientNetworks = new List<string> { "10.0.4.0/24" },
+    Accounts = new List<string> { "alice" },              // null: every account
+    Encryption = SmbEncryptionEnum.Required
+});
+foreach (string warning in share.Warnings ?? new List<string>()) Console.WriteLine(warning); // SMB off, guests off, Memory mode
+
+SmbAccountPasswordResult generated = await client.GenerateSmbAccountPasswordAsync("alice");
+Console.WriteLine(generated.Password);                   // shown this once
+await client.SetSmbAccountPasswordAsync("alice", "another long password");
+
+await foreach (SmbShare item in client.AllSmbSharesAsync(new SmbShareQuery { Container = "shop" }))
+{
+    Console.WriteLine(item.Name + " " + item.Path + " " + item.LastClientAddress);
+}
+```
+
+| Method | Route |
+|---|---|
+| `CreateSmbShareAsync(SmbShareRequest)` | `POST /v1.0/admin/smb/shares` |
+| `EnumerateSmbSharesAsync(SmbShareQuery?)`, `AllSmbSharesAsync` | `POST .../shares/enumerate`; filters `Container`, `Prefix`; ordered by name |
+| `ReadSmbShareAsync(id)` | `GET .../shares/{id}`; null on 404 |
+| `UpdateSmbShareAsync(id, SmbShareRequest)` | `PUT .../shares/{id}`; replaces the whole share |
+| `DeleteSmbShareAsync(id)` | `DELETE .../shares/{id}`; false on 404; the files stay |
+| `CreateSmbAccountAsync(SmbAccountRequest)` | `POST /v1.0/admin/smb/accounts` |
+| `EnumerateSmbAccountsAsync(SmbAccountQuery?)`, `AllSmbAccountsAsync` | `POST .../accounts/enumerate`; filters `Source`, `Prefix`; ordered by name |
+| `ReadSmbAccountAsync(name)` | `GET .../accounts/{name}`; null on 404 |
+| `UpdateSmbAccountAsync(name, SmbAccountRequest)` | `PUT .../accounts/{name}`; replaces `Uid`, `Gid`, `Groups`; keeps the password |
+| `DeleteSmbAccountAsync(name)` | `DELETE .../accounts/{name}`; false on 404 |
+| `SetSmbAccountPasswordAsync(name, password)`, `GenerateSmbAccountPasswordAsync(name)` | `PUT .../accounts/{name}/password` with `{ Password }` or `{ Generate: true }` |
+
+`UpdateSmbShareAsync` sends every field of `SmbShareRequest`: one left at its default takes that default (`Accounts` null is every
+account, `GuestAccess` `ReadWrite`, `Encryption` `Preferred`). Neither the password nor its NT one-way function value is ever returned:
+an account shows `HasPassword` and `PasswordSetUtc`, and only `GenerateSmbAccountPasswordAsync` answers with a password. Accounts from
+`Smb.Accounts` list with `Source` `SmbAccountSourceEnum.Settings`; changing or deleting one throws a `PepperXException` with 409
+`Conflict`. A `Path` that names a file throws `NotADirectoryException`.
+
+The WebSocket client has the same methods over the `SmbShareList`, `SmbShareCreate`, `SmbShareRead`, `SmbShareUpdate`,
+`SmbShareDelete`, `SmbAccountList`, `SmbAccountCreate`, `SmbAccountRead`, `SmbAccountUpdate`, `SmbAccountDelete`, and
+`SmbAccountSetPassword` operations, with the share ID or account name in `Key`.
+
+`ServerSettings.Smb` is the `Smb` block of the settings (listener, dialects, guest IDs, `MinAccountPasswordLength`, the names in
+`Smb.Accounts`; never the account key), and `Protocols` lists `SMB` with scheme `smb`. `SettingsUpdateRequest` takes `SmbEnabled`,
+`SmbPort`, `SmbMinDialect`, `SmbMaxDialect`, `SmbServerName`, and `SmbMaxConnections` (at the next start) and `SmbAllowGuest`, `SmbPreviousVersions`,
+`SmbGuestUid`, `SmbGuestGid`, `SmbMaxCredits`, and `SmbMinAccountPasswordLength` (live).
+
+## Open files and locks
+
+The files that NFS and SMB clients have open and the byte ranges they have locked (`/v1.0/admin/files/holds`), on every
+controller and on Warden's file servers. Release what a client left behind when it is gone for good: nothing checks that it
+is, and a client that is still there loses its lock or open file without being asked.
+
+```csharp
+await foreach (FileHold hold in client.AllFileHoldsAsync(new FileHoldQuery { Kind = FileHoldKindEnum.Lock, Containers = new List<string> { "shop" } }))
+{
+    Console.WriteLine(hold.Path + " locked by " + hold.ClientName + " since " + hold.SinceUtc + ", id " + hold.Id);
+}
+
+FileHoldReleaseResult result = await client.ReleaseFileHoldsAsync(new FileHoldReleaseRequest { Id = holdId, Reason = "build-07 was replaced" });
+foreach (FileHoldReleaseItem item in result.Items) Console.WriteLine(item.Hold.Path + ": " + item.Outcome + " " + item.Message);
+
+// Everything one client holds; Containers limits it.
+await client.ReleaseFileHoldsAsync(new FileHoldReleaseRequest { ClientId = clientId });
+```
+
+| Method | Route |
+|---|---|
+| `EnumerateFileHoldsAsync(FileHoldQuery?)`, `AllFileHoldsAsync` | `POST /v1.0/admin/files/holds/enumerate`; filters `Kind`, `Protocol`, `ClientId`, `NodeId`, `Containers`; the oldest first |
+| `ReleaseFileHoldsAsync(FileHoldReleaseRequest)` | `POST /v1.0/admin/files/holds/release`; exactly one of `Id` and `ClientId`; throws on 404 |
+
+A release takes up to about 10 seconds when another controller or a Warden serves the client. An item that is still
+`Pending` then is released by that server when it can. The WebSocket client has the same methods over the `FileHoldEnumerate`
+and `FileHoldRelease` operations.
 
 ## Server mode and memory
 
@@ -1068,8 +1361,9 @@ WardenUser? missing = await acme.Users.ReadAsync("usr_missing");                
 The tenant scope has `Users` (with `NukeAsync`, `RevokeSessionsAsync`, and `PermissionsAsync`),
 `Credentials` (with `RotateAsync` and `PermissionsAsync`), `Sessions` (with `RevokeAsync`), `Roles` (with
 `BuiltInAsync` and `CloneAsync`), `Permissions`, `RolePermissionMaps`, `UserRoleAssignments`,
-`UserRoleMaps`, `CredentialScopeAssignments`, `Audit`, and `Containers` (with `AdoptAsync`, `ReleaseAsync`,
-and `SetRespIndexAsync`). The client also has `ListContainerFindingsAsync`, `GetSettingsAsync`,
+`UserRoleMaps`, `CredentialScopeAssignments`, `Audit`, `Containers` (with `AdoptAsync`, `ReleaseAsync`,
+`SetRespIndexAsync`, and `SetFileAccessAsync`), `ProtectionPolicies`, `FileProtocols`, and `KerberosRealms` (see
+[NFS through Warden](#nfs-through-warden)). The client also has `ListContainerFindingsAsync`, `GetSettingsAsync`,
 `UpdateSettingsAsync`, `RestartAsync`, and the token helpers listed above. Controller status and drain
 (`/v1.0/proxy/...`) are not wrapped yet; call them over HTTP as `docs/WARDEN_REST_API.md` shows.
 
@@ -1132,6 +1426,82 @@ List<string> fromEnvironment = await admin.GetOverriddenFieldsAsync();   // fiel
 `WardenException.FieldErrors()` reads the `field` and `message` of each entry in `Details`, for any validation
 error. `GetOverriddenFieldsAsync` returns the settings fields an environment variable overrides; changing them
 through the settings API has no effect until that variable is removed.
+
+### NFS through Warden
+
+Warden can terminate NFS for its tenants. A system administrator turns the listener on and chooses which methods
+tenants may use; each tenant then turns NFS on with mutual TLS (client certificates registered on credentials),
+Kerberos (realms with a service keytab), or both. AUTH_SYS alone is never accepted.
+
+```csharp
+// System settings: files (live) and dataPlane.nfs (restart, except ServerHostnames).
+await admin.UpdateFilesSettingsAsync(new WardenFilesSettings { AllowedNfsMethods = new List<WardenNfsAuthMethodEnum> { WardenNfsAuthMethodEnum.Tls, WardenNfsAuthMethodEnum.Kerberos } });
+await admin.UpdateNfsListenerSettingsAsync(new WardenNfsListenerSettings { Enabled = true, ServerHostnames = new List<string> { "nfs.example.com" } });
+
+// A tenant's file-protocol settings; System reports what the system allows.
+WardenTenantFileProtocols files = await acme.FileProtocols.UpdateAsync(new WardenTenantFileProtocolsRequest
+{
+    Nfs = new WardenNfsTenantSettingsRequest { Enabled = true, Tls = WardenFileAuthModeEnum.Allowed, Kerberos = WardenFileAuthModeEnum.Allowed, KerberosMinimumFlavor = WardenKerberosFlavorEnum.Krb5i }
+});
+
+// Mutual TLS: register the client's certificate (PEM, never a private key) on a credential.
+WardenClientCertificate cert = await acme.Credentials.Certificates(credentialId).CreateAsync(new WardenClientCertificateRequest { Name = "build-host", CertificatePem = pem });
+
+// Kerberos: register the realm, upload its keytab (bytes, sent base64), and map principals.
+WardenKerberosRealm realm = await acme.KerberosRealms.CreateAsync(new WardenKerberosRealmRequest { Realm = "CORP.EXAMPLE", Kdcs = new List<string> { "kdc.corp.example" } });
+realm = await acme.KerberosRealms.UploadKeytabAsync(realm.Id, File.ReadAllBytes("nfs.keytab"));   // or UploadKeytabBase64Async
+await acme.KerberosRealms.Principals(realm.Id).CreateAsync(new WardenKerberosPrincipalMapRequest { Principal = "ada", UserId = user.Id });
+```
+
+`Credentials.Certificates(id)` has the paging methods plus `CreateAsync`, `ReadAsync`, `UpdateAsync` (name and
+`Active` only), and `DeleteAsync`. `KerberosRealms` has the same plus `UploadKeytabAsync`, `UploadKeytabBase64Async`,
+`RemoveKeytabAsync`, and `Principals(id)`, whose mappings are created, read, and deleted but never updated. A realm
+lists its keytab's entries (`KeytabEntries`) but never the keytab itself. Users and credentials carry `PosixUid` and
+`PosixGid`, the ids NFS clients see as owners; Warden allocates them on create, and `WardenUserRequest` and
+`WardenCredentialRequest` may set them (1000 to 2147483646, not 65534, a uid unique in the tenant).
+
+### SMB through Warden
+
+A tenant offers SMB when it turns it on with access keys, SMB passwords, Kerberos, or any of them together. A client signs in with an access key and
+its secret key, or with a user's ID and the SMB password an administrator set. With
+Kerberos it presents a ticket of a realm the tenant registered, whose keytab holds the `cifs/<host>@REALM` key.
+
+```csharp
+await admin.UpdateSmbListenerSettingsAsync(new WardenSmbListenerSettings { Enabled = true, ServerHostnames = new List<string> { "files.example.com" } });   // needs a restart
+await acme.FileProtocols.UpdateAsync(new WardenTenantFileProtocolsRequest
+{
+    Smb = new WardenSmbTenantSettingsRequest { Enabled = true, AccessKey = true, Password = true, Encryption = WardenSmbEncryptionEnum.Preferred }
+});
+WardenUser updated = await acme.Users.SetSmbPasswordAsync(user.Id, smbPassword);   // 12 to 256 characters, not the login password
+await acme.Users.RemoveSmbPasswordAsync(user.Id);
+```
+
+The SMB password is never returned; `WardenUser.SmbPasswordSetUtc` says when it was set. Changing or removing it ends the SMB
+sessions made with it. `WardenFilesSettings.AllowedSmbMethods` limits what tenants may turn on.
+
+### Containers over NFS and SMB
+
+Every container is offered over the file protocols its tenant offers. `Containers.SetFileAccessAsync` withdraws one from NFS or SMB, or lets every
+NFS and SMB client only read it, administrators included; clients that are connected follow. It never grants anything, and
+REST and S3 are not affected. It needs Update on the container and is audited as `WardenAuditEventTypeEnum.ContainerFileAccessUpdated`. `FileProtocols.ReadConnectAsync` returns what
+connecting needs (the methods in force, host names, ports, encryption) to anyone of the tenant.
+
+```csharp
+WardenContainer media = await acme.Containers.SetFileAccessAsync(containerId, new WardenContainerFileAccessRequest { Smb = false, ReadOnly = true });   // NFS keeps its value
+WardenFileProtocolsConnect connect = await acme.FileProtocols.ReadConnectAsync();
+Console.WriteLine($"{media.FileAccess!.Smb} {connect.Nfs.Enabled} {connect.Nfs.Port}");
+```
+
+### Open files and locks through Warden
+
+`acme.FileProtocols.Holds` lists and releases what NFS and SMB clients hold in the tenant's containers, by their names in the
+tenant. It needs Admin on Tenant. `ReleaseAsync` is meant for a client that is known to be gone, as
+[above](#open-files-and-locks), and is audited as `WardenAuditEventTypeEnum.FileHoldsReleased`.
+
+```csharp
+await foreach (FileHold hold in acme.FileProtocols.Holds.AllAsync(new WardenFileHoldQuery { Protocol = FileStateProtocolEnum.Smb })) Console.WriteLine(hold.Path);
+FileHoldReleaseResult released = await acme.FileProtocols.Holds.ReleaseAsync(new FileHoldReleaseRequest { ClientId = clientId, Reason = "laptop lost" });
+```
 
 ### Credentials
 
@@ -1286,7 +1656,9 @@ the versioning engine. The `SdkObjectAttributes` suite (user metadata, content h
 settings, from the shared fixtures) needs no controller; `SdkObjectAttributesLive` runs against the controller, its per-version
 case only with `PEPPERX_VERSIONING=1`. `SdkS3Live` runs the S3 example against `PEPPERX_S3_URL` and skips when
 nothing answers there. The `SdkSnapshotUnit` suite (snapshots and clones, from the shared fixture) needs no controller; `SdkSnapshot`
-runs against the controller. The `SdkStorageUnit` suite (storage
+runs against the controller. The `SdkNfsExportsUnit` and `SdkNfsSettingsUnit` suites (NFS exports and settings, from the shared fixtures) need no controller;
+`SdkNfsExports` runs against a bare controller (it skips through Warden). The `SdkFileHoldsUnit` suite (open files and locks, from the
+shared fixture) needs no controller; `SdkFileHolds` runs against a bare one, and opens its file through the internal state routes. The `SdkStorageUnit` suite (storage
 administration, from the shared fixture) needs no controller; `SdkStorage` runs against the controller, and its drain case runs only when `PEPPERX_STORAGE_CLUSTER=1` is set, against a Durable controller with at least four
 storage nodes whose data may be lost. `SdkClusterSettingsUnit` (settings for the whole cluster, from the shared fixture) needs
 no controller; `SdkClusterSettings` needs a Durable one, and releases what it sets. Run the live suites once

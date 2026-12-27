@@ -8,6 +8,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.Database.Interfaces;
     using PepperX.Core.Database.Postgresql.Implementations;
     using PepperX.Core.Enums;
+    using PepperX.Core.FileState;
     using PepperX.Core.Settings;
     using SyslogLogging;
 
@@ -131,6 +132,9 @@ namespace PepperX.Core.Database.Postgresql
         public IExtentShardMethods? Shards => _Shards;
 
         /// <inheritdoc />
+        public IManifestMethods? Manifests => _Manifests;
+
+        /// <inheritdoc />
         public IStorageClusterMethods? StorageCluster => _StorageCluster;
 
         /// <inheritdoc />
@@ -140,6 +144,12 @@ namespace PepperX.Core.Database.Postgresql
         public IStorageJobMethods? StorageJobs => _StorageJobs;
 
         /// <inheritdoc />
+        public IRenameJobMethods? RenameJobs => _RenameJobs;
+
+        /// <inheritdoc />
+        public IJobMethods? Jobs => _Jobs;
+
+        /// <inheritdoc />
         public IRebalanceMethods? Rebalance => _Rebalance;
 
         /// <inheritdoc />
@@ -147,6 +157,27 @@ namespace PepperX.Core.Database.Postgresql
 
         /// <inheritdoc />
         public IStorageConversionMethods? StorageConversion => _StorageConversion;
+
+        /// <inheritdoc />
+        public IKeyRenameMethods? KeyRenames => _KeyRenames;
+
+        /// <inheritdoc />
+        public INfsExportMethods? NfsExports => _NfsExports;
+
+        /// <inheritdoc />
+        public CachingGrantService? CachingGrants { get; set; } = null;
+
+        /// <inheritdoc />
+        public ISmbMethods? Smb => _Smb;
+
+        /// <inheritdoc />
+        public EntryCache? EntryCache => _EntryCache;
+
+        /// <inheritdoc />
+        public INamespaceMethods? Namespace => _Namespace;
+
+        /// <inheritdoc />
+        public IDeferredDeleteMethods? DeferredDeletes => _DeferredDeletes;
 
         #endregion
 
@@ -174,15 +205,24 @@ namespace PepperX.Core.Database.Postgresql
         private PostgresqlStructuredValueMethods? _Structured;
         private PostgresqlBackupMethods? _Backups;
         private PostgresqlSnapshotMethods? _Snapshots;
+        private PostgresqlManifestMethods? _Manifests;
         private NpgsqlDataSource? _ShardSource;
         private NpgsqlDataSource? _ShardChangeSource;
         private PostgresqlExtentShardMethods? _Shards;
         private PostgresqlStorageClusterMethods? _StorageCluster;
         private PostgresqlClusterSettingsMethods? _ClusterSettings;
         private PostgresqlStorageJobMethods? _StorageJobs;
+        private PostgresqlRenameJobMethods? _RenameJobs;
+        private PostgresqlJobMethods? _Jobs;
         private PostgresqlRebalanceMethods? _Rebalance;
         private PostgresqlStorageAuditMethods? _StorageAudit;
         private PostgresqlStorageConversionMethods? _StorageConversion;
+        private PostgresqlKeyRenameMethods? _KeyRenames;
+        private PostgresqlNfsExportMethods? _NfsExports;
+        private PostgresqlSmbMethods? _Smb;
+        private readonly EntryCache _EntryCache = new EntryCache();
+        private PostgresqlNamespaceMethods? _Namespace;
+        private PostgresqlDeferredDeleteMethods? _DeferredDeletes;
         private bool _Disposed;
 
         #endregion
@@ -224,7 +264,7 @@ namespace PepperX.Core.Database.Postgresql
             // Held for one statement and never while waiting for anything else, so a fraction of the main pool is enough.
             intent.MaxPoolSize = Math.Max(1, _Settings.MaxPoolSize / 4);
             _IntentSource = NpgsqlDataSource.Create(intent.ConnectionString);
-            _Extents = new PostgresqlExtentMethods(_DataSource, _IntentSource);
+            _Extents = new PostgresqlExtentMethods(_DataSource, _IntentSource, _EntryCache);
             _ReadLeases = new PostgresqlReadLeaseMethods(_DataSource);
             _Nodes = new PostgresqlNodeMethods(_DataSource);
             _RequestHistory = new PostgresqlRequestHistoryMethods(_DataSource);
@@ -240,6 +280,7 @@ namespace PepperX.Core.Database.Postgresql
             _Structured = new PostgresqlStructuredValueMethods(_DataSource, _ClaimSource, Hashes, Lists, Sets, SortedSets, Streams);
             _Backups = new PostgresqlBackupMethods(_DataSource, _Structured);
             _Snapshots = new PostgresqlSnapshotMethods(_DataSource, _Structured);
+            _Manifests = new PostgresqlManifestMethods(_DataSource);
 
 
             // Shard rows have pools of their own for the same reason: an expiry record, for one, is written while the main pool waits for it.
@@ -254,9 +295,16 @@ namespace PepperX.Core.Database.Postgresql
             _Shards = new PostgresqlExtentShardMethods(_ShardChangeSource, _ShardSource, _Logging);
             _StorageCluster = new PostgresqlStorageClusterMethods(_DataSource);
             _StorageJobs = new PostgresqlStorageJobMethods(_DataSource, _ShardSource);
+            _RenameJobs = new PostgresqlRenameJobMethods(_DataSource);
+            _Jobs = new PostgresqlJobMethods(_DataSource);
             _Rebalance = new PostgresqlRebalanceMethods(_DataSource, _ShardSource);
             _StorageAudit = new PostgresqlStorageAuditMethods(_DataSource, _ShardSource);
             _StorageConversion = new PostgresqlStorageConversionMethods(_DataSource);
+            _KeyRenames = new PostgresqlKeyRenameMethods(_DataSource);
+            _NfsExports = new PostgresqlNfsExportMethods(_DataSource);
+            _Smb = new PostgresqlSmbMethods(_DataSource);
+            _Namespace = new PostgresqlNamespaceMethods(_DataSource);
+            _DeferredDeletes = new PostgresqlDeferredDeleteMethods(_DataSource);
 
             _Logging?.Info(_Header + "initialized");
         }
@@ -450,6 +498,8 @@ namespace PepperX.Core.Database.Postgresql
                     {
                         await using (NpgsqlCommand cmd = new NpgsqlCommand(statement, connection, transaction))
                         {
+                            // A migration that rewrites a large table (the entry tree of 0.7.0) must not stop halfway.
+                            cmd.CommandTimeout = 0;
                             await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                         }
                     }
@@ -466,6 +516,21 @@ namespace PepperX.Core.Database.Postgresql
                 }
 
                 _Logging?.Info(_Header + "applied migration " + migration.Version + " (" + migration.Description + ")");
+                if (migration.Version == PostgresqlNamespaceSchema.MigrationVersion) await LogKeyRenamesAsync(connection, token).ConfigureAwait(false);
+            }
+        }
+
+        // F20: say how many keys the namespace migration renamed, and where to find them.
+        private async Task LogKeyRenamesAsync(NpgsqlConnection connection, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT count(*), count(DISTINCT container_id) FROM key_renames;", connection))
+            await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+            {
+                if (!await reader.ReadAsync(token).ConfigureAwait(false)) return;
+                long keys = reader.GetInt64(0);
+                long containers = reader.GetInt64(1);
+                if (keys == 0) return;
+                _Logging?.Warn(_Header + "migration renamed " + keys + " keys in " + containers + " containers that could not be file paths; GET /v1.0/admin/key-renames lists them");
             }
         }
 

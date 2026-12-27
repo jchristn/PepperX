@@ -76,6 +76,7 @@ namespace PepperX.Warden.Core.Database.Postgresql.Implementations
             batch.Add(new SqlStatement(PostgresqlCredentialQueries.Cascade1).With("guid", id).With("tenantguid", tenantId));
             batch.Add(new SqlStatement(PostgresqlCredentialQueries.Cascade2).With("guid", id).With("tenantguid", tenantId));
             batch.Add(new SqlStatement(PostgresqlCredentialQueries.Cascade3).With("guid", id).With("tenantguid", tenantId));
+            batch.Add(new SqlStatement(PostgresqlCredentialQueries.Cascade4).With("guid", id).With("tenantguid", tenantId));
             batch.Add(new SqlStatement(PostgresqlCredentialQueries.Delete).With("guid", id).With("tenantguid", tenantId));
             batch.Add(PostgresqlAuthzVersionQueries.IncrementStatement(existing.TenantId));
             await _Database.ExecuteAsync(batch, true, token).ConfigureAwait(false);

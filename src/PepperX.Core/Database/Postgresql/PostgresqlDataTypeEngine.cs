@@ -41,6 +41,9 @@ namespace PepperX.Core.Database.Postgresql
         /// <inheritdoc/>
         public ServerModeEnum Mode => ServerModeEnum.Durable;
 
+        /// <inheritdoc/>
+        public PepperX.Core.FileState.CachingGrantService? CachingGrants => Pg.CachingGrants;
+
         /// <summary>
         /// How many times a command is retried when PostgreSQL reports a transient conflict (a unique-index race
         /// with a concurrent non-engine writer, a deadlock, or a serialization failure). Default 3, minimum 0.
@@ -92,6 +95,9 @@ namespace PepperX.Core.Database.Postgresql
 
         /// <summary>String writes.</summary>
         internal ObjectWriteService Writes { get; }
+
+        /// <summary>Reads of a string stored inline or as a piece list (FP1, FP2.6).</summary>
+        internal ContentResolver Content { get; }
 
         /// <summary>String reads.</summary>
         internal ObjectReadService Reads { get; }
@@ -170,6 +176,7 @@ namespace PepperX.Core.Database.Postgresql
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             Pg = db ?? throw new ArgumentNullException(nameof(db));
             Storage = storage ?? throw new ArgumentNullException(nameof(storage));
+            Content = new ContentResolver(db, storage);
             Writes = writes ?? throw new ArgumentNullException(nameof(writes));
             Reads = reads ?? throw new ArgumentNullException(nameof(reads));
             Deletes = deletes ?? throw new ArgumentNullException(nameof(deletes));
@@ -244,6 +251,12 @@ namespace PepperX.Core.Database.Postgresql
         {
             if (context == null) throw new ArgumentNullException(nameof(context));
             long[] ordered = KeyLockOrder.Order(lockIds);
+            Func<PostgresqlEngineSession, Task<T>> command = body;
+            body = s =>
+            {
+                s.ShareClient = context.ShareClient;
+                return command(s);
+            };
 
             PostgresqlEngineSession? ambient = _Ambient.Value;
             if (ambient != null && ReferenceEquals(ambient.Engine, this))
@@ -263,9 +276,22 @@ namespace PepperX.Core.Database.Postgresql
                 catch (Exception ex)
                 {
                     PepperXTelemetry.RecordException(activity, ex);
+                    if (ex is ShareModeConflictException) throw;
+                    CommandException? named = AsCommandError(ex);
+                    if (named != null) throw named;
                     throw;
                 }
             }
+        }
+
+        /// <summary>
+        /// The RESP error for a key the entry triggers refused (archive/FILE_PROTOCOLS_PLAN.md F14, F15), or null for any other error.
+        /// </summary>
+        /// <param name="error">The error.</param>
+        /// <returns>The command error, or null.</returns>
+        internal static CommandException? AsCommandError(Exception error)
+        {
+            return KeyCommandErrors.From(error) ?? KeyCommandErrors.From(PostgresqlNamespaceErrors.Translate(error));
         }
 
         /// <summary>
@@ -436,9 +462,10 @@ namespace PepperX.Core.Database.Postgresql
                 session.KeepCommand();
                 return result;
             }
-            catch (CommandException)
+            catch (Exception ex) when (ex is CommandException || ex is ShareModeConflictException)
             {
                 await AbandonAsync(await session.UndoCommandAsync(token).ConfigureAwait(false)).ConfigureAwait(false);
+                if (ex is ShareModeConflictException) throw AsCommandError(ex)!;
                 throw;
             }
         }

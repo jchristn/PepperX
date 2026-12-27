@@ -127,6 +127,16 @@ namespace PepperX.Core.Enumeration
         public string? KeyAtOrAfter { get; set; } = null;
 
         /// <summary>
+        /// Count the records the query matches (<see cref="EnumerationResult{T}.TotalRecords"/> and
+        /// <see cref="EnumerationResult{T}.RecordsRemaining"/>). Default true. A caller that pages by key and needs only
+        /// <see cref="EnumerationResult{T}.EndOfResults"/> (the S3 listings) turns it off, which spares a count of every
+        /// matching key per page; the totals then cover the page alone, and RecordsRemaining is 1 when more follow.
+        /// Never bound from a request.
+        /// </summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool IncludeTotals { get; set; } = true;
+
+        /// <summary>
         /// The most names <see cref="Names"/> may carry: 1000.
         /// </summary>
         public static int MaxNames
@@ -303,7 +313,7 @@ namespace PepperX.Core.Enumeration
                 return false;
             }
 
-            if (!String.IsNullOrEmpty(ContinuationToken)
+            if (!String.IsNullOrEmpty(ContinuationToken) && !TokenContinuesKeyOrder
                 && Ordering != EnumerationOrderEnum.CreatedAscending
                 && Ordering != EnumerationOrderEnum.CreatedDescending)
             {
@@ -329,6 +339,18 @@ namespace PepperX.Core.Enumeration
         #endregion
 
         #region Private-Methods
+
+        /// <summary>
+        /// Whether a continuation token is valid with a key ordering. False for the storage listings, whose tokens name a position
+        /// in creation order.
+        /// </summary>
+        private protected virtual bool TokenContinuesKeyOrder
+        {
+            get
+            {
+                return false;
+            }
+        }
 
         private static DateTime? ParseUtc(string? value, string field)
         {

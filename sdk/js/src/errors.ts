@@ -1,6 +1,6 @@
 import { toCloneRecord } from './mappers.js';
 import type { FailureDomainLevel } from './storage.js';
-import type { ApiError, CloneRecord } from './types.js';
+import type { ApiError, CloneRecord, InvalidKeyReason } from './types.js';
 
 const KNOWN_ERRORS: readonly string[] = [
   'BadRequest',
@@ -34,6 +34,18 @@ const KNOWN_ERRORS: readonly string[] = [
   'CloneFailed',
   'CaptureTimeout',
   'ClusterUpgradeRequired',
+  'InvalidKey',
+  'AlreadyExists',
+  'NotADirectory',
+  'IsADirectory',
+  'NotAFile',
+  'RenameCycle',
+  'NameCaseConflict',
+  'LockConflict',
+  'ShareModeConflict',
+  'TooManyLinks',
+  'StaleObject',
+  'WriteBufferFull',
 ];
 
 /**
@@ -351,6 +363,180 @@ export class CloneFailedError extends PepperXError {
 }
 
 /**
+ * The key cannot be a file path (400 `InvalidKey`): an empty part, a leading `/`, a `.` or `..` part, a NUL byte, a part
+ * over 255 bytes, a folder that is a file, or content under a key ending in `/`. Every protocol refuses such a key at
+ * write. `key`, `reason`, and `part` come from the `Context` of the error and are null when the server sent none.
+ */
+export class InvalidKeyError extends PepperXError {
+  /** The key that was refused, or null. */
+  readonly key: string | null;
+  /** Why the key cannot be a file path, as the server sent it, or null. */
+  readonly reason: InvalidKeyReason | null;
+  /** The part of the key at fault, or null. Empty for an empty part. */
+  readonly part: string | null;
+
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('InvalidKey', statusCode, message, body);
+    this.name = 'InvalidKeyError';
+    let context: Record<string, any> = {};
+    try {
+      const parsed = body ? JSON.parse(body) : null;
+      const found = parsed && typeof parsed === 'object' ? (parsed.Context ?? parsed.context) : null;
+      if (found && typeof found === 'object') context = found;
+    } catch {
+      // The body is not a typed error; the message is all there is.
+    }
+    const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+    this.key = text(context.Key ?? context.key);
+    this.reason = text(context.Reason ?? context.reason) as InvalidKeyReason | null;
+    this.part = text(context.Part ?? context.part);
+  }
+}
+
+/** The name already exists in its folder (409). Choose another name, or rename with `replace` to rename over it. */
+export class AlreadyExistsError extends PepperXError {
+  /** Object ID of the existing entry, from `Context.ObjectId` of a filesystem error, or null. */
+  readonly objectId: number | null;
+
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('AlreadyExists', statusCode, message, body);
+    this.name = 'AlreadyExistsError';
+    const id = errorContext(body).ObjectId;
+    this.objectId = typeof id === 'number' ? id : null;
+  }
+}
+
+/** A path goes through a file as if it were a folder (409): nothing can be inside a file. */
+export class NotADirectoryError extends PepperXError {
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('NotADirectory', statusCode, message, body);
+    this.name = 'NotADirectoryError';
+  }
+}
+
+/** The path is a folder where a file was expected (409). Read and write files; list a folder's entries instead. */
+export class IsADirectoryError extends PepperXError {
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('IsADirectory', statusCode, message, body);
+    this.name = 'IsADirectoryError';
+  }
+}
+
+/**
+ * The path is a structured value or a link where a file was expected (409). Change a structured value over RESP or the
+ * value routes; resolve a link first.
+ */
+export class NotAFileError extends PepperXError {
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('NotAFile', statusCode, message, body);
+    this.name = 'NotAFileError';
+  }
+}
+
+/** A folder cannot move into itself or one of its descendants (409). */
+export class RenameCycleError extends PepperXError {
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('RenameCycle', statusCode, message, body);
+    this.name = 'RenameCycleError';
+  }
+}
+
+/**
+ * A case-insensitive container already holds a name that differs only in case (409). The container treats both as the
+ * same name; choose another.
+ */
+export class NameCaseConflictError extends PepperXError {
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('NameCaseConflict', statusCode, message, body);
+    this.name = 'NameCaseConflictError';
+  }
+}
+
+/**
+ * The object ID no longer names anything in the container (404 `StaleObject`): the object was removed. Resolve the path
+ * again. `objectId` comes from the error's `Context`.
+ */
+export class StaleObjectError extends PepperXError {
+  /** The object ID that names nothing, or null. */
+  readonly objectId: number | null;
+
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('StaleObject', statusCode, message, body);
+    this.name = 'StaleObjectError';
+    const id = errorContext(body).ObjectId;
+    this.objectId = typeof id === 'number' ? id : null;
+  }
+}
+
+/**
+ * A file client holds a byte-range lock that conflicts with the request (409). Retry after the lock is released.
+ * `holder` is the lock from the error's `Context.Holder` as the server sent it (`ClientId`, `Owner`, `Offset`, `Length`,
+ * ...), or null.
+ */
+export class LockConflictError extends PepperXError {
+  /** The conflicting lock, as sent (PascalCase), or null. */
+  readonly holder: Record<string, unknown> | null;
+
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('LockConflict', statusCode, message, body);
+    this.name = 'LockConflictError';
+    const holder = errorContext(body).Holder;
+    this.holder = holder && typeof holder === 'object' ? (holder as Record<string, unknown>) : null;
+  }
+}
+
+/** A file client holds the name open and does not allow the access asked for (409). Retry after it is closed. */
+export class ShareModeConflictError extends PepperXError {
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('ShareModeConflict', statusCode, message, body);
+    this.name = 'ShareModeConflictError';
+  }
+}
+
+/** The file already has as many names as `Files.MaxLinkCount` allows (409). */
+export class TooManyLinksError extends PepperXError {
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('TooManyLinks', statusCode, message, body);
+    this.name = 'TooManyLinksError';
+  }
+}
+
+/**
+ * The controller's write-back buffer is full (503): writes are draining to storage. Retry after `retryAfter` seconds,
+ * from the `Retry-After` header, else the error's `Context.RetryAfter`, else 1.
+ */
+export class WriteBufferFullError extends PepperXError {
+  /** Seconds to wait before retrying. */
+  readonly retryAfter: number;
+
+  constructor(statusCode: number, message: string, body: string | null = null, retryAfter: number | null = null) {
+    super('WriteBufferFull', statusCode, message, body);
+    this.name = 'WriteBufferFullError';
+    const fromContext = errorContext(body).RetryAfter;
+    this.retryAfter = retryAfter ?? (typeof fromContext === 'number' ? fromContext : 1);
+  }
+}
+
+/** The `Context` object of a typed error body (`Context` or `context`), or an empty object. */
+export function errorContext(body: string | null | undefined): Record<string, any> {
+  if (!body) return {};
+  try {
+    const parsed = JSON.parse(body);
+    const found = parsed && typeof parsed === 'object' ? (parsed.Context ?? parsed.context) : null;
+    return found && typeof found === 'object' ? found : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Seconds from a `Retry-After` header given in seconds, or null. */
+export function parseRetryAfter(value: string | null | undefined): number | null {
+  if (value == null || value.trim() === '') return null;
+  const seconds = Number(value.trim());
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
+}
+
+/**
  * `waitForClone` gave up: the clone was still copying when the timeout passed. Only the wait ended; the copy keeps
  * running on the server. Wait again, or read progress with `readClone`.
  */
@@ -383,13 +569,14 @@ export function parseJsonPath(message: string): string | null {
 /**
  * Build the error for a server classification, choosing the subclass for the new error types. The code is
  * classified with {@link classifyError}: Warden's codes are mapped, and a missing or unknown code is classified by
- * the HTTP status.
+ * the HTTP status. `retryAfter` is the `Retry-After` header in seconds, when the response had one.
  */
 export function createPepperXError(
   errorType: string | null | undefined,
   statusCode: number,
   message: string,
   body: string | null = null,
+  retryAfter: number | null = null,
 ): PepperXError {
   const type = classifyError(errorType, statusCode);
   switch (type) {
@@ -419,6 +606,30 @@ export function createPepperXError(
       return new PolicyUnsatisfiableError(statusCode, message, body);
     case 'CloneFailed':
       return new CloneFailedError(statusCode, message, body);
+    case 'InvalidKey':
+      return new InvalidKeyError(statusCode, message, body);
+    case 'AlreadyExists':
+      return new AlreadyExistsError(statusCode, message, body);
+    case 'NotADirectory':
+      return new NotADirectoryError(statusCode, message, body);
+    case 'IsADirectory':
+      return new IsADirectoryError(statusCode, message, body);
+    case 'NotAFile':
+      return new NotAFileError(statusCode, message, body);
+    case 'RenameCycle':
+      return new RenameCycleError(statusCode, message, body);
+    case 'NameCaseConflict':
+      return new NameCaseConflictError(statusCode, message, body);
+    case 'StaleObject':
+      return new StaleObjectError(statusCode, message, body);
+    case 'LockConflict':
+      return new LockConflictError(statusCode, message, body);
+    case 'ShareModeConflict':
+      return new ShareModeConflictError(statusCode, message, body);
+    case 'TooManyLinks':
+      return new TooManyLinksError(statusCode, message, body);
+    case 'WriteBufferFull':
+      return new WriteBufferFullError(statusCode, message, body, retryAfter);
     default:
       return new PepperXError(type, statusCode, message, body);
   }

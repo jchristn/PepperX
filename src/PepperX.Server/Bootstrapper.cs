@@ -55,14 +55,29 @@ namespace PepperX.Server
             PepperXSettings settings;
             List<string> problems = new List<string>();
             string? settingsError;
+            bool isKeyCheck = args.Length > 0 && String.Equals(args[0], KeyCheckCommand.Name, StringComparison.OrdinalIgnoreCase);
             try
             {
-                settings = SettingsManager.Load(null, problems);
+                settings = SettingsManager.Load(isKeyCheck ? KeyCheckCommand.SettingsPath(args[1..]) : null, problems);
             }
             catch (ArgumentException ex)
             {
                 Console.Error.WriteLine("PepperX cannot start: " + ex.Message);
                 return 2;
+            }
+
+            if (isKeyCheck)
+            {
+                // F20: what the 0.7.0 migration would rename, read without migrating.
+                try
+                {
+                    return await new KeyCheckCommand(Console.Out).RunAsync(args[1..], settings).ConfigureAwait(false);
+                }
+                catch (Npgsql.NpgsqlException ex)
+                {
+                    Console.Error.WriteLine("PepperX cannot read the database: " + ex.Message);
+                    return 1;
+                }
             }
 
             if (args.Length > 0 && String.Equals(args[0], StorageConversionCommand.Name, StringComparison.OrdinalIgnoreCase))
@@ -246,7 +261,7 @@ namespace PepperX.Server
         {
             PepperX.Core.Caching.ContainerCacheManager cache = new PepperX.Core.Caching.ContainerCacheManager(logging);
             ObjectDeleteService deletes = new ObjectDeleteService(db, storage, settings, new LocalLockRegistry(), cache, logging);
-            ContainerService containers = new ContainerService(db, storage, deletes, cache);
+            ContainerService containers = new ContainerService(db, storage, deletes, cache) { Files = settings.Files };
             return new BackupService(db, storage, settings, containers, deletes, cache, null, null, settings.Cluster.NodeId, logging);
         }
 

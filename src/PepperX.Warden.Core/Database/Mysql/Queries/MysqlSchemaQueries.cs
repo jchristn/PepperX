@@ -26,7 +26,75 @@ namespace PepperX.Warden.Core.Database.Mysql.Queries
                 new SchemaMigration(1, "Initial schema: identity, RBAC, audit, request history, containers, sessions, leases", Version1()),
                 new SchemaMigration(2, "Audit details: the source of loaded function libraries", Version2()),
                 new SchemaMigration(3, "Protection policies published to tenants", Version3()),
-                new SchemaMigration(4, "Snapshot ownership, and backup ownership with the container's names (S10)", Version4())
+                new SchemaMigration(4, "Snapshot ownership, and backup ownership with the container's names (S10)", Version4()),
+                new SchemaMigration(5, "File protocols through Warden: tenant file-protocol settings, client certificates, Kerberos realms and principal maps, POSIX ids (FP9)", Version5()),
+                new SchemaMigration(6, "SMB through Warden: tenant SMB settings and SMB passwords of users (FP10)", Version6()),
+                new SchemaMigration(7, "Names of Warden's NFS servers on the nodes, with their secrets (FP9.8)", Version7()),
+                new SchemaMigration(8, "Whether NFS and SMB clients may use a container (FP29.2)", Version8())
+            };
+        }
+
+        private static List<string> Version8()
+        {
+            return new List<string>
+            {
+                "ALTER TABLE containers ADD COLUMN filenfs TINYINT(1) NOT NULL DEFAULT 1",
+                "ALTER TABLE containers ADD COLUMN filesmb TINYINT(1) NOT NULL DEFAULT 1",
+                "ALTER TABLE containers ADD COLUMN filereadonly TINYINT(1) NOT NULL DEFAULT 0"
+            };
+        }
+
+        private static List<string> Version7()
+        {
+            return new List<string>
+            {
+                "CREATE TABLE IF NOT EXISTS fileinstances (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    hostkey VARCHAR(320) NULL,\n    secretencrypted VARCHAR(512) NOT NULL,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_fileinstances_guid ON fileinstances (guid)"
+            };
+        }
+
+        private static List<string> Version6()
+        {
+            return new List<string>
+            {
+                "ALTER TABLE tenantfileprotocols ADD COLUMN smbenabled TINYINT(1) NOT NULL DEFAULT 0",
+                "ALTER TABLE tenantfileprotocols ADD COLUMN smbaccesskey TINYINT(1) NOT NULL DEFAULT 0",
+                "ALTER TABLE tenantfileprotocols ADD COLUMN smbpassword TINYINT(1) NOT NULL DEFAULT 0",
+                "ALTER TABLE tenantfileprotocols ADD COLUMN smbkerberos TINYINT(1) NOT NULL DEFAULT 0",
+                "ALTER TABLE tenantfileprotocols ADD COLUMN smbencryption VARCHAR(16) NOT NULL DEFAULT 'Preferred'",
+                "ALTER TABLE users ADD COLUMN smbpasswordencrypted VARCHAR(512) NULL",
+                "ALTER TABLE users ADD COLUMN smbpasswordsetutc DATETIME(6) NULL"
+            };
+        }
+
+        private static List<string> Version5()
+        {
+            return new List<string>
+            {
+                "CREATE TABLE IF NOT EXISTS tenantfileprotocols (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    tenantguid VARCHAR(64) NOT NULL,\n    nfsenabled TINYINT(1) NOT NULL DEFAULT 0,\n    nfstls VARCHAR(16) NOT NULL,\n    nfskerberos VARCHAR(16) NOT NULL,\n    nfskerberosminimum VARCHAR(16) NOT NULL,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_tenantfileprotocols_tenant ON tenantfileprotocols (tenantguid)",
+                "CREATE TABLE IF NOT EXISTS posixidcounters (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    tenantguid VARCHAR(64) NOT NULL,\n    nextid BIGINT NOT NULL,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_posixidcounters_tenant ON posixidcounters (tenantguid)",
+                "CREATE TABLE IF NOT EXISTS clientcertificates (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NOT NULL,\n    credentialguid VARCHAR(64) NOT NULL,\n    userguid VARCHAR(64) NOT NULL,\n    name VARCHAR(256) NOT NULL,\n    thumbprint VARCHAR(64) NOT NULL,\n    subject VARCHAR(1024) NULL,\n    issuer VARCHAR(1024) NULL,\n    serialnumber VARCHAR(128) NULL,\n    notbeforeutc DATETIME(6) NOT NULL,\n    notafterutc DATETIME(6) NOT NULL,\n    certificatepem MEDIUMTEXT NULL,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    lastusedutc DATETIME(6) NULL,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_clientcertificates_guid ON clientcertificates (guid)",
+                "CREATE UNIQUE INDEX ux_clientcertificates_thumbprint ON clientcertificates (thumbprint)",
+                "CREATE INDEX ix_clientcertificates_tenant_created ON clientcertificates (tenantguid, createdutc, id)",
+                "CREATE INDEX ix_clientcertificates_credential ON clientcertificates (tenantguid, credentialguid, createdutc, id)",
+                "CREATE TABLE IF NOT EXISTS kerberosrealms (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NOT NULL,\n    realm VARCHAR(255) NOT NULL,\n    kdcs MEDIUMTEXT NULL,\n    mappingrule VARCHAR(32) NOT NULL,\n    mappingdomain VARCHAR(255) NULL,\n    keytabencrypted MEDIUMTEXT NULL,\n    keytabentries MEDIUMTEXT NULL,\n    keytabuploadedutc DATETIME(6) NULL,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_kerberosrealms_guid ON kerberosrealms (guid)",
+                "CREATE UNIQUE INDEX ux_kerberosrealms_realm ON kerberosrealms (realm)",
+                "CREATE INDEX ix_kerberosrealms_tenant_created ON kerberosrealms (tenantguid, createdutc, id)",
+                "CREATE TABLE IF NOT EXISTS kerberosprincipalmaps (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NOT NULL,\n    realmguid VARCHAR(64) NOT NULL,\n    principal VARCHAR(512) NOT NULL,\n    userguid VARCHAR(64) NOT NULL,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_kerberosprincipalmaps_guid ON kerberosprincipalmaps (guid)",
+                "CREATE UNIQUE INDEX ux_kerberosprincipalmaps_principal ON kerberosprincipalmaps (realmguid, principal)",
+                "CREATE INDEX ix_kerberosprincipalmaps_realm_created ON kerberosprincipalmaps (tenantguid, realmguid, createdutc, id)",
+                "CREATE INDEX ix_kerberosprincipalmaps_user ON kerberosprincipalmaps (tenantguid, userguid)",
+                "ALTER TABLE users ADD COLUMN posixuid BIGINT NULL",
+                "ALTER TABLE users ADD COLUMN posixgid BIGINT NULL",
+                "CREATE INDEX ix_users_tenant_posixuid ON users (tenantguid, posixuid)",
+                "ALTER TABLE credentials ADD COLUMN posixuid BIGINT NULL",
+                "ALTER TABLE credentials ADD COLUMN posixgid BIGINT NULL",
+                "CREATE INDEX ix_credentials_tenant_posixuid ON credentials (tenantguid, posixuid)"
             };
         }
 

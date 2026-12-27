@@ -38,7 +38,8 @@ namespace PepperX.Warden.Core.Security
             ResourceTypeEnum.SearchIndex,
             ResourceTypeEnum.Backup,
             ResourceTypeEnum.Analytics,
-            ResourceTypeEnum.Snapshot
+            ResourceTypeEnum.Snapshot,
+            ResourceTypeEnum.SnapshotContent
         };
 
         /// <summary>
@@ -55,6 +56,32 @@ namespace PepperX.Warden.Core.Security
         /// <c>404 NotFound</c> (UT-13).
         /// </summary>
         public static IReadOnlyList<RouteTemplate> RestRoutes => _Rest.Value;
+
+        /// <summary>
+        /// The operations Warden's NFS frontend asks of its file system (FP9.4), by name (<c>READ</c>, <c>MKDIR</c>), for every
+        /// NFS version and for MOUNT: reads and lookups are <c>Object:Read</c>; creating a name or a link is
+        /// <c>Object:Create</c>; writes, commits, attribute and owner changes, and renames are <c>Object:Update</c>; removing a
+        /// name is <c>Object:Delete</c>, and so is a rename onto an existing name (<see cref="NfsRenameReplace"/>); mounting a
+        /// container is <c>Container:Read</c>. Taking a byte-range lock is <c>Object:Update</c>, because it can hold up writers;
+        /// testing and releasing one is <c>Object:Read</c>. Opens, delegations, and sessions are protocol state that OpenNFS
+        /// keeps without asking the file system, on objects the caller already reached through these operations. Never null.
+        /// </summary>
+        public static IReadOnlyDictionary<string, OperationScope> NfsOperations => _Nfs.Value;
+
+        /// <summary>
+        /// The extra scope of an NFS rename onto a name that exists: it removes that name (<c>Object:Delete</c>).
+        /// </summary>
+        public static OperationScope NfsRenameReplace { get; } = Authorized("Nfs:RENAME", ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container");
+
+        /// <summary>
+        /// The operations Warden's SMB frontend asks for (FP10.3), by SMB command and, where one command does several things, what
+        /// it does (<c>CREATE:Open</c>, <c>SET_INFO:Rename</c>). Connecting to a share is <c>Container:Read</c>. Opening, looking
+        /// up, listing, and reading are <c>Object:Read</c>; creating a file or folder is <c>Object:Create</c>; writes, flushes,
+        /// size, time, and attribute changes, opens that ask for write access or truncate, and renames are <c>Object:Update</c>;
+        /// deleting is <c>Object:Delete</c>, and so is a rename onto an existing name. A byte-range lock and an open that takes
+        /// part in share modes are <c>Object:Update</c>, because they can hold up writers. Never null.
+        /// </summary>
+        public static IReadOnlyDictionary<string, OperationScope> SmbOperations => _Smb.Value;
 
         /// <summary>
         /// Script and function commands that <see cref="ClassifyResp"/> answers with <see cref="Unmapped"/>, so every surface
@@ -124,7 +151,7 @@ namespace PepperX.Warden.Core.Security
         public const string VersionDeleteRequestType = "ObjectVersionDelete";
 
         /// <summary>
-        /// The request type of a clone of a snapshot (<c>POST .../snapshots/{snapshot}/clone</c>): <c>Snapshot:Read</c>
+        /// The request type of a clone of a snapshot (<c>POST .../snapshots/{snapshot}/clone</c>): <c>SnapshotContent:Read</c>
         /// on the source, and <c>Container:Create</c> for the new container.
         /// </summary>
         public const string CloneFromSnapshotRequestType = "CloneFromSnapshot";
@@ -154,9 +181,24 @@ namespace PepperX.Warden.Core.Security
 
         /// <summary>
         /// What one read inside a RESP snapshot session (<c>PEPPERX.SNAPSHOT.SELECT</c>) needs on the snapshot's
-        /// container: <c>Snapshot:Read</c>. Never null.
+        /// container: <c>SnapshotContent:Read</c>. Never null.
         /// </summary>
-        public static OperationScope RespSnapshotRead { get; } = Authorized("Resp:SnapshotRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
+        public static OperationScope RespSnapshotRead { get; } = Authorized("Resp:SnapshotRead", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container");
+
+        /// <summary>
+        /// Request type of the filesystem API's rename (FP6).
+        /// </summary>
+        public const string FileRenameRequestType = "FileRename";
+
+        /// <summary>
+        /// Request type of the filesystem API's zip archive (FP28): its answer is relayed as it arrives.
+        /// </summary>
+        public const string FileZipRequestType = "FileZip";
+
+        /// <summary>
+        /// The extra scope a filesystem rename with <c>Replace: true</c> needs: it removes the name it replaces (Object:Delete).
+        /// </summary>
+        public static OperationScope FileRenameReplace { get; } = Authorized(FileRenameRequestType, ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container");
 
         /// <summary>
         /// The scope of a WebSocket <c>CloneCreate</c> or MCP <c>pepperx_clone_create</c> that names a snapshot: as
@@ -164,7 +206,7 @@ namespace PepperX.Warden.Core.Security
         /// clone of the live container (<see cref="CloneFromContainerRequestType"/>), what they are without a snapshot.
         /// Never null.
         /// </summary>
-        public static OperationScope CloneFromSnapshot { get; } = Authorized(CloneFromSnapshotRequestType, ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
+        public static OperationScope CloneFromSnapshot { get; } = Authorized(CloneFromSnapshotRequestType, ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container");
 
         #endregion
 
@@ -180,6 +222,8 @@ namespace PepperX.Warden.Core.Security
         private static readonly Lazy<Dictionary<string, OperationScope>> _McpTools = new Lazy<Dictionary<string, OperationScope>>(BuildMcpTools);
         private static readonly Lazy<Dictionary<string, OperationScope>> _RespServer = new Lazy<Dictionary<string, OperationScope>>(BuildRespServer);
         private static readonly Lazy<Dictionary<string, OperationScope>> _Scripts = new Lazy<Dictionary<string, OperationScope>>(BuildScripts);
+        private static readonly Lazy<Dictionary<string, OperationScope>> _Nfs = new Lazy<Dictionary<string, OperationScope>>(BuildNfs);
+        private static readonly Lazy<Dictionary<string, OperationScope>> _Smb = new Lazy<Dictionary<string, OperationScope>>(BuildSmb);
         private static readonly Lazy<Dictionary<string, OperationScope>> _AnalyticsViews = new Lazy<Dictionary<string, OperationScope>>(BuildAnalyticsViews);
 
         private static readonly OperationScope _TransactionBaseline = Authorized("Transaction", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
@@ -243,6 +287,26 @@ namespace PepperX.Warden.Core.Security
         {
             if (String.Equals(method, "tools/call", StringComparison.Ordinal)) return Lookup(_McpTools.Value, tool);
             return Lookup(_McpMethods.Value, method);
+        }
+
+        /// <summary>
+        /// Classify an operation of Warden's NFS frontend (FP9.4) by name, as <see cref="NfsOperations"/> lists them.
+        /// </summary>
+        /// <param name="operation">Operation name, such as <c>READ</c> or <c>MOUNT</c>.</param>
+        /// <returns>The scope; <see cref="Unmapped"/> when unknown. Never null.</returns>
+        public static OperationScope ClassifyNfs(string? operation)
+        {
+            return Lookup(_Nfs.Value, operation);
+        }
+
+        /// <summary>
+        /// Classify an operation of Warden's SMB frontend (FP10.3) by name, as <see cref="SmbOperations"/> lists them.
+        /// </summary>
+        /// <param name="operation">Operation name, such as <c>READ</c> or <c>CREATE:Open</c>.</param>
+        /// <returns>The scope; <see cref="Unmapped"/> when unknown. Never null.</returns>
+        public static OperationScope ClassifySmb(string? operation)
+        {
+            return Lookup(_Smb.Value, operation);
         }
 
         /// <summary>
@@ -367,7 +431,7 @@ namespace PepperX.Warden.Core.Security
 
         /// <summary>
         /// The scope of an S3 request that names a snapshot (header <see cref="S3SnapshotHeader"/> or query
-        /// <see cref="S3SnapshotQuery"/>): for a read in <see cref="S3SnapshotReads"/>, <c>Snapshot:Read</c> on the bucket
+        /// <see cref="S3SnapshotQuery"/>): for a read in <see cref="S3SnapshotReads"/>, <c>SnapshotContent:Read</c> on the bucket
         /// with the original request type prefixed by <c>Snapshot</c> (<c>SnapshotGetObject</c>); for anything else the
         /// original scope (the caller refuses it with 405). A request naming no snapshot keeps its scope.
         /// </summary>
@@ -380,7 +444,7 @@ namespace PepperX.Warden.Core.Security
         {
             ArgumentNullException.ThrowIfNull(scope);
             if (!namesSnapshot || !scope.IsMapped || operation == null || !S3SnapshotReads.Contains(operation)) return scope;
-            return new OperationScope("Snapshot" + operation, ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, scope.Gate, false, false, scope.ResourceParameter, true);
+            return new OperationScope("Snapshot" + operation, ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, scope.Gate, false, false, scope.ResourceParameter, true);
         }
 
         #endregion
@@ -547,6 +611,8 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("POST", _Tenant + "/sessions/enumerate", Admin("SessionEnumerate", ResourceTypeEnum.Session, OperationTypeEnum.Read)));
             r.Add(new RouteTemplate("DELETE", _Tenant + "/sessions/{sessionGuid}", Admin("SessionRevoke", ResourceTypeEnum.Session, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("DELETE", _Tenant + "/users/{userGuid}/sessions", Admin("SessionRevokeUser", ResourceTypeEnum.Session, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("PUT", _Tenant + "/users/{userGuid}/smb-password", Admin("SmbPasswordSet", ResourceTypeEnum.User, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("DELETE", _Tenant + "/users/{userGuid}/smb-password", Admin("SmbPasswordRemove", ResourceTypeEnum.User, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("DELETE", _Tenant + "/users/{userGuid}/nuke", Admin("UserNuke", ResourceTypeEnum.User, OperationTypeEnum.Admin)));
             Collection(r, _Tenant + "/roles", "roleGuid", ResourceTypeEnum.Role, "Role", false);
             r.Add(new RouteTemplate("GET", _Tenant + "/roles/builtin", Admin("RoleListBuiltIn", ResourceTypeEnum.Role, OperationTypeEnum.Read)));
@@ -581,6 +647,7 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("GET", _Tenant + "/containers", Listing("ContainerRegistryList", ResourceTypeEnum.Container)));
             r.Add(new RouteTemplate("POST", _Tenant + "/containers/enumerate", Listing("ContainerRegistryEnumerate", ResourceTypeEnum.Container)));
             r.Add(new RouteTemplate("GET", _Tenant + "/containers/{containerGuid}", Authorized("ContainerRegistryRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "containerGuid")));
+            r.Add(new RouteTemplate("PUT", _Tenant + "/containers/{containerGuid}/file-access", Admin("ContainerFileAccess", ResourceTypeEnum.Container, OperationTypeEnum.Update, "containerGuid")));
             r.Add(new RouteTemplate("PUT", _Tenant + "/containers/{containerGuid}/resp-index", Authorized("ContainerRegistryRespIndex", ResourceTypeEnum.Container, OperationTypeEnum.Update, "containerGuid")));
 
             // Protection policies published to tenants.
@@ -588,6 +655,23 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("PUT", "/v1.0/protection-policies/{policyId}/publication", SystemOnly("ProtectionPolicyPublicationUpdate", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("GET", _Tenant + "/protection-policies", Listing("TenantProtectionPolicyList", ResourceTypeEnum.Container)));
             r.Add(new RouteTemplate("POST", _Tenant + "/protection-policies/enumerate", Listing("TenantProtectionPolicyEnumerate", ResourceTypeEnum.Container)));
+
+            // File protocols (FP9): tenant settings, client certificates on credentials, Kerberos realms. Admin-class.
+            r.Add(new RouteTemplate("GET", _Tenant + "/file-protocols", Admin("FileProtocolsRead", ResourceTypeEnum.Tenant, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("GET", _Tenant + "/file-protocols/connect", AuthenticatedOnly("FileProtocolsConnect")));
+            r.Add(new RouteTemplate("PUT", _Tenant + "/file-protocols", Admin("FileProtocolsUpdate", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("GET", _Tenant + "/file-protocols/holds", Admin("FileHoldsRead", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", _Tenant + "/file-protocols/holds/enumerate", Admin("FileHoldsRead", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", _Tenant + "/file-protocols/holds/release", Admin("FileHoldsRelease", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
+            Collection(r, _Tenant + "/credentials/{credentialGuid}/certificates", "certificateGuid", ResourceTypeEnum.Credential, "ClientCertificate", false);
+            Collection(r, _Tenant + "/kerberos-realms", "realmGuid", ResourceTypeEnum.Tenant, "KerberosRealm", false);
+            r.Add(new RouteTemplate("PUT", _Tenant + "/kerberos-realms/{realmGuid}/keytab", Admin("KerberosKeytabUpload", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("DELETE", _Tenant + "/kerberos-realms/{realmGuid}/keytab", Admin("KerberosKeytabRemove", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("GET", _Tenant + "/kerberos-realms/{realmGuid}/principals", Admin("KerberosPrincipalMapList", ResourceTypeEnum.Tenant, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", _Tenant + "/kerberos-realms/{realmGuid}/principals/enumerate", Admin("KerberosPrincipalMapEnumerate", ResourceTypeEnum.Tenant, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("PUT", _Tenant + "/kerberos-realms/{realmGuid}/principals", Admin("KerberosPrincipalMapCreate", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("GET", _Tenant + "/kerberos-realms/{realmGuid}/principals/{mapGuid}", Admin("KerberosPrincipalMapRead", ResourceTypeEnum.Tenant, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("DELETE", _Tenant + "/kerberos-realms/{realmGuid}/principals/{mapGuid}", Admin("KerberosPrincipalMapDelete", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
 
             return Sort(r);
         }
@@ -660,6 +744,45 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("POST", c + "/versions/enumerate", Authorized("ObjectVersionEnumerate", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("POST", c + "/object/restore", Authorized("ObjectVersionRestore", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container")));
 
+            // The node filesystem API (archive/FILE_PROTOCOLS_PLAN.md FP6, design/files/DX.md): reads are Object:Read, creating a name is
+            // Object:Create, changing bytes, attributes, or a name is Object:Update, removing a name is Object:Delete, as are
+            // reading and stopping a delete of several (FP28). The
+            // protocol state routes are Warden's own (it keeps the NFS and SMB state it hosts there) and refused to tenants.
+            string fs = c + "/fs";
+            r.Add(new RouteTemplate("GET", fs + "/resolve", Authorized("FileResolve", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("GET", fs + "/objects/{id}", Authorized("FileObjectRead", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("PATCH", fs + "/objects/{id}", Authorized("FileAttributesUpdate", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container")));
+            r.Add(new RouteTemplate("GET", fs + "/objects/{id}/entries", Authorized("FileEntryList", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("POST", fs + "/objects/{id}/entries/enumerate", Authorized("FileEntryEnumerate", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("POST", fs + "/objects/{id}/entries", Authorized("FileEntryCreate", ResourceTypeEnum.Object, OperationTypeEnum.Create, "container")));
+            r.Add(new RouteTemplate("DELETE", fs + "/objects/{id}/entries", Authorized("FileEntryDelete", ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container")));
+            r.Add(new RouteTemplate("GET", fs + "/objects/{id}/data", Authorized("FileDataRead", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("PUT", fs + "/objects/{id}/data", Authorized("FileDataWrite", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container")));
+            r.Add(new RouteTemplate("POST", fs + "/objects/{id}/commit", Authorized("FileCommit", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container")));
+            r.Add(new RouteTemplate("POST", fs + "/rename", Authorized(FileRenameRequestType, ResourceTypeEnum.Object, OperationTypeEnum.Update, "container")));
+            r.Add(new RouteTemplate("POST", fs + "/delete", Authorized("FileDelete", ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container")));
+            r.Add(new RouteTemplate("GET", fs + "/delete/{jobId}", Authorized("FileDeleteRead", ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container")));
+            r.Add(new RouteTemplate("DELETE", fs + "/delete/{jobId}", Authorized("FileDeleteCancel", ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container")));
+            r.Add(new RouteTemplate("POST", fs + "/zip", Authorized(FileZipRequestType, ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("POST", fs + "/link", Authorized("FileLink", ResourceTypeEnum.Object, OperationTypeEnum.Create, "container")));
+            r.Add(new RouteTemplate("POST", fs + "/state/clients", SystemOnly("FileStateClientRegister", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            r.Add(new RouteTemplate("POST", fs + "/state/clients/{clientId}/renew", SystemOnly("FileStateClientRenew", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            r.Add(new RouteTemplate("POST", fs + "/state/locks", SystemOnly("FileStateLock", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            r.Add(new RouteTemplate("DELETE", fs + "/state/locks/{lockId}", SystemOnly("FileStateUnlock", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            r.Add(new RouteTemplate("POST", fs + "/state/opens", SystemOnly("FileStateOpen", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            r.Add(new RouteTemplate("DELETE", fs + "/state/opens/{openId}", SystemOnly("FileStateClose", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            r.Add(new RouteTemplate("POST", fs + "/state/grants", SystemOnly("FileStateGrant", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            r.Add(new RouteTemplate("GET", fs + "/state/grants", SystemOnly("FileStateGrantList", ResourceTypeEnum.Object, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("DELETE", fs + "/state/grants/{grantId}", SystemOnly("FileStateGrantReturn", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            string instances = "/v1.0/fs/state/instances/{instanceId}";
+            r.Add(new RouteTemplate("PUT", instances, SystemOnly("FileStateInstanceRegister", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            r.Add(new RouteTemplate("POST", instances + "/renew", SystemOnly("FileStateInstanceRenew", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            r.Add(new RouteTemplate("DELETE", instances, SystemOnly("FileStateInstanceRemove", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            r.Add(new RouteTemplate("POST", instances + "/nfs", SystemOnly("FileStateNfs", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            r.Add(new RouteTemplate("GET", instances + "/releases", SystemOnly("FileStateReleases", ResourceTypeEnum.Object, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", instances + "/releases", SystemOnly("FileStateReleaseAnswer", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            r.Add(new RouteTemplate("POST", instances + "/smb", SystemOnly("FileStateSmb", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+
             // Payload-classified commands and transactions.
             r.Add(new RouteTemplate("POST", c + "/command", Payload("Command", "container")));
             r.Add(new RouteTemplate("POST", c + "/transaction", Payload("Transaction", "container")));
@@ -683,15 +806,20 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("POST", c + "/snapshots/enumerate", Authorized("SnapshotEnumerate", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}", Authorized("SnapshotRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("DELETE", c + "/snapshots/{snapshot}", Authorized("SnapshotDelete", ResourceTypeEnum.Snapshot, OperationTypeEnum.Delete, "container")));
-            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/objects", Authorized("SnapshotObjectList", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
-            r.Add(new RouteTemplate("POST", c + "/snapshots/{snapshot}/objects/enumerate", Authorized("SnapshotObjectEnumerate", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
-            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/object", Authorized("SnapshotObjectRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
-            r.Add(new RouteTemplate("HEAD", c + "/snapshots/{snapshot}/object", Authorized("SnapshotObjectHead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
-            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/object/metadata", Authorized("SnapshotObjectReadMetadata", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/objects", Authorized("SnapshotObjectList", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("POST", c + "/snapshots/{snapshot}/objects/enumerate", Authorized("SnapshotObjectEnumerate", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/object", Authorized("SnapshotObjectRead", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("HEAD", c + "/snapshots/{snapshot}/object", Authorized("SnapshotObjectHead", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/object/metadata", Authorized("SnapshotObjectReadMetadata", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));
+            // Snapshots as folders and files (archive/FILE_PROTOCOLS_PLAN.md FP25); also what Warden's own NFS and SMB servers read.
+            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/fs/entry", Authorized("SnapshotFileRead", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/fs/entries", Authorized("SnapshotFileList", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/fs/data", Authorized("SnapshotFileDataRead", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("GET", c + "/fs/objects/{id}/snapshots", Authorized("SnapshotFolderList", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("POST", c + "/snapshots/{snapshot}/rollback", Admin("SnapshotRollback", ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "container")));
             r.Add(new RouteTemplate("POST", c + "/snapshots/{snapshot}/rollback/preview", Admin("SnapshotRollbackPreview", ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "container")));
             r.Add(new RouteTemplate("POST", c + "/snapshots/{snapshot}/restore", Admin("SnapshotRestore", ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "container")));
-            r.Add(new RouteTemplate("POST", c + "/snapshots/{snapshot}/clone", Authorized(CloneFromSnapshotRequestType, ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("POST", c + "/snapshots/{snapshot}/clone", Authorized(CloneFromSnapshotRequestType, ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("POST", c + "/clone", Authorized(CloneFromContainerRequestType, ResourceTypeEnum.Snapshot, OperationTypeEnum.Create, "container")));
             r.Add(new RouteTemplate("GET", c + "/clone", Authorized("CloneRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("GET", c + "/snapshot-space", Authorized("SnapshotSpaceRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
@@ -732,6 +860,37 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("PUT", "/v1.0/admin/settings/raw", SystemOnly("NodeUpdateRawSettings", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("POST", "/v1.0/admin/restart", SystemOnly("NodeRestart", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("POST", "/v1.0/admin/rehydrate", SystemOnly("NodeRehydrate", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            // F20: the keys the namespace migration renamed, across every container (tenants are denied).
+            r.Add(new RouteTemplate("GET", "/v1.0/admin/key-renames", SystemOnly("KeyRenameRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/key-renames/enumerate", SystemOnly("KeyRenameRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            // FP8.2: SMB shares and accounts belong to the node operator (tenants are denied).
+            r.Add(new RouteTemplate("GET", "/v1.0/admin/smb/shares", SystemOnly("SmbShareRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/smb/shares/enumerate", SystemOnly("SmbShareRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("GET", "/v1.0/admin/smb/shares/{id}", SystemOnly("SmbShareRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/smb/shares", SystemOnly("SmbShareWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("PUT", "/v1.0/admin/smb/shares/{id}", SystemOnly("SmbShareWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("DELETE", "/v1.0/admin/smb/shares/{id}", SystemOnly("SmbShareWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("GET", "/v1.0/admin/smb/accounts", SystemOnly("SmbAccountRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/smb/accounts/enumerate", SystemOnly("SmbAccountRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("GET", "/v1.0/admin/smb/accounts/{name}", SystemOnly("SmbAccountRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/smb/accounts", SystemOnly("SmbAccountWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("PUT", "/v1.0/admin/smb/accounts/{name}", SystemOnly("SmbAccountWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("DELETE", "/v1.0/admin/smb/accounts/{name}", SystemOnly("SmbAccountWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("PUT", "/v1.0/admin/smb/accounts/{name}/password", SystemOnly("SmbAccountWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+
+            // FP16.6: what clients of every tenant hold. Tenant administrators have /v1.0/tenants/{tenantGuid}/file-protocols/holds.
+            r.Add(new RouteTemplate("GET", "/v1.0/admin/files/holds", SystemOnly("FileHoldRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/files/holds/enumerate", SystemOnly("FileHoldRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/files/holds/release", SystemOnly("FileHoldRelease", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+
+            // FP7: NFS exports serve a container to the network under AUTH_SYS, outside Warden's credentials, so only the
+            // system principal manages them (tenants are denied).
+            r.Add(new RouteTemplate("GET", "/v1.0/admin/nfs/exports", SystemOnly("NfsExportRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/nfs/exports/enumerate", SystemOnly("NfsExportRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("GET", "/v1.0/admin/nfs/exports/{id}", SystemOnly("NfsExportRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/nfs/exports", SystemOnly("NfsExportCreate", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("PUT", "/v1.0/admin/nfs/exports/{id}", SystemOnly("NfsExportUpdate", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("DELETE", "/v1.0/admin/nfs/exports/{id}", SystemOnly("NfsExportDelete", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
 
             // Storage administration. Tenants may read how their container is protected, and move it to a policy that is published to them.
             r.Add(new RouteTemplate("GET", c + "/protection", Authorized("ContainerProtectionRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container")));
@@ -760,6 +919,16 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("DELETE", "/v1.0/admin/storage/policies/{id}", SystemOnly("ProtectionPolicyDelete", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/jobs/{id}/retry", SystemOnly("StorageJobRetry", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/jobs/{id}/cancel", SystemOnly("StorageJobCancel", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            // F27: background jobs of every kind, their schedules, and the liveness loops. No job is tenant-scoped.
+            foreach (string read in new string[] { "/v1.0/admin/jobs", "/v1.0/admin/jobs/summary", "/v1.0/admin/jobs/kinds", "/v1.0/admin/jobs/schedules", "/v1.0/admin/jobs/schedules/{idOrName}", "/v1.0/admin/jobs/liveness", "/v1.0/admin/jobs/{id}" })
+            {
+                r.Add(new RouteTemplate("GET", read, SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            }
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/jobs/enumerate", SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/jobs/{id}/cancel", SystemOnly("JobCancel", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/jobs/{id}/retry", SystemOnly("JobRetry", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("PUT", "/v1.0/admin/jobs/schedules/{idOrName}", SystemOnly("JobScheduleUpdate", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/jobs/schedules/{idOrName}/run", SystemOnly("JobScheduleRun", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/rebalance/plans", SystemOnly("RebalancePlanCreate", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/rebalance/plans/{id}/execute", SystemOnly("RebalancePlanExecute", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/rebalance/plans/{id}/pause", SystemOnly("RebalancePlanPause", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
@@ -863,6 +1032,11 @@ namespace PepperX.Warden.Core.Security
             d["ObjectVersionRestore"] = Authorized("ObjectVersionRestore", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
             d["AdminCluster"] = SystemOnly("ClusterRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["StorageHealth"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["NfsExportList"] = SystemOnly("NfsExportRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["NfsExportRead"] = SystemOnly("NfsExportRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["NfsExportCreate"] = SystemOnly("NfsExportCreate", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["NfsExportUpdate"] = SystemOnly("NfsExportUpdate", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["NfsExportDelete"] = SystemOnly("NfsExportDelete", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["UnreadableObjectList"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["OrphanShardList"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["OrphanShardPurge"] = SystemOnly("OrphanShardPurge", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
@@ -887,6 +1061,14 @@ namespace PepperX.Warden.Core.Security
             d["StorageJobRead"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["StorageJobRetry"] = SystemOnly("StorageJobRetry", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["StorageJobCancel"] = SystemOnly("StorageJobCancel", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            foreach (string read in new string[] { "JobList", "JobRead", "JobSummary", "JobKindList", "JobScheduleList", "JobScheduleRead", "LivenessList" })
+            {
+                d[read] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            }
+            d["JobCancel"] = SystemOnly("JobCancel", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["JobRetry"] = SystemOnly("JobRetry", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["JobScheduleUpdate"] = SystemOnly("JobScheduleUpdate", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["JobScheduleRun"] = SystemOnly("JobScheduleRun", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["RebalancePlanCreate"] = SystemOnly("RebalancePlanCreate", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["RebalancePlanList"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["RebalancePlanRead"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
@@ -896,6 +1078,33 @@ namespace PepperX.Warden.Core.Security
             d["RebalancePlanCancel"] = SystemOnly("RebalancePlanCancel", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["RebalancePlanRetry"] = SystemOnly("RebalancePlanRetry", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["RebalanceMoveList"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["FileResolve"] = Authorized("FileResolve", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["FileObjectRead"] = Authorized("FileObjectRead", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["FileAttributesUpdate"] = Authorized("FileAttributesUpdate", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+            d["FileEntryList"] = Authorized("FileEntryEnumerate", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["FileEntryCreate"] = Authorized("FileEntryCreate", ResourceTypeEnum.Object, OperationTypeEnum.Create, "container");
+            d["FileEntryDelete"] = Authorized("FileEntryDelete", ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container");
+            d["FileRename"] = Authorized(FileRenameRequestType, ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+            d["FileDelete"] = Authorized("FileDelete", ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container");
+            d["FileDeleteRead"] = Authorized("FileDeleteRead", ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container");
+            d["FileDeleteCancel"] = Authorized("FileDeleteCancel", ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container");
+            d["FileLink"] = Authorized("FileLink", ResourceTypeEnum.Object, OperationTypeEnum.Create, "container");
+            d["FileDataRead"] = Authorized("FileDataRead", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["FileDataWrite"] = Authorized("FileDataWrite", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+            d["FileCommit"] = Authorized("FileCommit", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+            d["SmbShareList"] = SystemOnly("SmbShareRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["SmbShareRead"] = SystemOnly("SmbShareRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["SmbShareCreate"] = SystemOnly("SmbShareWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["SmbShareUpdate"] = SystemOnly("SmbShareWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["SmbShareDelete"] = SystemOnly("SmbShareWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["SmbAccountList"] = SystemOnly("SmbAccountRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["SmbAccountRead"] = SystemOnly("SmbAccountRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["SmbAccountCreate"] = SystemOnly("SmbAccountWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["SmbAccountUpdate"] = SystemOnly("SmbAccountWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["SmbAccountDelete"] = SystemOnly("SmbAccountWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["SmbAccountSetPassword"] = SystemOnly("SmbAccountWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["FileHoldEnumerate"] = SystemOnly("FileHoldRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["FileHoldRelease"] = SystemOnly("FileHoldRelease", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["Subscribe"] = Authorized("ChannelSubscribe", ResourceTypeEnum.Channel, OperationTypeEnum.Read);
             d["Unsubscribe"] = AuthenticatedOnly("ChannelUnsubscribe");
             d["Command"] = Payload("Command", "container");
@@ -908,8 +1117,8 @@ namespace PepperX.Warden.Core.Security
             d["SnapshotCreate"] = Authorized("SnapshotCreate", ResourceTypeEnum.Snapshot, OperationTypeEnum.Create, "container");
             d["SnapshotList"] = Listing("SnapshotList", ResourceTypeEnum.Snapshot);
             d["SnapshotRead"] = Authorized("SnapshotRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
-            d["SnapshotObjectList"] = Authorized("SnapshotObjectList", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
-            d["SnapshotObjectRead"] = Authorized("SnapshotObjectRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
+            d["SnapshotObjectList"] = Authorized("SnapshotObjectList", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container");
+            d["SnapshotObjectRead"] = Authorized("SnapshotObjectRead", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container");
             d["SnapshotDelete"] = Authorized("SnapshotDelete", ResourceTypeEnum.Snapshot, OperationTypeEnum.Delete, "container");
             d["SnapshotRestore"] = Admin("SnapshotRestore", ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "container");
             d["SnapshotSpace"] = Authorized("SnapshotSpaceRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
@@ -924,6 +1133,39 @@ namespace PepperX.Warden.Core.Security
             d["MemoryTopKeys"] = SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["MemoryUpdate"] = SystemOnly("NodeUpdateMemory", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["Analytics"] = new OperationScope("Analytics", ResourceTypeEnum.Analytics, OperationTypeEnum.Read, OperationGateEnum.Authorized, false, false, "containers", true, true);
+            return d;
+        }
+
+        private static Dictionary<string, OperationScope> BuildNfs()
+        {
+            Dictionary<string, OperationScope> d = new Dictionary<string, OperationScope>(StringComparer.Ordinal);
+            d["MOUNT"] = Authorized("Nfs:MOUNT", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
+            // Everything under .snapshot, on top of the scope of the call itself (FP25).
+            d["SNAPSHOT"] = Authorized("Nfs:SNAPSHOT", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container");
+            foreach (string read in new string[] { "GETATTR", "LOOKUP", "LOOKUPP", "READDIR", "READ", "READLINK", "GETOWNER", "LOCKT", "LOCKU" })
+                d[read] = Authorized("Nfs:" + read, ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            foreach (string create in new string[] { "CREATE", "MKDIR", "SYMLINK", "LINK" })
+                d[create] = Authorized("Nfs:" + create, ResourceTypeEnum.Object, OperationTypeEnum.Create, "container");
+            foreach (string update in new string[] { "WRITE", "COMMIT", "SETATTR", "SETOWNER", "RENAME", "LOCK" })
+                d[update] = Authorized("Nfs:" + update, ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+            foreach (string delete in new string[] { "REMOVE", "RMDIR" })
+                d[delete] = Authorized("Nfs:" + delete, ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container");
+            return d;
+        }
+
+        private static Dictionary<string, OperationScope> BuildSmb()
+        {
+            Dictionary<string, OperationScope> d = new Dictionary<string, OperationScope>(StringComparer.Ordinal);
+            d["TREE_CONNECT"] = Authorized("Smb:TREE_CONNECT", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
+            // Previous versions, on top of the scope of the call itself (FP25).
+            d["SNAPSHOT"] = Authorized("Smb:SNAPSHOT", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container");
+            foreach (string read in new string[] { "CREATE:Open", "READ", "QUERY_DIRECTORY", "QUERY_INFO" })
+                d[read] = Authorized("Smb:" + read, ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["CREATE:New"] = Authorized("Smb:CREATE:New", ResourceTypeEnum.Object, OperationTypeEnum.Create, "container");
+            foreach (string update in new string[] { "CREATE:Write", "CREATE:Share", "WRITE", "FLUSH", "LOCK", "SET_INFO", "SET_INFO:Rename" })
+                d[update] = Authorized("Smb:" + update, ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+            foreach (string delete in new string[] { "SET_INFO:Delete", "SET_INFO:Replace" })
+                d[delete] = Authorized("Smb:" + delete, ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container");
             return d;
         }
 
@@ -952,8 +1194,8 @@ namespace PepperX.Warden.Core.Security
             d["pepperx_snapshot_create"] = Authorized("SnapshotCreate", ResourceTypeEnum.Snapshot, OperationTypeEnum.Create, "container");
             d["pepperx_snapshot_list"] = Listing("SnapshotList", ResourceTypeEnum.Snapshot);
             d["pepperx_snapshot_read"] = Authorized("SnapshotRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
-            d["pepperx_snapshot_object_list"] = Authorized("SnapshotObjectList", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
-            d["pepperx_snapshot_object_read"] = Authorized("SnapshotObjectRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
+            d["pepperx_snapshot_object_list"] = Authorized("SnapshotObjectList", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container");
+            d["pepperx_snapshot_object_read"] = Authorized("SnapshotObjectRead", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container");
             d["pepperx_snapshot_delete"] = Authorized("SnapshotDelete", ResourceTypeEnum.Snapshot, OperationTypeEnum.Delete, "container");
             d["pepperx_snapshot_restore"] = Admin("SnapshotRestore", ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "container");
             d["pepperx_snapshot_space"] = Authorized("SnapshotSpaceRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
@@ -983,6 +1225,14 @@ namespace PepperX.Warden.Core.Security
             d["pepperx_cluster"] = SystemOnly("ClusterRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["pepperx_storage_health"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["pepperx_storage_job_list"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            foreach (string read in new string[] { "pepperx_job_list", "pepperx_job_get", "pepperx_job_summary", "pepperx_job_kinds", "pepperx_job_schedule_list", "pepperx_liveness_list" })
+            {
+                d[read] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            }
+            d["pepperx_job_cancel"] = SystemOnly("JobCancel", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["pepperx_job_retry"] = SystemOnly("JobRetry", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["pepperx_job_schedule_update"] = SystemOnly("JobScheduleUpdate", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["pepperx_job_schedule_run"] = SystemOnly("JobScheduleRun", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["pepperx_storage_policy_list"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["pepperx_object_delete"] = Authorized("ObjectDelete", ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container");
             d["pepperx_object_enumerate"] = Authorized("ObjectEnumerate", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
@@ -995,6 +1245,16 @@ namespace PepperX.Warden.Core.Security
             d["pepperx_object_update_metadata"] = Authorized("ObjectUpdateMetadata", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
             d["pepperx_object_write"] = Authorized("ObjectWrite", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
             d["pepperx_search"] = Listing("SearchEnumerate", ResourceTypeEnum.Object);
+            d["pepperx_file_list"] = Authorized("FileEntryEnumerate", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["pepperx_file_stat"] = Authorized("FileResolve", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["pepperx_file_read"] = Authorized("FileDataRead", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["pepperx_file_write"] = Authorized("FileDataWrite", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+            d["pepperx_file_delete"] = Authorized("FileDelete", ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container");
+            d["pepperx_file_delete_read"] = Authorized("FileDeleteRead", ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container");
+            d["pepperx_file_delete_cancel"] = Authorized("FileDeleteCancel", ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container");
+            d["pepperx_key_renames"] = SystemOnly("KeyRenameRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["pepperx_file_hold_list"] = SystemOnly("FileHoldRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["pepperx_file_hold_release"] = SystemOnly("FileHoldRelease", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             return d;
         }
 
@@ -1075,7 +1335,7 @@ namespace PepperX.Warden.Core.Security
 
             // A snapshot session (S6): the snapshot's container is the argument; every read inside the session needs
             // RespSnapshotRead on it, and writes are answered READONLY.
-            d["pepperx.snapshot.select"] = Authorized("Resp:PEPPERX.SNAPSHOT.SELECT", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
+            d["pepperx.snapshot.select"] = Authorized("Resp:PEPPERX.SNAPSHOT.SELECT", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container");
 
             // WATCH reads keys.
             d["watch"] = Authorized("Resp:WATCH", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");

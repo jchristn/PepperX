@@ -273,6 +273,43 @@ namespace PepperX.Core.Storage
         }
 
         /// <summary>
+        /// Write a segment of object manifest records (archive/FILE_PROTOCOLS_PLAN.md FP1.5). The default writes nothing and returns
+        /// false: a driver that keeps no files (Memory mode) has no rebuild to serve. Added in 0.7.0 with a default
+        /// implementation.
+        /// </summary>
+        /// <param name="segment">The segment.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when the segment was written.</returns>
+        Task<bool> WriteObjectManifestAsync(PepperX.Core.Storage.Manifest.ManifestSegment segment, CancellationToken token = default)
+        {
+            return Task.FromResult(false);
+        }
+
+        /// <summary>
+        /// Read every object manifest segment storage holds, in no particular order. Added in 0.7.0 with a default
+        /// implementation.
+        /// </summary>
+        /// <param name="problems">Where to note segments that cannot be read, or null.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Segments.</returns>
+        Task<IReadOnlyList<PepperX.Core.Storage.Manifest.ManifestSegment>> ReadObjectManifestsAsync(ICollection<string>? problems, CancellationToken token = default)
+        {
+            return Task.FromResult<IReadOnlyList<PepperX.Core.Storage.Manifest.ManifestSegment>>(new List<PepperX.Core.Storage.Manifest.ManifestSegment>());
+        }
+
+        /// <summary>
+        /// Delete an object manifest segment a checkpoint made unnecessary. Added in 0.7.0 with a default implementation.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="segment">Segment number.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when a segment was deleted.</returns>
+        Task<bool> DeleteObjectManifestAsync(string containerId, long segment, CancellationToken token = default)
+        {
+            return Task.FromResult(false);
+        }
+
+        /// <summary>
         /// Find again what the database should know about where extents are: after it was lost, or restored from an older copy. The default does
         /// nothing, for a driver that keeps no such rows.
         /// </summary>

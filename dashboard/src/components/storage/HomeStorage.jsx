@@ -11,7 +11,7 @@ import { FILL_WARNING, extentsMissing, nodeLabels, verdictKey } from '@utils/sto
 import { RepairLine, UnavailableText } from './Verdict.jsx';
 import { allControllers, allNodes, allVolumes, openJobs, orElse } from './loaders.js';
 
-const PATHS = { overview: '/storage/overview', jobs: '/storage/jobs?state=Failed', cluster: '/cluster', full: `/storage/volumes?minFill=${FILL_WARNING}`, volumes: '/storage/volumes' };
+const PATHS = { overview: '/storage/overview', jobs: '/storage/jobs?state=Failed', allJobs: '/jobs?state=Failed', cluster: '/cluster', full: `/storage/volumes?minFill=${FILL_WARNING}`, volumes: '/storage/volumes' };
 
 /** The most storage nodes that the banner names; beyond that it counts them. */
 const MAX_NAMED = 3;
@@ -19,15 +19,17 @@ const MAX_NAMED = 3;
 /** Everything that Home shows about storage, or null from a controller without these routes. Each part may be missing. */
 export async function loadStorageGlance(client) {
   if (!client?.storageHealth) return null;
-  const [nodes, controllers, health, volumes, failed, jobs] = await Promise.all([
+  const [nodes, controllers, health, volumes, failed, jobs, jobSummary] = await Promise.all([
     orElse(allNodes(client)),
     orElse(allControllers(client), []),
     orElse(client.storageHealth()),
     orElse(allVolumes(client), []),
     orElse(client.storageJobs({ state: 'Failed', pageSize: 1 })),
     orElse(openJobs(client), []),
+    // The summary of every kind of job; a controller older than the jobs routes has none.
+    client.jobSummary ? orElse(client.jobSummary()) : null,
   ]);
-  return nodes ? { nodes, controllers, health, volumes, failedJobs: failed?.totalCount ?? 0, jobs } : null;
+  return nodes ? { nodes, controllers, health, volumes, failedJobs: failed?.totalCount ?? 0, jobSummary, jobs } : null;
 }
 
 /** The banner to show, by severity: unavailable, at risk, storage nodes down while data lacks copies, or null. */
@@ -41,7 +43,7 @@ export function homeBanner(glance) {
 /** Lines for Needs attention: `{ key, message, to }`, without what the banner says already. */
 export function storageAttention(t, formatters, glance) {
   if (!glance) return [];
-  const { nodes, volumes, health, failedJobs } = glance;
+  const { nodes, volumes, health, failedJobs, jobSummary = null } = glance;
   const banner = homeBanner(glance);
   const labels = nodeLabels(nodes);
   const items = [];
@@ -65,7 +67,10 @@ export function storageAttention(t, formatters, glance) {
       add(volume.Id, t('home.attentionVolumeFull', { ...names, percent: formatters.percent(volume.FillPercent / 100, 0) }), PATHS.full);
     }
   }
-  if (failedJobs > 0) add('jobs', t('home.attentionJobs', { count: failedJobs }), PATHS.jobs);
+  // The summary of every kind of job counts the failed storage jobs too, so it replaces their own line.
+  if (jobSummary) {
+    if (jobSummary.Failed > 0) add('jobs', t('home.attentionFailedJobs', { count: jobSummary.Failed }), PATHS.allJobs);
+  } else if (failedJobs > 0) add('jobs', t('home.attentionJobs', { count: failedJobs }), PATHS.jobs);
   return items;
 }
 

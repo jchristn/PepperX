@@ -7,6 +7,7 @@ namespace PepperX.Core.Services
     using System.Threading.Tasks;
     using PepperX.Core.Database;
     using PepperX.Core.Enums;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
@@ -18,8 +19,18 @@ namespace PepperX.Core.Services
     /// </summary>
     public sealed class NodeHeartbeatService : IDisposable
     {
+        #region Public-Members
+
+        /// <summary>
+        /// Registry that shows this service's loops, or null. Set it before the service starts.
+        /// </summary>
+        public LivenessRegistry? Liveness { get; set; } = null;
+
+        #endregion
+
         #region Private-Members
 
+        private LivenessHandle? _Live = null;
         private readonly string _Header = "[NodeHeartbeatService] ";
         private readonly IMetadataDatabaseDriver _Db;
         private readonly ClusterSettings _Cluster;
@@ -56,13 +67,15 @@ namespace PepperX.Core.Services
                 Hostname = hostname,
                 StartedUtc = DateTime.UtcNow,
                 Version = Constants.ProductVersion,
-                InProcessStorageNodeId = inProcessStorageNodeId
+                InProcessStorageNodeId = inProcessStorageNodeId,
+                Capabilities = new List<string> { Constants.CapabilityContentForms }
             };
             if (settings.Rest.Enabled) _Node.Protocols.Add("REST");
             if (settings.S3.Enabled) _Node.Protocols.Add("S3");
             if (settings.Resp.Enabled) _Node.Protocols.Add("RESP");
             if (settings.Websocket.Enabled) _Node.Protocols.Add("WebSockets");
             if (settings.Mcp.Enabled) _Node.Protocols.Add("MCP");
+            if (settings.Smb.Enabled) _Node.Protocols.Add("SMB");
         }
 
         #endregion
@@ -78,6 +91,7 @@ namespace PepperX.Core.Services
         {
             await BeatAsync(token).ConfigureAwait(false);
             int intervalMs = _Cluster.HeartbeatIntervalSeconds * 1000;
+            _Live = Liveness?.Register("node.heartbeat", "Records that this controller is alive.", TimeSpan.FromMilliseconds(intervalMs));
             _Timer = new Timer(_ => Beat(), null, intervalMs, intervalMs);
         }
 
@@ -88,6 +102,7 @@ namespace PepperX.Core.Services
         {
             if (_Disposed) return;
             _Timer?.Dispose();
+            _Live?.Dispose();
             _Timer = null;
             _Disposed = true;
         }
@@ -103,9 +118,11 @@ namespace PepperX.Core.Services
                 try
                 {
                     await BeatAsync(CancellationToken.None).ConfigureAwait(false);
+                    _Live?.Tick();
                 }
                 catch (Exception ex)
                 {
+                    _Live?.Fail(ex.Message);
                     _Logging?.Warn(_Header + "heartbeat failed: " + ex.Message);
                 }
             });

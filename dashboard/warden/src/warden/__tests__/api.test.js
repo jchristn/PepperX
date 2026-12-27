@@ -197,11 +197,15 @@ describe('route table', () => {
     await api.nukeUser('ten1', 'usr1');
     await api.cloneRole('ten1', 'rol1', { name: 'Copy' });
     await api.setRespIndex('ten1', 'wct1', '4');
+    await api.setFileAccess('ten1', 'wct1', { smb: false });
+    await api.fileProtocolsConnect('ten1');
     await api.pruneAudit(null, '2026-01-01T00:00:00Z');
     expect(fetchImpl.mock.calls.map(([url, init]) => `${init.method} ${url.replace(BASE, '')} ${init.body || ''}`)).toEqual([
       'DELETE /v1.0/tenants/ten1/users/usr1/nuke ',
       'POST /v1.0/tenants/ten1/roles/rol1/clone {"name":"Copy"}',
       'PUT /v1.0/tenants/ten1/containers/wct1/resp-index {"index":4}',
+      'PUT /v1.0/tenants/ten1/containers/wct1/file-access {"smb":false}',
+      'GET /v1.0/tenants/ten1/file-protocols/connect ',
       'POST /v1.0/audit/prune {"olderThanUtc":"2026-01-01T00:00:00Z"}',
     ]);
   });

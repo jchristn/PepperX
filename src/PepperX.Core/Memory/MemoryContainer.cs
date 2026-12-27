@@ -7,6 +7,8 @@ namespace PepperX.Core.Memory
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.TimeSeries;
     using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Models;
 
     /// <summary>
@@ -15,7 +17,7 @@ namespace PepperX.Core.Memory
     /// counters. Point reads are lock-free; structural changes (insert, remove, index maintenance) happen under
     /// <see cref="SyncRoot"/>, which is never held across an await, and only through <see cref="MemoryStore"/>.
     /// </summary>
-    public sealed class MemoryContainer
+    public sealed partial class MemoryContainer
     {
         #region Public-Members
 
@@ -82,6 +84,17 @@ namespace PepperX.Core.Memory
             get
             {
                 return Interlocked.Read(ref _AccountedBytes);
+            }
+        }
+
+        /// <summary>
+        /// Object ID of the root folder.
+        /// </summary>
+        public long RootObjectId
+        {
+            get
+            {
+                return Interlocked.Read(ref _RootObjectId);
             }
         }
 
@@ -191,11 +204,23 @@ namespace PepperX.Core.Memory
         private long _TotalBytes = 0;
         private long _AccountedBytes = 0;
         private bool _Removed = false;
+        private long _RootObjectId = 0;
         private readonly long[] _KeysByType = new long[32];
         // Object versioning (V2): the noncurrent versions and delete markers of each key, oldest first, and the keys
         // that have any, in key order. Guarded by _Sync.
         private readonly Dictionary<string, List<MemoryVersion>> _Versions = new Dictionary<string, List<MemoryVersion>>(StringComparer.Ordinal);
         private readonly SortedSet<string> _VersionKeys = new SortedSet<string>(RedisKeyComparer.Instance);
+        // archive/FILE_PROTOCOLS_PLAN.md FP3.12, hard links: the names of each object that has more than one, by object ID, and the object
+        // of each such name. A name counts while its entry is live and holds the object. Guarded by _Sync.
+        private readonly Dictionary<long, List<string>> _Links = new Dictionary<long, List<string>>();
+        private readonly Dictionary<string, long> _LinkedKeys = new Dictionary<string, long>(StringComparer.Ordinal);
+        private int _LinkedKeyCount = 0;
+        // F14: the folded names (keys and their folders) of a case-insensitive container and the spelling of each. Null in a
+        // case-sensitive one. Guarded by _Sync.
+        private Dictionary<string, MemoryFoldedName>? _Folded = null;
+        // archive/FILE_PROTOCOLS_PLAN.md FP3.12: the root folder's attributes that differ from the container's defaults, or null. Guarded
+        // by _Sync.
+        private FsRootAttributes? _RootAttributes = null;
 
         #endregion
 
@@ -211,6 +236,7 @@ namespace PepperX.Core.Memory
             _Id = model.Id;
             _ObjectCount = model.ObjectCount;
             _TotalBytes = model.TotalBytes;
+            _RootObjectId = model.RootObjectId;
         }
 
         #endregion
@@ -289,9 +315,21 @@ namespace PepperX.Core.Memory
         public bool TryGetEntry(string key, out MemoryEntry entry)
         {
             MemoryEntry? found;
-            bool ok = _Entries.TryGetValue(key, out found);
+            bool ok = _Entries.TryGetValue(key, out found) && !found.Superseded;
             entry = found!;
             return ok;
+        }
+
+        /// <summary>
+        /// The entry that gives a key its name: as <see cref="TryGetEntry"/>, or the one a write is replacing at this moment, so a
+        /// reader that does not hold the key's lock never misses a name that is being overwritten.
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <returns>The entry, or null.</returns>
+        internal MemoryEntry? NameEntry(string key)
+        {
+            MemoryEntry? found;
+            return _Entries.TryGetValue(key, out found) ? found : null;
         }
 
         /// <summary>
@@ -320,6 +358,13 @@ namespace PepperX.Core.Memory
                     NoncurrentVersionCount = _Model.NoncurrentVersionCount,
                     NoncurrentBytes = _Model.NoncurrentBytes,
                     DeleteMarkerCount = _Model.DeleteMarkerCount,
+                    RootObjectId = _Model.RootObjectId,
+                    PieceBytes = _Model.PieceBytes,
+                    NameCase = _Model.NameCase,
+                    DefaultUid = _Model.DefaultUid,
+                    DefaultGid = _Model.DefaultGid,
+                    DefaultFileMode = _Model.DefaultFileMode,
+                    DefaultDirectoryMode = _Model.DefaultDirectoryMode,
                     CreatedUtc = _Model.CreatedUtc,
                     LastUpdateUtc = _Model.LastUpdateUtc
                 };
@@ -378,6 +423,50 @@ namespace PepperX.Core.Memory
                 }
                 return result;
             }
+        }
+
+        /// <summary>
+        /// Keys inside a folder in key order, at most <paramref name="limit"/> (archive/FILE_PROTOCOLS_PLAN.md FP3): every key that starts
+        /// with <paramref name="folderPrefix"/>, which ends in '/' (empty for the whole container), after
+        /// <paramref name="afterKey"/> when given.
+        /// </summary>
+        /// <param name="folderPrefix">Folder prefix ending in '/', or empty.</param>
+        /// <param name="afterKey">Exclusive starting key, or null.</param>
+        /// <param name="limit">Most keys.</param>
+        /// <param name="inclusive">Return <paramref name="afterKey"/> itself too, when it is a key.</param>
+        /// <returns>Keys, ascending in byte order.</returns>
+        public List<string> KeysUnder(string folderPrefix, string? afterKey, int limit, bool inclusive = false)
+        {
+            if (folderPrefix == null) throw new ArgumentNullException(nameof(folderPrefix));
+            List<string> result = new List<string>();
+            if (limit <= 0) return result;
+            lock (_Sync)
+            {
+                if (_KeyIndex.Count == 0) return result;
+                IEnumerable<string> source = _KeyIndex;
+                if (folderPrefix.Length > 0)
+                {
+                    // '0' follows '/', so the range holds exactly the keys under the folder (and the folder key itself).
+                    string high = folderPrefix.Substring(0, folderPrefix.Length - 1) + "0";
+                    string low = afterKey != null && RedisKeyComparer.Instance.Compare(afterKey, folderPrefix) > 0 ? afterKey : folderPrefix;
+                    if (RedisKeyComparer.Instance.Compare(low, high) >= 0) return result;
+                    source = _KeyIndex.GetViewBetween(low, high);
+                }
+                else if (afterKey != null)
+                {
+                    string max = _KeyIndex.Max!;
+                    if (RedisKeyComparer.Instance.Compare(afterKey, max) >= (inclusive ? 1 : 0)) return result;
+                    source = _KeyIndex.GetViewBetween(afterKey, max);
+                }
+                foreach (string key in source)
+                {
+                    if (afterKey != null && RedisKeyComparer.Instance.Compare(key, afterKey) < (inclusive ? 0 : 1)) continue;
+                    if (folderPrefix.Length > 0 && !key.StartsWith(folderPrefix, StringComparison.Ordinal)) continue;
+                    result.Add(key);
+                    if (result.Count >= limit) break;
+                }
+            }
+            return result;
         }
 
         /// <summary>
@@ -483,6 +572,37 @@ namespace PepperX.Core.Memory
 
         #region Internal-Methods
 
+        /// <summary>
+        /// A copy of the root folder's attributes that differ from the container's defaults, or null (FP3.12).
+        /// </summary>
+        /// <returns>The attributes, or null.</returns>
+        internal FsRootAttributes? ReadRootAttributes()
+        {
+            lock (_Sync)
+            {
+                return _RootAttributes?.Clone();
+            }
+        }
+
+        /// <summary>
+        /// Change the root folder's attributes under the container's lock (FP3.12): <paramref name="change"/> edits the stored
+        /// copy (a new one when none is stored), and the change counter goes up by one.
+        /// </summary>
+        /// <param name="change">The change.</param>
+        /// <returns>A copy of the attributes afterwards.</returns>
+        internal FsRootAttributes ChangeRootAttributes(Action<FsRootAttributes> change)
+        {
+            if (change == null) throw new ArgumentNullException(nameof(change));
+            lock (_Sync)
+            {
+                FsRootAttributes next = _RootAttributes?.Clone() ?? new FsRootAttributes();
+                change(next);
+                next.ChangeCounter++;
+                _RootAttributes = next;
+                return next.Clone();
+            }
+        }
+
         internal Container Model
         {
             get
@@ -491,10 +611,77 @@ namespace PepperX.Core.Memory
             }
         }
 
+        /// <summary>
+        /// Whether a key can be written into this container (archive/FILE_PROTOCOLS_PLAN.md F14, F15): it can be a file path, a folder
+        /// of it is not a file, it is not a folder (or, ending in '/', a file) already, and in a case-insensitive container no
+        /// part of it differs only in case from one in use. Call with the container lock held.
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <param name="hasContent">Whether the write stores content.</param>
+        /// <param name="leaving">Key that leaves the container in the same step, or null: its spelling is free.</param>
+        /// <returns>The refusal, or null.</returns>
+        internal PepperXException? CheckNameLocked(string key, bool hasContent, string? leaving = null)
+        {
+            InvalidKeyReasonEnum? form = KeyRules.Check(key, out string? part);
+            if (form.HasValue) return new InvalidKeyException(key, form.Value, part);
+            bool isFolder = KeyRules.IsFolderKey(key);
+            if (isFolder && hasContent) return new InvalidKeyException(key, InvalidKeyReasonEnum.FolderContent, null);
+            string path = isFolder ? key.Substring(0, key.Length - 1) : key;
+            for (int slash = path.IndexOf('/'); slash > 0; slash = path.IndexOf('/', slash + 1))
+            {
+                string folder = path.Substring(0, slash);
+                if (_Entries.ContainsKey(folder)) return new InvalidKeyException(key, InvalidKeyReasonEnum.ParentIsFile, folder);
+            }
+            if (isFolder)
+            {
+                if (_Entries.ContainsKey(path)) return new InvalidKeyException(key, InvalidKeyReasonEnum.IsFile, path);
+            }
+            else if (HasKeysUnderLocked(key + "/"))
+            {
+                return new InvalidKeyException(key, InvalidKeyReasonEnum.IsFolder, key);
+            }
+            if (_Folded != null)
+            {
+                foreach (string name in FoldedNamesOf(path))
+                {
+                    if (_Folded.TryGetValue(KeyRules.Fold(name), out MemoryFoldedName? used) && !String.Equals(used.Actual, name, StringComparison.Ordinal)
+                        && !String.Equals(used.Actual, leaving, StringComparison.Ordinal))
+                        return new NameCaseConflictException(key);
+                }
+            }
+            return null;
+        }
+
+        // Whether any key starts with the folder prefix (which ends in '/'). The view's upper bound ('0', the byte after '/') is
+        // inclusive, so the key equal to it (a sibling such as "w0/10" for "w0/1/") is in the view: only its first key decides.
+        private bool HasKeysUnderLocked(string folderPrefix)
+        {
+            if (_KeyIndex.Count == 0) return false;
+            string high = folderPrefix.Substring(0, folderPrefix.Length - 1) + "0";
+            SortedSet<string> view = _KeyIndex.GetViewBetween(folderPrefix, high);
+            string? first = view.Min;
+            return first != null && first.StartsWith(folderPrefix, StringComparison.Ordinal);
+        }
+
         internal bool AddEntryLocked(MemoryEntry entry)
         {
-            if (!_Entries.TryAdd(entry.Key, entry)) return false;
-            _KeyIndex.Add(entry.Key);
+            if (_Entries.TryGetValue(entry.Key, out MemoryEntry? replaced))
+            {
+                if (!replaced.Superseded) return false;
+                _Entries[entry.Key] = entry;
+            }
+            else
+            {
+                _Entries[entry.Key] = entry;
+                _KeyIndex.Add(entry.Key);
+                TrackFoldedLocked(entry.Key, 1);
+                if (KeyRules.IsFolderKey(entry.Key))
+                {
+                    // An implicit folder a file protocol has seen keeps its object ID when it gets a key.
+                    long folder = RemoveFolderLocked(entry.Key.Substring(0, entry.Key.Length - 1));
+                    if (folder > 0) entry.Metadata.ObjectId = folder;
+                }
+            }
             List<string>? labels = entry.Metadata.LabelsIfAny;
             Dictionary<string, string>? tags = entry.Metadata.TagsIfAny;
             if (labels != null) foreach (string label in labels) AddToIndex(_LabelIndex, label, entry);
@@ -503,16 +690,82 @@ namespace PepperX.Core.Memory
             return true;
         }
 
-        internal bool RemoveEntryLocked(MemoryEntry entry)
+        internal bool RemoveEntryLocked(MemoryEntry entry, MemoryNameEnum name)
         {
-            if (!((ICollection<KeyValuePair<string, MemoryEntry>>)_Entries).Remove(new KeyValuePair<string, MemoryEntry>(entry.Key, entry))) return false;
-            _KeyIndex.Remove(entry.Key);
+            if (!_Entries.TryGetValue(entry.Key, out MemoryEntry? held) || !ReferenceEquals(held, entry) || entry.Superseded) return false;
+            if (name == MemoryNameEnum.Replaced) entry.Superseded = true;
+            else DropNameLocked(entry, name);
             List<string>? labels = entry.Metadata.LabelsIfAny;
             Dictionary<string, string>? tags = entry.Metadata.TagsIfAny;
             if (labels != null) foreach (string label in labels) RemoveFromIndex(_LabelIndex, label, entry);
             if (tags != null) foreach (string tagKey in tags.Keys) RemoveFromIndex(_TagIndex, tagKey, entry);
             AdjustTypeCount(entry.ValueType, -1);
             return true;
+        }
+
+        /// <summary>
+        /// A write that was replacing an entry did not commit: its key leaves the index.
+        /// </summary>
+        /// <param name="key">Key.</param>
+        internal void DropSupersededLocked(string key)
+        {
+            if (_Entries.TryGetValue(key, out MemoryEntry? held) && held.Superseded) DropNameLocked(held, MemoryNameEnum.Removed);
+        }
+
+        private void DropNameLocked(MemoryEntry entry, MemoryNameEnum name)
+        {
+            _Entries.TryRemove(entry.Key, out _);
+            _KeyIndex.Remove(entry.Key);
+            TrackFoldedLocked(entry.Key, -1);
+            // A folder whose key goes while names are under it is an implicit folder again, the same object.
+            if (entry.Metadata.ObjectId > 0 && KeyRules.IsFolderKey(entry.Key) && HasKeysUnderLocked(entry.Key))
+                AddFolderLocked(entry.Key.Substring(0, entry.Key.Length - 1), entry.Metadata.ObjectId, entry.Metadata.CreatedUtc);
+            LeaveFoldersLocked(entry.Key, name == MemoryNameEnum.RemovedByFileProtocol);
+        }
+
+        private void TrackFoldedLocked(string key, int delta)
+        {
+            if (_Model.NameCase != NameCaseEnum.Insensitive) return;
+            _Folded ??= new Dictionary<string, MemoryFoldedName>(StringComparer.Ordinal);
+            string path = KeyRules.IsFolderKey(key) ? key.Substring(0, key.Length - 1) : key;
+            foreach (string name in FoldedNamesOf(path))
+            {
+                string folded = KeyRules.Fold(name);
+                if (!_Folded.TryGetValue(folded, out MemoryFoldedName? used))
+                {
+                    if (delta < 0) continue;
+                    used = new MemoryFoldedName(name);
+                    _Folded[folded] = used;
+                }
+                used.Count += delta;
+                if (used.Count <= 0) _Folded.Remove(folded);
+            }
+        }
+
+        /// <summary>
+        /// The stored spelling of a path in a case-insensitive container (F14): the longest part of it that names something, in
+        /// any case, as it was first written, and the rest as given.
+        /// </summary>
+        /// <param name="path">Path, without a trailing '/'.</param>
+        /// <returns>The path as stored.</returns>
+        internal string SpellingOf(string path)
+        {
+            lock (_Sync)
+            {
+                if (_Folded == null) return path;
+                for (int end = path.Length; end > 0; end = path.LastIndexOf('/', end - 1))
+                {
+                    if (_Folded.TryGetValue(KeyRules.Fold(path.Substring(0, end)), out MemoryFoldedName? used)) return used.Actual + path.Substring(end);
+                }
+                return path;
+            }
+        }
+
+        // The key and each of its folders: 'a/b/c' gives 'a', 'a/b', 'a/b/c'.
+        private static IEnumerable<string> FoldedNamesOf(string path)
+        {
+            for (int slash = path.IndexOf('/'); slash > 0; slash = path.IndexOf('/', slash + 1)) yield return path.Substring(0, slash);
+            yield return path;
         }
 
         internal List<MemoryEntry> SnapshotAllLocked()
@@ -566,6 +819,216 @@ namespace PepperX.Core.Memory
             List<MemoryVersion>? chain;
             if (!_Versions.TryGetValue(key, out chain) || chain.Count == 0) return null;
             return chain[chain.Count - 1];
+        }
+
+        /// <summary>
+        /// Whether any name of the container may be one of several names of an object (a hard link). A hint read without the lock:
+        /// the caller checks again with <see cref="LinkedNamesLocked"/> under it.
+        /// </summary>
+        internal bool HasLinks
+        {
+            get
+            {
+                return Volatile.Read(ref _LinkedKeyCount) > 0;
+            }
+        }
+
+        /// <summary>
+        /// The names of a linked object (FP3.12), or null when it has fewer than two. Call with the container lock held.
+        /// </summary>
+        /// <param name="objectId">Object ID.</param>
+        /// <returns>A copy of the names, or null.</returns>
+        internal List<string>? NamesOfLinkedLocked(long objectId)
+        {
+            if (!_Links.TryGetValue(objectId, out List<string>? names) || names.Count == 0) return null;
+            List<string>? live = LinkedNamesLocked(names[0]);
+            return live != null ? new List<string>(live) : null;
+        }
+
+        /// <summary>
+        /// The names of the object a key names, the key included, when the object has more than one (FP3.12); null otherwise.
+        /// Names whose entry is gone or holds another object are dropped first. Call with the container lock held.
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <returns>The names (a copy), or null.</returns>
+        internal List<string>? LinkedNamesLocked(string key)
+        {
+            if (!_LinkedKeys.TryGetValue(key, out long objectId)) return null;
+            List<string> names = _Links[objectId];
+            for (int i = names.Count - 1; i >= 0; i--)
+            {
+                if (_Entries.TryGetValue(names[i], out MemoryEntry? entry) && (!entry.Removed || entry.Superseded) && entry.Metadata.ObjectId == objectId) continue;
+                _LinkedKeys.Remove(names[i]);
+                names.RemoveAt(i);
+            }
+            if (names.Count < 2)
+            {
+                foreach (string name in names) _LinkedKeys.Remove(name);
+                _Links.Remove(objectId);
+                _LinkedKeyCount = _LinkedKeys.Count;
+                return null;
+            }
+            _LinkedKeyCount = _LinkedKeys.Count;
+            return _LinkedKeys.ContainsKey(key) ? new List<string>(names) : null;
+        }
+
+        /// <summary>
+        /// Another live name of an object. The caller holds <see cref="SyncRoot"/>.
+        /// </summary>
+        /// <param name="objectId">Object ID.</param>
+        /// <param name="key">The name to pass over.</param>
+        /// <returns>A name, or null.</returns>
+        internal string? OtherNameLocked(long objectId, string key)
+        {
+            if (!_Links.TryGetValue(objectId, out List<string>? names)) return null;
+            foreach (string name in names)
+            {
+                if (String.Equals(name, key, StringComparison.Ordinal)) continue;
+                if (_Entries.TryGetValue(name, out MemoryEntry? entry) && entry.Metadata.ObjectId == objectId) return name;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Record one more name of an object (FP3.12). Call with the container lock held, after the new name's entry is committed.
+        /// </summary>
+        /// <param name="objectId">Object ID.</param>
+        /// <param name="existing">A name the object already has.</param>
+        /// <param name="added">The new name.</param>
+        internal void AddLinkLocked(long objectId, string existing, string added)
+        {
+            if (!_Links.TryGetValue(objectId, out List<string>? names))
+            {
+                names = new List<string>();
+                _Links[objectId] = names;
+            }
+            if (!names.Contains(existing)) names.Add(existing);
+            if (!names.Contains(added)) names.Add(added);
+            _LinkedKeys[existing] = objectId;
+            _LinkedKeys[added] = objectId;
+            _LinkedKeyCount = _LinkedKeys.Count;
+        }
+
+        /// <summary>
+        /// Forget one name of a linked object (FP3.12). Call with the container lock held.
+        /// </summary>
+        /// <param name="key">Key.</param>
+        internal void RemoveLinkLocked(string key)
+        {
+            if (!_LinkedKeys.TryGetValue(key, out long objectId)) return;
+            _LinkedKeys.Remove(key);
+            if (_Links.TryGetValue(objectId, out List<string>? names))
+            {
+                names.Remove(key);
+                if (names.Count < 2)
+                {
+                    foreach (string name in names) _LinkedKeys.Remove(name);
+                    _Links.Remove(objectId);
+                }
+            }
+            _LinkedKeyCount = _LinkedKeys.Count;
+        }
+
+        /// <summary>
+        /// A linked name moved by a rename (FP3.12). Call with the container lock held.
+        /// </summary>
+        /// <param name="oldKey">Old key.</param>
+        /// <param name="newKey">New key.</param>
+        internal void RenameLinkLocked(string oldKey, string newKey)
+        {
+            if (!_LinkedKeys.TryGetValue(oldKey, out long objectId)) return;
+            _LinkedKeys.Remove(oldKey);
+            _LinkedKeys[newKey] = objectId;
+            List<string> names = _Links[objectId];
+            int at = names.IndexOf(oldKey);
+            if (at >= 0) names[at] = newKey;
+        }
+
+        /// <summary>
+        /// The linked names under a folder prefix (FP3.12). Call with the container lock held.
+        /// </summary>
+        /// <param name="folderPrefix">Folder prefix ending in '/'.</param>
+        /// <returns>Keys.</returns>
+        internal List<string> LinkedKeysUnderLocked(string folderPrefix)
+        {
+            List<string> keys = new List<string>();
+            foreach (string key in _LinkedKeys.Keys)
+            {
+                if (key.StartsWith(folderPrefix, StringComparison.Ordinal)) keys.Add(key);
+            }
+            return keys;
+        }
+
+        /// <summary>
+        /// Move a live entry to a new key in place (FP3.12, a Memory rename): it leaves the key index under its old key and joins
+        /// it under the new one, keeping its value, version, indexes, and accounting slot. Call with the container lock held and
+        /// the container's gate on the write side; the new key must be free.
+        /// </summary>
+        /// <param name="entry">Entry.</param>
+        /// <param name="newKey">New key.</param>
+        /// <returns>The change in the entry's base bytes, which the caller charges.</returns>
+        internal long RekeyEntryLocked(MemoryEntry entry, string newKey)
+        {
+            string oldKey = entry.Key;
+            ((ICollection<KeyValuePair<string, MemoryEntry>>)_Entries).Remove(new KeyValuePair<string, MemoryEntry>(oldKey, entry));
+            _KeyIndex.Remove(oldKey);
+            TrackFoldedLocked(oldKey, -1);
+            long delta = entry.Rekey(newKey);
+            _Entries[newKey] = entry;
+            _KeyIndex.Add(newKey);
+            TrackFoldedLocked(newKey, 1);
+            return delta;
+        }
+
+        /// <summary>
+        /// The keys with noncurrent versions or delete markers under a folder prefix, or the key itself (FP3.12). Call with the
+        /// container lock held.
+        /// </summary>
+        /// <param name="folderPrefix">Folder prefix ending in '/'.</param>
+        /// <returns>Keys, ascending.</returns>
+        internal List<string> VersionKeysUnderLocked(string folderPrefix)
+        {
+            List<string> keys = new List<string>();
+            if (_VersionKeys.Count == 0) return keys;
+            string high = folderPrefix.Substring(0, folderPrefix.Length - 1) + "0";
+            foreach (string key in _VersionKeys.GetViewBetween(folderPrefix, high))
+            {
+                if (key.StartsWith(folderPrefix, StringComparison.Ordinal)) keys.Add(key);
+            }
+            return keys;
+        }
+
+        /// <summary>
+        /// Take a key's chain of noncurrent versions and delete markers out of the container (FP3.12), or null when it has none.
+        /// The container's version counters are unchanged: the chain goes back under another key with
+        /// <see cref="PutVersionsLocked"/>. Call with the container lock held.
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <returns>The chain, oldest first, or null.</returns>
+        internal List<MemoryVersion>? TakeVersionsLocked(string key)
+        {
+            if (!_Versions.TryGetValue(key, out List<MemoryVersion>? chain)) return null;
+            _Versions.Remove(key);
+            _VersionKeys.Remove(key);
+            return chain;
+        }
+
+        /// <summary>
+        /// Put a chain taken by <see cref="TakeVersionsLocked"/> under a key whose versions already carry it, merged with any
+        /// chain the key has by version sequence. Call with the container lock held.
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <param name="chain">Chain, oldest first.</param>
+        internal void PutVersionsLocked(string key, List<MemoryVersion> chain)
+        {
+            if (_Versions.TryGetValue(key, out List<MemoryVersion>? existing))
+            {
+                existing.AddRange(chain);
+                existing.Sort((a, b) => a.Metadata.VersionSequence.CompareTo(b.Metadata.VersionSequence));
+                return;
+            }
+            _Versions[key] = chain;
+            _VersionKeys.Add(key);
         }
 
         internal void AdjustCounters(long objectDelta, long byteDelta)

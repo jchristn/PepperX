@@ -249,7 +249,19 @@
 
 /* ------------------------------------------------------------------ tables and forms */
 
+.table-pagination-summary > span:first-child {
+  white-space: nowrap;
+}
+
+.warden-group {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  white-space: nowrap;
+}
+
 .warden-table-search {
+  flex-wrap: wrap;
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-xs);
@@ -257,6 +269,11 @@
 
 .warden-table-search input {
   width: 220px;
+}
+
+.warden-table-search select {
+  width: auto;
+  max-width: 220px;
 }
 
 .warden-user-picker {

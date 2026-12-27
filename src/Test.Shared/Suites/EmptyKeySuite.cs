@@ -32,6 +32,12 @@ namespace Test.Shared.Suites
     /// or RediSearch need it) under the parity runner's cross-run lock, because the empty key cannot carry a run's
     /// prefix. The command interface addresses it as <c>"Key": ""</c>; the object routes refuse it with the
     /// documented message.
+    /// <para>
+    /// Since 0.7.0 every key is a file path (archive/FILE_PROTOCOLS_PLAN.md F15) and PepperX refuses the empty key on every
+    /// protocol. The Redis parity cases are listed as skipped known incompatibilities
+    /// (<see cref="RedisParityRunner.KnownIncompatibilityReason"/>), the other cases that expect the empty key to work are
+    /// retired, and T-EMK-29 and T-EMK-30, which expect the refusal, still run.
+    /// </para>
     /// </summary>
     public static class EmptyKeySuite
     {
@@ -49,6 +55,12 @@ namespace Test.Shared.Suites
         private static readonly string _BaseId = "EmptyKeys";
         private static readonly string _NoPostgres = "PostgreSQL test database unavailable";
         private static readonly TimeSpan _Wait = TimeSpan.FromSeconds(10);
+        private static readonly HashSet<string> _StillValid = new HashSet<string>(StringComparer.Ordinal) { "T-EMK-29", "T-EMK-30" };
+        private static readonly string _RetiredReason = "0.7.0 (F15): the empty key cannot be a file path and is refused; see FsNamespace";
+        private static readonly string _Incompatible = RedisParityRunner.KnownIncompatibilityReason("the empty key");
+
+        // The Redis parity cases that are not built from an empty-key RedisScript (those carry the flag themselves).
+        private static readonly HashSet<string> _DirectParity = new HashSet<string>(StringComparer.Ordinal) { "T-EMK-16", "T-EMK-20", "T-EMK-22", "T-EMK-36" };
 
         #endregion
 
@@ -61,7 +73,7 @@ namespace Test.Shared.Suites
         /// <returns>Suite descriptor.</returns>
         public static TestSuiteDescriptor Build(TestTargetEnum target)
         {
-            TestSuiteDescriptor suite = new TestSuiteDescriptor(_BaseId, "The empty key (T-EMK-01 to T-EMK-41)", Cases(target));
+            TestSuiteDescriptor suite = new TestSuiteDescriptor(_BaseId, "The empty key (T-EMK-01 to T-EMK-41)", Classify(Cases(target)));
             return TestTarget.Retarget(suite, target);
         }
 
@@ -69,7 +81,8 @@ namespace Test.Shared.Suites
         /// The empty key as a string (T-STR-51 and T-EMK-01).
         /// </summary>
         /// <param name="id">Script name.</param>
-        /// <returns>Script, flagged as an empty-key script.</returns>
+        /// <returns>Script, flagged as an empty-key script and as a known incompatibility (F15): since 0.7.0 PepperX refuses
+        /// the empty key, so a case built from it is listed as skipped, not run.</returns>
         public static RedisScript StringScript(string id)
         {
             return Emk(id, @"
@@ -99,6 +112,23 @@ EXISTS """"
         #endregion
 
         #region Private-Methods
+
+        // 0.7.0 (archive/FILE_PROTOCOLS_PLAN.md F15): a key must be a file path, so the empty key is refused on every protocol
+        // (FsNamespace.InvalidKeysRefused, FsNamespace.RespInvalidKey). Only the cases that expect the refusal still run.
+        // A case compared with Redis is a known incompatibility (the empty-key scripts carry the flag; the other parity
+        // cases are named in _DirectParity); a PepperX-only case that expects the empty key to work is retired.
+        private static List<TestCaseDescriptor> Classify(List<TestCaseDescriptor> cases)
+        {
+            List<TestCaseDescriptor> kept = new List<TestCaseDescriptor>();
+            foreach (TestCaseDescriptor c in cases)
+            {
+                if (_StillValid.Contains(c.CaseId) || String.Equals(c.SkipReason, _Incompatible, StringComparison.Ordinal)) kept.Add(c);
+                else if (_DirectParity.Contains(c.CaseId)) kept.Add(new TestCaseDescriptor(c.SuiteId, c.CaseId, c.DisplayName, _ => Task.CompletedTask, c.Tags, _Incompatible));
+                else if (c.IsSkipped) kept.Add(c);
+                else kept.Add(new TestCaseDescriptor(c.SuiteId, c.CaseId, c.DisplayName, _ => Task.CompletedTask, c.Tags, _RetiredReason));
+            }
+            return kept;
+        }
 
         private static List<TestCaseDescriptor> Cases(TestTargetEnum target)
         {
@@ -650,6 +680,7 @@ DEL """"
         {
             RedisScript script = RedisScript.Parse(id, text);
             script.EmptyKey = true;
+            script.KnownIncompatibility = _Incompatible;
             return script;
         }
 

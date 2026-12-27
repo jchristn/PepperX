@@ -6,6 +6,7 @@ namespace PepperX.Core.Scripting.Host
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Database.Interfaces;
+    using PepperX.Core.Jobs;
     using SyslogLogging;
 
     /// <summary>
@@ -37,6 +38,12 @@ namespace PepperX.Core.Scripting.Host
                 _KillTimeout = value;
             }
         }
+
+        #endregion
+
+        #region Internal-Members
+
+        internal LivenessRegistry? Liveness { get; set; } = null;
 
         #endregion
 
@@ -161,12 +168,17 @@ namespace PepperX.Core.Scripting.Host
 
         private async Task ListenAsync(CancellationToken token)
         {
+            using LivenessHandle? live = Liveness?.RegisterWaiting("scripts.listener", "Receives script loads, flushes, and kills from other controllers.");
             int backoffMs = 250;
             while (!token.IsCancellationRequested)
             {
                 try
                 {
-                    await _Events.ListenAsync(_Channel, Receive, () => backoffMs = 250, token).ConfigureAwait(false);
+                    await _Events.ListenAsync(_Channel, Receive, () =>
+                    {
+                        backoffMs = 250;
+                        live?.Tick();
+                    }, token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
@@ -174,6 +186,7 @@ namespace PepperX.Core.Scripting.Host
                 }
                 catch (Exception e)
                 {
+                    live?.Fail(e.Message);
                     _Logging?.Warn(_Header + "listener disconnected: " + e.Message + "; reconnecting");
                 }
 

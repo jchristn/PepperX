@@ -153,6 +153,9 @@ namespace PepperX.Core.Database.Postgresql
         private readonly SortedDictionary<string, long[]> _CounterDeltas = new SortedDictionary<string, long[]>(StringComparer.Ordinal);
         private readonly SortedDictionary<string, long[]> _KeptDeltas = new SortedDictionary<string, long[]>(StringComparer.Ordinal);
         private readonly Dictionary<string, Task> _Flushes = new Dictionary<string, Task>(StringComparer.Ordinal);
+        // Values some open denies an access to: those the command read, and those it changed.
+        private readonly List<Extent> _DeniedReads = new List<Extent>();
+        private readonly HashSet<string> _DeniedChanged = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> _CommandSuperseded = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> _Superseded = new HashSet<string>(StringComparer.Ordinal);
         private readonly List<ObjectEvent> _CommandEvents = new List<ObjectEvent>();
@@ -201,6 +204,11 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         #endregion
+
+        /// <summary>
+        /// The client whose own opens do not refuse the running command, or null when it does not check share modes (FP6.8).
+        /// </summary>
+        internal string? ShareClient { get; set; } = null;
 
         #region Internal-Methods-Lifecycle
 
@@ -370,7 +378,7 @@ namespace PepperX.Core.Database.Postgresql
                 if (_CommandHasSavepoint) batch.BatchCommands.Add(new NpgsqlBatchCommand(EngineQueries.Savepoint));
                 if (read)
                 {
-                    NpgsqlBatchCommand rows = new NpgsqlBatchCommand("SELECT " + PostgresqlExtentMethods.Columns + EngineQueries.ReadLiveManyWhere);
+                    NpgsqlBatchCommand rows = new NpgsqlBatchCommand(EngineQueries.ReadLiveMany);
                     AddLookup(rows.Parameters, container, keys!);
                     batch.BatchCommands.Add(rows);
                 }
@@ -526,6 +534,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <returns>Task.</returns>
         internal async Task EndCommandAsync(CancellationToken token)
         {
+            await CheckSharesAsync(token).ConfigureAwait(false);
             foreach (ChangeRecord change in _Changes)
             {
                 if (change.Deleted) continue;
@@ -1113,7 +1122,7 @@ namespace PepperX.Core.Database.Postgresql
                 }
             }
 
-            await using (NpgsqlCommand cmd = Command("SELECT " + PostgresqlExtentMethods.Columns + EngineQueries.ReadLiveWhere))
+            await using (NpgsqlCommand cmd = Command("SELECT " + PostgresqlExtentMethods.KeyedColumns + PostgresqlShareModes.Denied + EngineQueries.ReadLiveWhere))
             {
                 cmd.Parameters.AddWithValue("cid", container.Id);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
@@ -1142,7 +1151,7 @@ namespace PepperX.Core.Database.Postgresql
             if (keys.Count == 0) return rows;
             if (!TakePrefetched(container, keys, rows))
             {
-                await using (NpgsqlCommand cmd = Command("SELECT " + PostgresqlExtentMethods.Columns + EngineQueries.ReadLiveManyWhere))
+                await using (NpgsqlCommand cmd = Command(EngineQueries.ReadLiveMany))
                 {
                     AddLookup(cmd.Parameters, container, keys);
                     await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
@@ -1334,7 +1343,11 @@ namespace PepperX.Core.Database.Postgresql
             ChangedInPlace(container, extent, -purged.Count, -purged.Bytes, expiredName);
             if (PendingCount(extent) > 0) return extent;
             QueueEvent(ObjectEventTypeEnum.Modified, container, extent, expiredName);
+            // Expiry, and not the command, removes it.
+            string? client = ShareClient;
+            ShareClient = null;
             await DeleteAsync(container, extent, true, "del", token).ConfigureAwait(false);
+            ShareClient = client;
             return null;
         }
 
@@ -1351,6 +1364,7 @@ namespace PepperX.Core.Database.Postgresql
         {
             Extent? extent = await GetAsync(container, key, token).ConfigureAwait(false);
             if (extent != null && extent.ValueType != type) throw new CommandException(RedisErrors.WrongType);
+            if (extent != null) NoteRead(extent);
             return extent;
         }
 
@@ -1565,10 +1579,22 @@ namespace PepperX.Core.Database.Postgresql
         /// <returns>True when the row was active and is now tombstoned or noncurrent.</returns>
         internal async Task<bool> DeleteAsync(DataTypeContainer container, Extent extent, bool publish, string? command, bool marker, CancellationToken token)
         {
+            // FP6.8: without a marker the key gets another value at once, so the delete is a write of the file.
+            await RequireShareAsync(extent, marker ? FileShareAccessEnum.Delete : FileShareAccessEnum.Write, token).ConfigureAwait(false);
             ChangeRecord? record = Find(extent.Id);
             if (record != null) record.Deleted = true;
 
             Container info = await RequireContainerAsync(container, token).ConfigureAwait(false);
+            // One of several names of a live object (a hard link): only the name goes; the object stays under the others.
+            if (extent.ValueType == ValueTypeEnum.String && extent.Posix != null && extent.Posix.LinkCount > 1 && !(extent.ExpiresUtc.HasValue && extent.ExpiresUtc.Value <= Now)
+                && await PostgresqlExtentMethods.UnlinkLinkedNameAsync(Connection, Transaction, container.Id, extent.Key, token).ConfigureAwait(false) == true)
+            {
+                if (marker && PostgresqlVersioning.IsVersioned(info.VersioningState)) await AddDeleteMarkerAsync(container, extent.Key, token).ConfigureAwait(false);
+                Engine.Cache.Get(container.Id)?.Remove(extent.Key);
+                if (publish) QueueEvent(ObjectEventTypeEnum.Deleted, container, extent, command);
+                return true;
+            }
+
             if (PostgresqlVersioning.IsVersioned(info.VersioningState))
             {
                 // D10: the current value is kept as a noncurrent version, unless the command emptied it (an empty
@@ -1782,6 +1808,7 @@ namespace PepperX.Core.Database.Postgresql
                 ContainerName = container.Name,
                 Key = extent.Key,
                 ExtentId = extent.Id,
+                ObjectId = extent.ObjectId > 0 ? extent.ObjectId : null,
                 SizeBytes = extent.SizeBytes,
                 ValueType = extent.ValueType,
                 Command = command,
@@ -1856,6 +1883,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <returns>Bytes.</returns>
         internal async Task<byte[]> ReadStringAsync(DataTypeContainer container, Extent extent, CancellationToken token)
         {
+            NoteRead(extent);
             if (_StagedById.TryGetValue(extent.Id, out StagedObjectWrite? staged) && !staged.IsSpilled) return staged.Payload;
             if (extent.SizeBytes == 0) return Array.Empty<byte>();
 
@@ -1869,6 +1897,14 @@ namespace PepperX.Core.Database.Postgresql
             }
 
             CommandBudget.Hold(extent.SizeBytes);
+            if (extent.ContentForm != ContentFormEnum.Extent)
+            {
+                // A string a range write left inline or as a piece list (FP1, FP2.6) is read through its pieces.
+                await using (ExtentPayloadStream assembled = await Engine.Content.OpenAsync(extent, null, null, true, token).ConfigureAwait(false))
+                {
+                    return await DrainAsync(assembled, extent.SizeBytes, token).ConfigureAwait(false);
+                }
+            }
             await using (ExtentPayloadStream payload = await Engine.Storage.For(extent).OpenReadAsync(extent.StorageLocation, false, token).ConfigureAwait(false))
             {
                 return await DrainAsync(payload, extent.SizeBytes, token).ConfigureAwait(false);
@@ -1931,7 +1967,8 @@ namespace PepperX.Core.Database.Postgresql
             string? etag = null;
             if (carryFrom != null && carryFrom.ValueType == ValueTypeEnum.String)
             {
-                contentType = carryFrom.ContentType;
+                // FP3.12: content written to a symbolic link makes it an ordinary file, so the link's content type does not carry over.
+                if (!String.Equals(carryFrom.ContentType, PostgresqlSymlinkSchema.SymlinkContentType, StringComparison.Ordinal)) contentType = carryFrom.ContentType;
                 Extent carried = carryFrom;
                 if (_StagedById.TryGetValue(carryFrom.Id, out StagedObjectWrite? prior))
                 {
@@ -1945,11 +1982,7 @@ namespace PepperX.Core.Database.Postgresql
                     await LoadLabelsAndTagsAsync(carryFrom, token).ConfigureAwait(false);
                     labels = carryFrom.Labels;
                     tags = carryFrom.Tags;
-                    if (carryFrom.HasMetadataObject && !String.IsNullOrEmpty(carryFrom.StorageLocation))
-                    {
-                        ExtentHeader header = await Engine.Storage.For(carryFrom).ReadHeaderAsync(carryFrom.StorageLocation, token).ConfigureAwait(false);
-                        metadataObject = header.Object;
-                    }
+                    metadataObject = await PepperX.Core.Helpers.MetadataObjectCodec.ReadAsync(Engine.Storage.For(carryFrom), carryFrom, token).ConfigureAwait(false);
                 }
 
                 // S06: a rewrite of the same bytes under another key (RENAME, MOVE, COPY) keeps the user metadata,
@@ -2027,8 +2060,14 @@ namespace PepperX.Core.Database.Postgresql
 
             Extent extent = staged.Extent;
             extent.Version = PostgresqlExtentMethods.NextVersion(0, priorVersion);
+            // A new version of the same object keeps its mode, owner, link count, and birth time, as a write by S3 or REST does.
+            foreach (Extent p in prior2)
+            {
+                if (p.ValueType == ValueTypeEnum.String && p.ObjectId == extent.ObjectId) extent.InheritFrom(p);
+            }
             extent.VersionId = PostgresqlVersioning.NewVersionId(info.VersioningState);
             extent.EncodingHint = encodingHint;
+            extent.CommitReplaced = prior2.ConvertAll(p => p.Id);
             await PostgresqlExtentMethods.InsertExtentAsync(Connection, Transaction, extent, token).ConfigureAwait(false);
             // TombstoneKeyAsync already took the prior rows off the counters.
             AdjustCounters(container.Id, 1, extent.SizeBytes);
@@ -2185,6 +2224,51 @@ namespace PepperX.Core.Database.Postgresql
             _Prepared.Clear();
         }
 
+        /// <summary>
+        /// FP6.8: note that the command reads a value's content.
+        /// </summary>
+        /// <param name="extent">Row.</param>
+        internal void NoteRead(Extent extent)
+        {
+            if (ShareClient != null && PostgresqlShareModes.Denies(extent.ShareDenied, FileShareAccessEnum.Read)) _DeniedReads.Add(extent);
+        }
+
+        /// <summary>
+        /// FP6.8: refuse an access that another client's open of the file does not share.
+        /// </summary>
+        /// <param name="extent">Row, read by this command.</param>
+        /// <param name="access">The access.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        /// <exception cref="ShareModeConflictException">An open does not share it.</exception>
+        internal Task RequireShareAsync(Extent extent, FileShareAccessEnum access, CancellationToken token)
+        {
+            if (ShareClient == null || extent.ShareDenied == 0) return Task.CompletedTask;
+            if (access != FileShareAccessEnum.Read) _DeniedChanged.Add(extent.Id);
+            if (!PostgresqlShareModes.Denies(extent.ShareDenied, access)) return Task.CompletedTask;
+            return PostgresqlShareModes.RequireAsync(Connection, Transaction, extent.ContainerId, extent.ObjectId, extent.Key, access, ShareClient, token);
+        }
+
+        // What the command changed is a write. What it read counts only for a value that it did not change: a write that has to read
+        // first, such as APPEND, needs no more than a file client's write does.
+        private async Task CheckSharesAsync(CancellationToken token)
+        {
+            if (ShareClient == null) return;
+            foreach (ChangeRecord change in _Changes)
+            {
+                if (!change.Deleted) await RequireShareAsync(change.Extent, FileShareAccessEnum.Write, token).ConfigureAwait(false);
+            }
+            if (_DeniedReads.Count == 0) return;
+            // Forgotten first: the transaction goes on after a refused command.
+            List<Extent> reads = new List<Extent>(_DeniedReads);
+            _DeniedReads.Clear();
+            foreach (Extent read in reads)
+            {
+                if (!_DeniedChanged.Contains(read.Id)) await RequireShareAsync(read, FileShareAccessEnum.Read, token).ConfigureAwait(false);
+            }
+            _DeniedChanged.Clear();
+        }
+
         private ChangeRecord? Find(string extentId)
         {
             foreach (ChangeRecord r in _Changes)
@@ -2197,6 +2281,8 @@ namespace PepperX.Core.Database.Postgresql
         private void ClearCommand()
         {
             _Changes.Clear();
+            _DeniedReads.Clear();
+            _DeniedChanged.Clear();
             _SetPurges.Clear();
             _CounterDeltas.Clear();
             _CommandEvents.Clear();
@@ -2263,6 +2349,130 @@ namespace PepperX.Core.Database.Postgresql
                 await PostgresqlVersioning.AdjustCountersAsync(Connection, Transaction, kv.Key, kv.Value[2], kv.Value[3], kv.Value[4], token).ConfigureAwait(false);
             }
             _KeptDeltas.Clear();
+        }
+
+        /// <summary>
+        /// Whether this transaction wrote a string: its extent file may not be on disk yet, and names the key it was written under.
+        /// </summary>
+        /// <param name="extent">Row.</param>
+        /// <returns>True when it was written here.</returns>
+        internal bool IsStaged(Extent extent)
+        {
+            return _StagedById.ContainsKey(extent.Id);
+        }
+
+        /// <summary>
+        /// Move a string to another key of its container without versions (RENAME): the row, and with it the object, its content, and
+        /// its attributes, takes the key in one update, and a value at the destination goes. Of a file with several names (hard links) the
+        /// one name moves, and the others stay.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="source">Row, not written by this transaction.</param>
+        /// <param name="destinationKey">New key.</param>
+        /// <param name="destination">Live row at the new key, or null.</param>
+        /// <param name="fromCommand">Redis event name for the <c>Deleted</c> event.</param>
+        /// <param name="toCommand">Redis event name for the <c>Written</c> event.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task MoveStringAsync(DataTypeContainer container, Extent source, string destinationKey, Extent? destination, string fromCommand, string toCommand, CancellationToken token)
+        {
+            string sourceKey = source.Key;
+            long version = source.Version + 1;
+            List<string> replaced = new List<string>();
+            if (destination != null)
+            {
+                replaced.Add(destination.Id);
+                version = Math.Max(version, destination.Version + 1);
+                await DeleteAsync(container, destination, false, token).ConfigureAwait(false);
+                await ReleaseLinkNameAsync(container, destination, token).ConfigureAwait(false);
+            }
+            else
+            {
+                // A value that has expired but was not swept yet still holds the key.
+                foreach (Extent p in await SupersedeKeyAsync(container, destinationKey, token).ConfigureAwait(false))
+                {
+                    version = Math.Max(version, p.Version + 1);
+                    replaced.Add(p.Id);
+                }
+            }
+            QueueEvent(ObjectEventTypeEnum.Deleted, container, source, fromCommand);
+            if (source.Posix != null && source.Posix.LinkCount > 1 && source.ObjectId > 0)
+            {
+                // One more name, then one less: the object is never without one.
+                await using (NpgsqlCommand cmd = Command("SELECT set_config('pepperx.ns_link', 'on', true); " +
+                    "SELECT pepperx_entry_create(@cid, @key, @oid, 1::smallint, false); SELECT set_config('pepperx.ns_link', 'off', true); SELECT pepperx_fs_unlink_name(@cid, @from);"))
+                {
+                    cmd.Parameters.Add(PostgresqlKeys.Param("from", sourceKey));
+                    cmd.Parameters.AddWithValue("cid", container.Id);
+                    cmd.Parameters.Add(PostgresqlKeys.Param("key", destinationKey));
+                    cmd.Parameters.AddWithValue("oid", source.ObjectId);
+                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+                await PostgresqlExtentMethods.PruneFolderOfAsync(Connection, Transaction, container.Id, sourceKey, token).ConfigureAwait(false);
+            }
+            else await using (NpgsqlCommand cmd = Command(EngineQueries.MoveRow))
+            {
+                cmd.Parameters.AddWithValue("id", source.Id);
+                cmd.Parameters.AddWithValue("dcid", container.Id);
+                cmd.Parameters.Add(PostgresqlKeys.Param("dkey", destinationKey));
+                cmd.Parameters.AddWithValue("ver", version);
+                if (await cmd.ExecuteScalarAsync(token).ConfigureAwait(false) is long moved) source.Version = moved;
+            }
+            if (replaced.Count > 0)
+            {
+                await using (NpgsqlCommand cmd = Command("SELECT pepperx_manifest_wait(@ids::varchar[], (SELECT object_id FROM extents WHERE id = @id), false);"))
+                {
+                    cmd.Parameters.AddWithValue("ids", replaced.ToArray());
+                    cmd.Parameters.AddWithValue("id", source.Id);
+                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+            }
+            source.Key = destinationKey;
+            if (String.Equals(source.ContentType, PostgresqlSymlinkSchema.SymlinkContentType, StringComparison.Ordinal))
+            {
+                // The entry was made again as a file's; a symbolic link stays one.
+                byte[] target = await ReadStringAsync(container, source, token).ConfigureAwait(false);
+                await using (NpgsqlCommand cmd = Command("SELECT pepperx_fs_mark_symlink(@cid, @key, @target);"))
+                {
+                    cmd.Parameters.AddWithValue("cid", container.Id);
+                    cmd.Parameters.Add(PostgresqlKeys.Param("key", destinationKey));
+                    cmd.Parameters.AddWithValue("target", target);
+                    await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                }
+            }
+            DropCached(container.Id, sourceKey, destinationKey);
+            AfterCommit(() =>
+            {
+                DropCached(container.Id, sourceKey, destinationKey);
+                return Task.CompletedTask;
+            });
+            QueueEvent(ObjectEventTypeEnum.Written, container, source, toCommand);
+        }
+
+        /// <summary>
+        /// Let another object take the name of a symbolic link that this transaction deleted: the entry of a deleted object stays until
+        /// the commit, and only a link's refuses to be taken over.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="deleted">The deleted row.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task ReleaseLinkNameAsync(DataTypeContainer container, Extent deleted, CancellationToken token)
+        {
+            if (!String.Equals(deleted.ContentType, PostgresqlSymlinkSchema.SymlinkContentType, StringComparison.Ordinal)) return;
+            await using (NpgsqlCommand cmd = Command("UPDATE entries SET kind = 1, symlink_target = NULL WHERE entry_id = pepperx_entry_at(@cid, @key) AND kind = 3;"))
+            {
+                cmd.Parameters.AddWithValue("cid", container.Id);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", deleted.Key));
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        private void DropCached(string containerId, string first, string second)
+        {
+            ContainerCache? cache = Engine.Cache.Get(containerId);
+            cache?.Remove(first);
+            cache?.Remove(second);
         }
 
         /// <summary>
@@ -2367,6 +2577,7 @@ namespace PepperX.Core.Database.Postgresql
                 superseded.AddRange(outcome.ReclaimedCurrent);
                 foreach (Extent p in superseded)
                 {
+                    await RequireShareAsync(p, FileShareAccessEnum.Write, token).ConfigureAwait(false);
                     if (p.ExpiresUtc.HasValue && p.ExpiresUtc.Value <= Now) QueueEvent(ObjectEventTypeEnum.Expired, container, p, null);
                     if (outcome.Marker != null) p.Version = Math.Max(p.Version, outcome.Marker.Version);
                 }
@@ -2375,7 +2586,7 @@ namespace PepperX.Core.Database.Postgresql
             }
 
             List<Extent> prior = new List<Extent>();
-            await using (NpgsqlCommand cmd = Command(EngineQueries.TombstoneKeyReturning + PostgresqlExtentMethods.Columns + ";"))
+            await using (NpgsqlCommand cmd = Command(EngineQueries.TombstoneKeyReturning + PostgresqlExtentMethods.KeyedColumns + PostgresqlShareModes.Denied + ";"))
             {
                 cmd.Parameters.AddWithValue("cid", container.Id);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
@@ -2388,6 +2599,7 @@ namespace PepperX.Core.Database.Postgresql
             long bytes = 0;
             foreach (Extent p in prior)
             {
+                await RequireShareAsync(p, FileShareAccessEnum.Write, token).ConfigureAwait(false);
                 bytes += p.SizeBytes;
                 // A row already expired at the command clock was invisible; retiring it here is its expiry.
                 if (p.ExpiresUtc.HasValue && p.ExpiresUtc.Value <= Now) QueueEvent(ObjectEventTypeEnum.Expired, container, p, null);

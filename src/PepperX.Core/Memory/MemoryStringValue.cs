@@ -1,6 +1,7 @@
 namespace PepperX.Core.Memory
 {
     using System;
+    using System.Collections.Generic;
     using System.Security.Cryptography;
     using PepperX.Core.Enums;
 
@@ -41,7 +42,20 @@ namespace PepperX.Core.Memory
         {
             get
             {
-                return _Payload;
+                if (_Payload != null) return _Payload;
+                return _Content != null ? _Content() : null;
+            }
+        }
+
+        /// <summary>
+        /// True for a value whose bytes are the object's stored content (inline or a piece list written through the file
+        /// data path), read on each use: its checksums and ETag are the object's, not computed from the value.
+        /// </summary>
+        public bool ContentBacked
+        {
+            get
+            {
+                return _Content != null;
             }
         }
 
@@ -53,6 +67,29 @@ namespace PepperX.Core.Memory
             get
             {
                 return _Record;
+            }
+        }
+
+        /// <summary>
+        /// Payloads this value holds together with others (hard links, versions of a file with pieces in common), charged once among
+        /// them and not in <see cref="ValueBytes"/>; null when the value is charged for what it holds.
+        /// </summary>
+        internal IReadOnlyList<MemoryPayload>? SharedPayloads
+        {
+            get
+            {
+                return _SharedPayloads;
+            }
+        }
+
+        /// <summary>
+        /// The payload this value is charged for itself, or null: a stored record's is charged with the record.
+        /// </summary>
+        internal MemoryPayload? NativePayload
+        {
+            get
+            {
+                return _Record == null && _SharedPayloads == null ? _Payload : null;
             }
         }
 
@@ -105,9 +142,11 @@ namespace PepperX.Core.Memory
         private string? _Md5 = null;
 
         private readonly MemoryPayload? _Payload;
+        private readonly Func<MemoryPayload>? _Content;
         private readonly MemoryPayloadRecord? _Record;
         private readonly long _Length;
         private readonly long _ValueBytes;
+        private readonly IReadOnlyList<MemoryPayload>? _SharedPayloads = null;
 
         #endregion
 
@@ -144,6 +183,47 @@ namespace PepperX.Core.Memory
         {
             _Length = length < 0 ? 0 : length;
             _ValueBytes = MemoryAccountant.StringValueBytes(_Length);
+        }
+
+        /// <summary>
+        /// Instantiate a string whose content is in payloads it may hold together with others: inline content, or a piece list.
+        /// </summary>
+        /// <param name="length">Length in bytes, holes included.</param>
+        /// <param name="pieces">Pieces that describe the content.</param>
+        /// <param name="shared">The payloads, each once, or null for none.</param>
+        /// <param name="content">Builds the whole content for the commands that read one payload.</param>
+        internal MemoryStringValue(long length, int pieces, IReadOnlyList<MemoryPayload>? shared, Func<MemoryPayload> content)
+        {
+            _Length = length < 0 ? 0 : length;
+            _ValueBytes = MemoryAccountant.PieceBytes(pieces);
+            _SharedPayloads = shared;
+            _Content = content ?? throw new ArgumentNullException(nameof(content));
+        }
+
+        /// <summary>
+        /// A value of another name of the same object: the same payload, or the same content read when asked for.
+        /// </summary>
+        /// <returns>The value.</returns>
+        internal MemoryStringValue Shared()
+        {
+            if (_Content != null) return new MemoryStringValue(this);
+            return _Payload != null ? new MemoryStringValue(_Payload, new MemoryPayload[] { _Payload }) : new MemoryStringValue(_Length);
+        }
+
+        private MemoryStringValue(MemoryStringValue source)
+        {
+            _Length = source._Length;
+            _ValueBytes = source._ValueBytes;
+            _Content = source._Content;
+            _SharedPayloads = source._SharedPayloads;
+        }
+
+        private MemoryStringValue(MemoryPayload payload, IReadOnlyList<MemoryPayload> shared)
+        {
+            _Payload = payload;
+            _Length = payload.Length;
+            _ValueBytes = MemoryAccountant.PieceBytes(1);
+            _SharedPayloads = shared;
         }
 
         #endregion

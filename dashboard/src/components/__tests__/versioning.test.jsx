@@ -188,6 +188,10 @@ function containersClient(record) {
   return {
     enumerateContainers: vi.fn(async () => ({ items: [record], totalCount: 1 })),
     statistics: vi.fn(async () => ({ ContainerCount: 1, ObjectCount: 2, TotalBytes: 10, Containers: [] })),
+    serverSettings: vi.fn(async () => ({})),
+    listNfsExports: vi.fn(async () => ({ items: [], totalCount: 0 })),
+    listSmbShares: vi.fn(async () => ({ items: [], totalCount: 0 })),
+    listSmbAccounts: vi.fn(async () => ({ items: [], totalCount: 0 })),
     containerCache: vi.fn(async () => ({ Applicable: false })),
     containerMultipartUploads: vi.fn(async () => ({ Uploads: [] })),
     setVersioning: vi.fn(async (name, state) => ({ State: state })),
@@ -202,6 +206,7 @@ describe('container versioning section', () => {
 
     fireEvent.click(await screen.findByText('logs'));
     const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Versioning' }));
     expect(within(dialog).getAllByText('Unversioned').length).toBeGreaterThan(0);
     expect(within(dialog).getByText('Noncurrent versions').nextElementSibling).toHaveTextContent('7');
     expect(within(dialog).getByText('Delete markers').nextElementSibling).toHaveTextContent('3');
@@ -223,6 +228,7 @@ describe('container versioning section', () => {
 
     fireEvent.click(await screen.findByText('logs'));
     const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Versioning' }));
     fireEvent.change(within(dialog).getByLabelText('Delete noncurrent versions after (days)'), { target: { value: '40000' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save retention' }));
     expect(within(dialog).getByText('Enter a whole number from 1 to 36500, or leave it empty.')).toBeInTheDocument();

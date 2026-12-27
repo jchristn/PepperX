@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import base64
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Generic, TypeVar
+from urllib.parse import quote
 
 from .analytics import ANALYTICS_SETTINGS_UPDATE_FIELDS, AnalyticsSettings
-from .keys import key_from_wire
+from .keys import KeyLike, key_fields, key_from_wire
 
 T = TypeVar("T")
 
@@ -52,6 +55,33 @@ class ApiError(str, Enum):
     setting."""
     CLUSTER_UPGRADE_REQUIRED = "ClusterUpgradeRequired"
     """An older node in the cluster refuses the operation (409); upgrade every node first."""
+    INVALID_KEY = "InvalidKey"
+    """The key cannot be a file path (400); raised as :class:`~pepperx.InvalidKeyError`, whose ``key``, ``reason``, and
+    ``part`` come from the error's ``Context``."""
+    ALREADY_EXISTS = "AlreadyExists"
+    """The name already exists in its folder (409); choose another name, or rename with ``replace``."""
+    NOT_A_DIRECTORY = "NotADirectory"
+    """A path goes through a file as if it were a folder (409)."""
+    IS_A_DIRECTORY = "IsADirectory"
+    """The path is a folder where a file was expected (409)."""
+    NOT_A_FILE = "NotAFile"
+    """The path is a structured value or a link where a file was expected (409)."""
+    RENAME_CYCLE = "RenameCycle"
+    """A folder cannot move into itself or one of its descendants (409)."""
+    NAME_CASE_CONFLICT = "NameCaseConflict"
+    """A case-insensitive container already holds a name that differs only in case (409)."""
+    LOCK_CONFLICT = "LockConflict"
+    """A file client holds an overlapping byte-range lock (409); raised as :class:`~pepperx.LockConflictError`, whose
+    ``holder`` comes from the error's ``Context.Holder``."""
+    SHARE_MODE_CONFLICT = "ShareModeConflict"
+    """A file client holds the name open with a share mode that refuses the operation (409)."""
+    TOO_MANY_LINKS = "TooManyLinks"
+    """The file already has the most names it can have (409)."""
+    STALE_OBJECT = "StaleObject"
+    """The object ID no longer names anything in the container (404); resolve the path again."""
+    WRITE_BUFFER_FULL = "WriteBufferFull"
+    """The controller's write-back buffer is full (503, with ``Retry-After``); raised as
+    :class:`~pepperx.WriteBufferFullError`, whose ``retry_after`` is the header in seconds."""
 
     @staticmethod
     def parse(value: str | None) -> ApiError:
@@ -183,8 +213,9 @@ class ObjectEventType(str, Enum):
 
     The snapshot and clone events carry ``snapshot_id``, and ``reason`` holds the snapshot's name; on a clone event
     the container fields name the clone (the new container). ``SNAPSHOT_CREATED`` and ``CLONE_READY`` (and
-    ``CLONE_FAILED``) set ``size_bytes`` to the snapshot's total bytes and the bytes copied. An event type this SDK does
-    not know is kept as its string, never dropped.
+    ``CLONE_FAILED``) set ``size_bytes`` to the snapshot's total bytes and the bytes copied. ``RENAMED`` carries the old
+    key in ``previous_key`` (and ``previous_key_bytes``). An event type this SDK does not know is kept as its string,
+    never dropped.
     """
 
     WRITTEN = "Written"
@@ -200,6 +231,11 @@ class ObjectEventType(str, Enum):
     CLONE_READY = "CloneReady"
     CLONE_FAILED = "CloneFailed"
     """A clone's copy failed, leaving a partial container to delete."""
+    RENAMED = "Renamed"
+    """A name moved to another path in its container: a file, link, or structured value, or a folder with everything
+    under it. ``key`` is the new key and ``previous_key`` the old one; a folder's keys end in ``/``. One event for a
+    folder, not one for each name under it. A rename that replaced a target also publishes ``DELETED`` for the
+    target."""
 
 
 _EVENT_TYPE_VALUES = {t.value for t in ObjectEventType}
@@ -216,11 +252,20 @@ def _parse_datetime(value: str | None) -> datetime:
     """Parse an ISO-8601 timestamp from the server, tolerating a trailing Z."""
     if not value:
         return datetime.min
-    text = value.replace("Z", "+00:00")
+    text = _FRACTION.sub(_six_digits, value.replace("Z", "+00:00"), count=1)
     try:
         return datetime.fromisoformat(text)
     except ValueError:
         return datetime.min
+
+
+_FRACTION = re.compile(r"\.(\d+)")
+
+
+def _six_digits(match: re.Match[str]) -> str:
+    """Fractional seconds as exactly six digits: the server writes seven, and Python before 3.11 reads only three
+    or six."""
+    return "." + match.group(1)[:6].ljust(6, "0")
 
 
 def _parse_optional_datetime(value: str | None) -> datetime | None:
@@ -346,6 +391,139 @@ class Container:
 
 
 @dataclass
+class FileAttributes:
+    """An object's file attributes: identity, permission bits, owner, group, timestamps, change counter,
+    and Windows attributes.
+
+    Read from :attr:`ObjectMetadata.file_attributes`, which is None for a structured value and a delete
+    marker. To change them, pass one to ``update_object_metadata(..., file_attributes=...)`` with any of
+    ``mode`` (four octal digits, for example ``"0644"``), ``uid``, ``gid``, ``accessed_utc``,
+    ``modified_utc``, and ``dos_attributes`` (names: ``ReadOnly``, ``Hidden``, ``System``, ``Archive``,
+    ``Temporary``, ``Offline``, ``NotContentIndexed``). The other fields are read-only, and the server
+    refuses a request that sets one. A field left None is not sent and keeps its value. Attributes belong
+    to the object, not to one version.
+    """
+
+    object_id: int | None = None
+    kind: str | None = None
+    mode: str | None = None
+    uid: int | None = None
+    gid: int | None = None
+    link_count: int | None = None
+    accessed_utc: datetime | None = None
+    modified_utc: datetime | None = None
+    changed_utc: datetime | None = None
+    birth_utc: datetime | None = None
+    change_counter: int | None = None
+    dos_attributes: list[str] | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any] | None) -> FileAttributes | None:
+        """Build from the server's JSON representation, or return None when the block is absent."""
+        if not data:
+            return None
+        dos = data.get("DosAttributes")
+        return FileAttributes(
+            object_id=data.get("ObjectId"),
+            kind=data.get("Kind"),
+            mode=data.get("Mode"),
+            uid=data.get("Uid"),
+            gid=data.get("Gid"),
+            link_count=data.get("LinkCount"),
+            accessed_utc=_parse_optional_datetime(data.get("AccessedUtc")),
+            modified_utc=_parse_optional_datetime(data.get("ModifiedUtc")),
+            changed_utc=_parse_optional_datetime(data.get("ChangedUtc")),
+            birth_utc=_parse_optional_datetime(data.get("BirthUtc")),
+            change_counter=data.get("ChangeCounter"),
+            dos_attributes=list(dos) if dos is not None else None,
+        )
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize the fields that are set to the server's JSON shape (PascalCase)."""
+        body: dict[str, Any] = {}
+        for name, value in (
+            ("ObjectId", self.object_id),
+            ("Kind", self.kind),
+            ("Mode", self.mode),
+            ("Uid", self.uid),
+            ("Gid", self.gid),
+            ("LinkCount", self.link_count),
+            ("AccessedUtc", self.accessed_utc),
+            ("ModifiedUtc", self.modified_utc),
+            ("ChangedUtc", self.changed_utc),
+            ("BirthUtc", self.birth_utc),
+            ("ChangeCounter", self.change_counter),
+            ("DosAttributes", self.dos_attributes),
+        ):
+            if value is None:
+                continue
+            if isinstance(value, datetime):
+                value = format_expiry(value)
+            elif isinstance(value, list):
+                value = list(value)
+            body[name] = value
+        return body
+
+
+_FILE_ATTRIBUTE_WIRE_NAMES = {
+    "object_id": "ObjectId",
+    "kind": "Kind",
+    "mode": "Mode",
+    "uid": "Uid",
+    "gid": "Gid",
+    "link_count": "LinkCount",
+    "accessed_utc": "AccessedUtc",
+    "modified_utc": "ModifiedUtc",
+    "changed_utc": "ChangedUtc",
+    "birth_utc": "BirthUtc",
+    "change_counter": "ChangeCounter",
+    "dos_attributes": "DosAttributes",
+}
+
+
+def file_attributes_to_wire(value: FileAttributes | dict[str, Any]) -> dict[str, Any]:
+    """Serialize file attributes for ``PUT .../object/metadata``.
+
+    A :class:`FileAttributes` sends the fields that are set. A dict may use the wire names
+    (``Mode``, ``Uid``) or the snake_case field names (``mode``, ``uid``); a datetime value is formatted
+    as ISO 8601 UTC, and an entry whose value is None is left out.
+    """
+    if isinstance(value, FileAttributes):
+        return value.to_wire()
+    if not isinstance(value, dict):
+        raise TypeError("file_attributes must be a FileAttributes or a dict")
+    body: dict[str, Any] = {}
+    for name, item in value.items():
+        if item is None:
+            continue
+        wire_name = _FILE_ATTRIBUTE_WIRE_NAMES.get(name, name)
+        body[wire_name] = format_expiry(item) if isinstance(item, datetime) else item
+    return body
+
+
+def update_metadata_to_wire(
+    labels: list[str] | None = None,
+    tags: dict[str, str] | None = None,
+    metadata_object: Any | None = None,
+    clear_object: bool = False,
+    file_attributes: FileAttributes | dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build the body of a metadata update, shared by REST ``PUT .../object/metadata`` and the WebSocket
+    ``ObjectUpdateMetadata`` operation. None leaves a field unchanged; the version ID is addressed outside
+    the body."""
+    body: dict[str, Any] = {"ClearObject": clear_object}
+    if labels is not None:
+        body["Labels"] = labels
+    if tags is not None:
+        body["Tags"] = tags
+    if metadata_object is not None:
+        body["Object"] = metadata_object
+    if file_attributes is not None:
+        body["FileAttributes"] = file_attributes_to_wire(file_attributes)
+    return body
+
+
+@dataclass
 class ObjectMetadata:
     """Metadata for a stored object.
 
@@ -368,6 +546,9 @@ class ObjectMetadata:
     checksum, and ``part_count`` the number of parts of an S3 multipart object (None otherwise). An
     algorithm or type the SDK does not know stays its string. ``etag`` is the S3 ETag of a multipart
     object, without quotes.
+
+    ``file_attributes`` holds the object's :class:`FileAttributes` (object ID, mode, owner, group,
+    timestamps, change counter, Windows attributes); None for a structured value or a delete marker.
     """
 
     key: str | None = ""
@@ -406,6 +587,7 @@ class ObjectMetadata:
     checksum_value: str | None = None
     checksum_type: ChecksumType | str | None = None
     part_count: int | None = None
+    file_attributes: FileAttributes | None = None
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> ObjectMetadata:
@@ -448,6 +630,7 @@ class ObjectMetadata:
             checksum_value=data.get("ChecksumValue"),
             checksum_type=_parse_lenient(ChecksumType, data.get("ChecksumType")),
             part_count=data.get("PartCount"),
+            file_attributes=FileAttributes.from_wire(data.get("FileAttributes")),
         )
 
 
@@ -471,6 +654,8 @@ class ObjectWriteResult:
     deleted: bool = False
     md5: str | None = None
     version_id: str = NULL_VERSION_ID
+    file_attributes: FileAttributes | None = None
+    """The object's file attributes after the write, or None for a structured value or an older server."""
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> ObjectWriteResult:
@@ -492,6 +677,7 @@ class ObjectWriteResult:
             deleted=data.get("Deleted", False),
             md5=data.get("Md5"),
             version_id=data.get("VersionId") or NULL_VERSION_ID,
+            file_attributes=FileAttributes.from_wire(data.get("FileAttributes")),
         )
 
 
@@ -511,7 +697,9 @@ class ObjectReadResult:
     member_count: int = 0
     version_id: str | None = None
     etag: str | None = None
-    """The object's ETag, quoted, as REST sends it (the value S3 reports), or None when not reported."""
+    """The object's ETag, quoted (the value S3 reports: the MD5 of content written whole, the multipart ETag, or the
+    change-counter tag of content written in place). REST reads send it as a header; WebSocket reads of a string return it
+    in the result, and the client quotes it."""
     last_modified_utc: datetime | None = None
     """The time of the object's last write, from REST's ``Last-Modified`` (whole seconds, UTC), or None."""
     user_metadata: dict[str, str] = field(default_factory=dict)
@@ -527,6 +715,9 @@ class ObjectReadResult:
     not_modified: bool = False
     """True when a conditional read (``if_none_match`` or ``if_modified_since``) answered ``304 Not Modified``: ``data``
     is empty and only ``etag``, ``last_modified_utc``, and ``version_id`` are filled."""
+    file_attributes: FileAttributes | None = None
+    """The string's file attributes (object ID, mode, owner, group, link count, times, change counter), as a WebSocket
+    read returns them; None for a structured value and on REST reads (read them with ``read_object_metadata``)."""
 
 
 @dataclass
@@ -645,7 +836,11 @@ class ObjectEvent:
     ``event_type`` is ``MODIFIED`` when a data-type command changed a structured value in place, in
     which case ``command`` names it (for example ``hset``). An event type this SDK does not know is
     kept as its string. On a snapshot or clone event ``snapshot_id`` is the snapshot (``snp_...``; ``key`` also holds
-    it, for older clients) and ``reason`` its name; ``reason`` is ``Evicted`` for a Memory-mode eviction.
+    it, for older clients) and ``reason`` its name; ``reason`` is ``Evicted`` for a Memory-mode eviction, and
+    ``FolderKept`` when a folder that existed only through its files got a key of its own. On a
+    ``RENAMED`` event ``key`` is the new key and ``previous_key`` the old one (None, with ``previous_key_bytes`` set,
+    when the old key is not valid UTF-8); a folder's keys end in ``/``. ``object_id`` is the object's ID, which the
+    filesystem API uses and which stays the same when the object is renamed; None when it is not known.
     """
 
     event_id: str = ""
@@ -664,11 +859,15 @@ class ObjectEvent:
     version: int | None = None
     reason: str | None = None
     snapshot_id: str | None = None
+    previous_key: str | None = None
+    previous_key_bytes: bytes | None = None
+    object_id: int | None = None
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> ObjectEvent:
         """Build from the server's JSON representation."""
         key, key_bytes = key_from_wire(data)
+        previous_key, previous_key_bytes = key_from_wire(data, "PreviousKey", None)
         return ObjectEvent(
             event_id=data.get("EventId", ""),
             event_type=_parse_event_type(data.get("EventType")),
@@ -686,6 +885,9 @@ class ObjectEvent:
             version=data.get("Version"),
             reason=data.get("Reason"),
             snapshot_id=data.get("SnapshotId"),
+            previous_key=previous_key,
+            previous_key_bytes=previous_key_bytes,
+            object_id=data.get("ObjectId"),
         )
 
 
@@ -1871,6 +2073,10 @@ class ProtocolSettings:
     hostname: str = ""
     port: int = 0
     scheme: str = ""
+    #: Port clients connect to, for example a container's published port. 0 from a server that does not report it.
+    public_port: int = 0
+    #: Whether the controller started with the listener; it differs from ``enabled`` until a restart. None from a server that does not report it.
+    running: bool | None = None
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> ProtocolSettings:
@@ -1881,6 +2087,8 @@ class ProtocolSettings:
             hostname=data.get("Hostname", ""),
             port=data.get("Port", 0),
             scheme=data.get("Scheme", ""),
+            public_port=data.get("PublicPort", 0),
+            running=data.get("Running"),
         )
 
 
@@ -2151,6 +2359,276 @@ class ClusterSettings:
 
 
 @dataclass
+class NfsTlsSettings:
+    """RPC-with-TLS (RFC 9289) for NFS.
+
+    - ``pem_certificate_file``: PEM file with the server certificate and its chain, or None for no TLS
+      (``Nfs.Tls.PemCertificateFile``).
+    - ``pem_private_key_file``: PEM file with the private key, or None when the certificate file holds it
+      (``Nfs.Tls.PemPrivateKeyFile``).
+    - ``required``: Whether connections without TLS are refused (``Nfs.Tls.Required``).
+    - ``configured``: Whether a certificate is configured. Read-only.
+    """
+
+    pem_certificate_file: str | None = None
+    pem_private_key_file: str | None = None
+    required: bool = False
+    configured: bool = False
+
+    @staticmethod
+    def from_wire(data: dict[str, Any] | None) -> NfsTlsSettings:
+        """Build from the server's JSON representation."""
+        data = data or {}
+        return NfsTlsSettings(
+            pem_certificate_file=data.get("PemCertificateFile"),
+            pem_private_key_file=data.get("PemPrivateKeyFile"),
+            required=bool(data.get("Required", False)),
+            configured=bool(data.get("Configured", False)),
+        )
+
+
+@dataclass
+class ProxyProtocolSettings:
+    """PROXY protocol on a listener: which load balancers may say what a client's address is.
+
+    - ``enabled``: Whether a PROXY protocol header is accepted from the trusted proxies (``ProxyProtocol.Enabled``).
+    - ``trusted_proxies``: Addresses and CIDR ranges that may send a header (``ProxyProtocol.TrustedProxies``).
+    - ``header_timeout_ms``: Milliseconds a header may take to finish once it has started
+      (``ProxyProtocol.HeaderTimeoutMs``).
+    """
+
+    enabled: bool = False
+    trusted_proxies: list[str] = field(default_factory=list)
+    header_timeout_ms: int = 5000
+
+    @staticmethod
+    def from_wire(data: dict[str, Any] | None) -> ProxyProtocolSettings:
+        """Build from the server's JSON representation."""
+        data = data or {}
+        return ProxyProtocolSettings(
+            enabled=bool(data.get("Enabled", False)),
+            trusted_proxies=list(data.get("TrustedProxies") or []),
+            header_timeout_ms=data.get("HeaderTimeoutMs", 5000),
+        )
+
+
+@dataclass
+class FilesSettings:
+    """The ``Files`` block of the settings response: how file content, folders, and locks are kept.
+
+    - ``piece_bytes``: Size of the pieces that content is cut into, for containers created without their own (``Files.PieceBytes``).
+    - ``inline_max_bytes``: Largest file content kept in the database row, in bytes (``Files.InlineMaxBytes``).
+    - ``manifest_checkpoint_every``: Changes of an object between full manifest records (``Files.ManifestCheckpointEvery``).
+    - ``default_file_mode``: Permission bits of a file written without any, as a decimal number: 420 is octal 0644 (``Files.DefaultFileMode``).
+    - ``default_directory_mode``: Permission bits of a folder created without any, as a decimal number: 493 is octal 0755 (``Files.DefaultDirectoryMode``).
+    - ``default_uid``: Owner of an object written without one (``Files.DefaultUid``).
+    - ``default_gid``: Group of an object written without one (``Files.DefaultGid``).
+    - ``feature_check_interval_seconds``: Seconds between checks whether every controller supports partial content (``Files.FeatureCheckIntervalSeconds``).
+    - ``entry_cache_entries``: Resolved paths each controller keeps (``Files.EntryCacheEntries``).
+    - ``write_back_max_bytes``: Bytes of not yet stable writes a controller keeps in memory (``Files.WriteBackMaxBytes``).
+    - ``write_back_max_age_ms``: Milliseconds such a write waits at most before it is stored (``Files.WriteBackMaxAgeMs``).
+    - ``compaction_max_bytes_per_second``: Bytes per second that compaction of small pieces may rewrite. 0 when it is off (``Files.CompactionMaxBytesPerSecond``).
+    - ``lock_lease_seconds``: Seconds a lock of a controller that stopped is kept (``Files.LockLeaseSeconds``).
+    - ``rename_batch_keys``: Keys that one step of a folder rename moves (``Files.RenameBatchKeys``).
+    - ``rename_workers``: Folder renames a controller works on at once (``Files.RenameWorkers``).
+    - ``deferred_delete_interval_seconds``: Seconds between passes that remove the content of deleted files (``Files.DeferredDeleteIntervalSeconds``).
+    - ``deferred_delete_batch_size``: Files that one such pass takes (``Files.DeferredDeleteBatchSize``).
+    - ``deferred_delete_workers``: Workers that remove such content (``Files.DeferredDeleteWorkers``).
+    - ``max_symlink_depth``: Links one path may pass through (``Files.MaxSymlinkDepth``).
+    - ``max_link_count``: Most names a file can have (``Files.MaxLinkCount``).
+    - ``enforce_mode_bits``: Whether POSIX mode bits are checked for file protocol requests (``Files.EnforceModeBits``).
+    """
+
+    piece_bytes: int = 4194304
+    inline_max_bytes: int = 4096
+    manifest_checkpoint_every: int = 64
+    default_file_mode: int = 420
+    default_directory_mode: int = 493
+    default_uid: int = 0
+    default_gid: int = 0
+    feature_check_interval_seconds: int = 30
+    entry_cache_entries: int = 100000
+    write_back_max_bytes: int = 268435456
+    write_back_max_age_ms: int = 5000
+    compaction_max_bytes_per_second: int = 67108864
+    lock_lease_seconds: int = 90
+    rename_batch_keys: int = 1000
+    rename_workers: int = 2
+    deferred_delete_interval_seconds: int = 10
+    deferred_delete_batch_size: int = 100
+    deferred_delete_workers: int = 1
+    max_symlink_depth: int = 40
+    max_link_count: int = 65000
+    enforce_mode_bits: bool = True
+
+    @staticmethod
+    def from_wire(data: dict[str, Any] | None) -> FilesSettings:
+        """Build from the server's JSON representation."""
+        data = data or {}
+        return FilesSettings(
+            piece_bytes=data.get("PieceBytes", 4194304),
+            inline_max_bytes=data.get("InlineMaxBytes", 4096),
+            manifest_checkpoint_every=data.get("ManifestCheckpointEvery", 64),
+            default_file_mode=data.get("DefaultFileMode", 420),
+            default_directory_mode=data.get("DefaultDirectoryMode", 493),
+            default_uid=data.get("DefaultUid", 0),
+            default_gid=data.get("DefaultGid", 0),
+            feature_check_interval_seconds=data.get("FeatureCheckIntervalSeconds", 30),
+            entry_cache_entries=data.get("EntryCacheEntries", 100000),
+            write_back_max_bytes=data.get("WriteBackMaxBytes", 268435456),
+            write_back_max_age_ms=data.get("WriteBackMaxAgeMs", 5000),
+            compaction_max_bytes_per_second=data.get("CompactionMaxBytesPerSecond", 67108864),
+            lock_lease_seconds=data.get("LockLeaseSeconds", 90),
+            rename_batch_keys=data.get("RenameBatchKeys", 1000),
+            rename_workers=data.get("RenameWorkers", 2),
+            deferred_delete_interval_seconds=data.get("DeferredDeleteIntervalSeconds", 10),
+            deferred_delete_batch_size=data.get("DeferredDeleteBatchSize", 100),
+            deferred_delete_workers=data.get("DeferredDeleteWorkers", 1),
+            max_symlink_depth=data.get("MaxSymlinkDepth", 40),
+            max_link_count=data.get("MaxLinkCount", 65000),
+            enforce_mode_bits=bool(data.get("EnforceModeBits", True)),
+        )
+
+
+@dataclass
+class NfsSettings:
+    """The ``Nfs`` block of the settings response, without the file handle secret, which the server never shows.
+
+    - ``enabled``: Whether the NFS listeners run (``Nfs.Enabled``).
+    - ``hostname``: Address the listeners bind, ``*`` for every IPv4 address (``Nfs.Hostname``).
+    - ``port``: The port of NFSv3 and every NFSv4 minor version (``Nfs.Port``).
+    - ``mount_port``: The MOUNT port, for NFSv3 clients (``Nfs.MountPort``).
+    - ``lock_manager_port``: The NLM (lock manager) port, for NFSv3 clients (``Nfs.LockManagerPort``).
+    - ``rpc_bind_port``: The rpcbind (portmapper) port, for NFSv3 clients. 0 when it is off (``Nfs.RpcBindPort``).
+    - ``nsm_port``: The status monitor (NSM) port, where an NFSv3 client that restarted says so. 0 picks a free port
+      (``Nfs.NsmPort``).
+    - ``enable_nsm_udp``: Whether that is heard over UDP too. Such a message can be forged, and releases the client's locks
+      (``Nfs.EnableNsmUdp``).
+    - ``server_hostnames``: Names and addresses clients mount by; NFSv3 clients are told that these restarted
+      (``Nfs.ServerHostnames``).
+    - ``enable_v3``: Whether NFSv3 is served, with MOUNT and NLM (``Nfs.EnableV3``).
+    - ``enable_v40``: Whether NFSv4.0 is served (``Nfs.EnableV40``).
+    - ``enable_v41``: Whether NFSv4.1 is served (``Nfs.EnableV41``).
+    - ``enable_v42``: Whether NFSv4.2 is served (``Nfs.EnableV42``).
+    - ``tls``: RPC-with-TLS (``Nfs.Tls``).
+    - ``grace_period_seconds``: Seconds clients have to reclaim their locks after a controller fails
+      (``Nfs.GracePeriodSeconds``).
+    - ``snapshot_directory``: Whether every folder has a hidden ``.snapshot`` with the container's snapshots
+      (``Nfs.SnapshotDirectory``).
+    - ``max_connections``: Most connections at once (``Nfs.MaxConnections``).
+    - ``max_io_bytes``: Largest read and write offered to clients, in bytes (``Nfs.MaxIoBytes``).
+    - ``proxy_protocol``: PROXY protocol from a load balancer (``Nfs.ProxyProtocol``).
+    """
+
+    enabled: bool = False
+    hostname: str = "*"
+    port: int = 2049
+    mount_port: int = 20048
+    lock_manager_port: int = 32803
+    rpc_bind_port: int = 111
+    nsm_port: int = 0
+    enable_nsm_udp: bool = False
+    server_hostnames: list[str] = field(default_factory=list)
+    enable_v3: bool = True
+    enable_v40: bool = True
+    enable_v41: bool = True
+    enable_v42: bool = True
+    tls: NfsTlsSettings = field(default_factory=NfsTlsSettings)
+    grace_period_seconds: int = 90
+    snapshot_directory: bool = True
+    max_connections: int = 1024
+    max_io_bytes: int = 1048576
+    proxy_protocol: ProxyProtocolSettings = field(default_factory=ProxyProtocolSettings)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any] | None) -> NfsSettings:
+        """Build from the server's JSON representation."""
+        data = data or {}
+        return NfsSettings(
+            enabled=bool(data.get("Enabled", False)),
+            hostname=data.get("Hostname", "*"),
+            port=data.get("Port", 2049),
+            mount_port=data.get("MountPort", 20048),
+            lock_manager_port=data.get("LockManagerPort", 32803),
+            rpc_bind_port=data.get("RpcBindPort", 111),
+            nsm_port=data.get("NsmPort", 0),
+            enable_nsm_udp=bool(data.get("EnableNsmUdp", False)),
+            server_hostnames=list(data.get("ServerHostnames") or []),
+            enable_v3=bool(data.get("EnableV3", True)),
+            enable_v40=bool(data.get("EnableV40", True)),
+            enable_v41=bool(data.get("EnableV41", True)),
+            enable_v42=bool(data.get("EnableV42", True)),
+            tls=NfsTlsSettings.from_wire(data.get("Tls")),
+            grace_period_seconds=data.get("GracePeriodSeconds", 90),
+            snapshot_directory=bool(data.get("SnapshotDirectory", True)),
+            max_connections=data.get("MaxConnections", 1024),
+            max_io_bytes=data.get("MaxIoBytes", 1048576),
+            proxy_protocol=ProxyProtocolSettings.from_wire(data.get("ProxyProtocol")),
+        )
+
+
+@dataclass
+class SmbSettings:
+    """The ``Smb`` block of the settings response, without the account key.
+
+    - ``enabled``: Whether the SMB listener runs (``Smb.Enabled``). Changes at the next start.
+    - ``hostname``: Address the listener binds (``Smb.Hostname``), ``*`` for every address.
+    - ``port``: TCP port (``Smb.Port``).
+    - ``min_dialect``, ``max_dialect``: Lowest dialect accepted and highest offered: 2.0.2, 2.1, 3.0, 3.0.2, or 3.1.1.
+    - ``server_name``: NetBIOS name as set (``Smb.ServerName``), or None for the host name.
+    - ``effective_server_name``: The NetBIOS name the server uses.
+    - ``allow_guest``: Whether guest sessions are accepted (``Smb.AllowGuest``).
+    - ``previous_versions``: Whether snapshots are offered as previous versions (``Smb.PreviousVersions``).
+    - ``guest_uid``, ``guest_gid``: POSIX IDs of guests.
+    - ``min_account_password_length``: Shortest password an account may have.
+    - ``max_connections``: Most connections at once.
+    - ``max_credits``: Most credits, and so requests waiting at once, of one connection.
+    - ``account_key_set``: Whether ``Smb.AccountKey`` is set. The key itself is never shown.
+    - ``accounts``: Names of the accounts defined in ``Smb.Accounts``.
+    """
+
+    enabled: bool = False
+    hostname: str = "*"
+    port: int = 445
+    min_dialect: str = ""
+    max_dialect: str = ""
+    server_name: str | None = None
+    effective_server_name: str = ""
+    allow_guest: bool = False
+    previous_versions: bool = True
+    guest_uid: int = 65534
+    guest_gid: int = 65534
+    min_account_password_length: int = 12
+    max_connections: int = 1024
+    max_credits: int = 8192
+    account_key_set: bool = False
+    accounts: list[str] = field(default_factory=list)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any] | None) -> SmbSettings:
+        """Build from the server's JSON representation."""
+        data = data or {}
+        return SmbSettings(
+            enabled=bool(data.get("Enabled", False)),
+            hostname=data.get("Hostname", "*"),
+            port=data.get("Port", 445),
+            min_dialect=data.get("MinDialect", ""),
+            max_dialect=data.get("MaxDialect", ""),
+            server_name=data.get("ServerName"),
+            effective_server_name=data.get("EffectiveServerName", ""),
+            allow_guest=bool(data.get("AllowGuest", False)),
+            previous_versions=bool(data.get("PreviousVersions", True)),
+            guest_uid=data.get("GuestUid", 65534),
+            guest_gid=data.get("GuestGid", 65534),
+            min_account_password_length=data.get("MinAccountPasswordLength", 12),
+            max_connections=data.get("MaxConnections", 1024),
+            max_credits=data.get("MaxCredits", 8192),
+            account_key_set=bool(data.get("AccountKeySet", False)),
+            accounts=list(data.get("Accounts") or []),
+        )
+
+
+@dataclass
 class ServerSettings:
     """Node settings from ``GET`` and ``PUT /v1.0/admin/settings``.
 
@@ -2186,6 +2664,9 @@ class ServerSettings:
     scripting: ScriptingSettings = field(default_factory=ScriptingSettings)
     distributed: DistributedStorageSettings = field(default_factory=DistributedStorageSettings)
     analytics: AnalyticsSettings = field(default_factory=AnalyticsSettings)
+    smb: SmbSettings = field(default_factory=SmbSettings)
+    nfs: NfsSettings = field(default_factory=NfsSettings)
+    files: FilesSettings = field(default_factory=FilesSettings)
     applied_live: list[str] = field(default_factory=list)
     restart_required: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -2219,6 +2700,9 @@ class ServerSettings:
             scripting=ScriptingSettings.from_wire(data.get("Scripting") or {}),
             distributed=DistributedStorageSettings.from_wire(data.get("Distributed") or {}),
             analytics=AnalyticsSettings.from_wire(data.get("Analytics")),
+            smb=SmbSettings.from_wire(data.get("Smb")),
+            nfs=NfsSettings.from_wire(data.get("Nfs")),
+            files=FilesSettings.from_wire(data.get("Files")),
             applied_live=list(data.get("AppliedLive") or []),
             restart_required=list(data.get("RestartRequired") or []),
             warnings=list(data.get("Warnings") or []),
@@ -2284,6 +2768,62 @@ _SETTINGS_UPDATE_FIELDS = {
     "distributed_scrub_interval_hours": "DistributedScrubIntervalHours",
     "distributed_scrub_bytes_per_second": "DistributedScrubBytesPerSecond",
     **ANALYTICS_SETTINGS_UPDATE_FIELDS,
+    "smb_enabled": "SmbEnabled",
+    "smb_port": "SmbPort",
+    "smb_min_dialect": "SmbMinDialect",
+    "smb_max_dialect": "SmbMaxDialect",
+    "smb_server_name": "SmbServerName",
+    "smb_allow_guest": "SmbAllowGuest",
+    "smb_previous_versions": "SmbPreviousVersions",
+    "smb_guest_uid": "SmbGuestUid",
+    "smb_guest_gid": "SmbGuestGid",
+    "smb_min_account_password_length": "SmbMinAccountPasswordLength",
+    "smb_max_connections": "SmbMaxConnections",
+    "smb_max_credits": "SmbMaxCredits",
+    "files_enforce_mode_bits": "FilesEnforceModeBits",
+    "files_max_link_count": "FilesMaxLinkCount",
+    "files_max_symlink_depth": "FilesMaxSymlinkDepth",
+    "files_piece_bytes": "FilesPieceBytes",
+    "files_inline_max_bytes": "FilesInlineMaxBytes",
+    "files_manifest_checkpoint_every": "FilesManifestCheckpointEvery",
+    "files_default_file_mode": "FilesDefaultFileMode",
+    "files_default_directory_mode": "FilesDefaultDirectoryMode",
+    "files_default_uid": "FilesDefaultUid",
+    "files_default_gid": "FilesDefaultGid",
+    "files_feature_check_interval_seconds": "FilesFeatureCheckIntervalSeconds",
+    "files_entry_cache_entries": "FilesEntryCacheEntries",
+    "files_write_back_max_bytes": "FilesWriteBackMaxBytes",
+    "files_write_back_max_age_ms": "FilesWriteBackMaxAgeMs",
+    "files_compaction_max_bytes_per_second": "FilesCompactionMaxBytesPerSecond",
+    "files_lock_lease_seconds": "FilesLockLeaseSeconds",
+    "files_rename_batch_keys": "FilesRenameBatchKeys",
+    "files_rename_workers": "FilesRenameWorkers",
+    "files_deferred_delete_interval_seconds": "FilesDeferredDeleteIntervalSeconds",
+    "files_deferred_delete_batch_size": "FilesDeferredDeleteBatchSize",
+    "files_deferred_delete_workers": "FilesDeferredDeleteWorkers",
+    "nfs_enabled": "NfsEnabled",
+    "nfs_hostname": "NfsHostname",
+    "nfs_port": "NfsPort",
+    "nfs_mount_port": "NfsMountPort",
+    "nfs_lock_manager_port": "NfsLockManagerPort",
+    "nfs_rpc_bind_port": "NfsRpcBindPort",
+    "nfs_nsm_port": "NfsNsmPort",
+    "nfs_enable_nsm_udp": "NfsEnableNsmUdp",
+    "nfs_server_hostnames": "NfsServerHostnames",
+    "nfs_enable_v3": "NfsEnableV3",
+    "nfs_enable_v40": "NfsEnableV40",
+    "nfs_enable_v41": "NfsEnableV41",
+    "nfs_enable_v42": "NfsEnableV42",
+    "nfs_tls_pem_certificate_file": "NfsTlsPemCertificateFile",
+    "nfs_tls_pem_private_key_file": "NfsTlsPemPrivateKeyFile",
+    "nfs_tls_required": "NfsTlsRequired",
+    "nfs_grace_period_seconds": "NfsGracePeriodSeconds",
+    "nfs_snapshot_directory": "NfsSnapshotDirectory",
+    "nfs_proxy_protocol_enabled": "NfsProxyProtocolEnabled",
+    "nfs_trusted_proxies": "NfsTrustedProxies",
+    "nfs_proxy_protocol_header_timeout_ms": "NfsProxyProtocolHeaderTimeoutMs",
+    "nfs_max_connections": "NfsMaxConnections",
+    "nfs_max_io_bytes": "NfsMaxIoBytes",
 }
 
 
@@ -2371,6 +2911,71 @@ class SettingsUpdateRequest:
     analytics_key_sample_rate: int | None = None
     analytics_top_keys_per_container: int | None = None
     analytics_capture_clients: bool | None = None
+    # SMB (FP8): the flat Smb* fields of the settings API. smb_enabled, smb_port, the dialects, smb_server_name (an
+    # empty string clears it), and smb_max_connections apply at the next start; the guest fields,
+    # smb_max_credits, and smb_min_account_password_length apply at once.
+    smb_enabled: bool | None = None
+    smb_port: int | None = None
+    smb_min_dialect: str | None = None
+    smb_max_dialect: str | None = None
+    smb_server_name: str | None = None
+    smb_allow_guest: bool | None = None
+    smb_previous_versions: bool | None = None
+    smb_guest_uid: int | None = None
+    smb_guest_gid: int | None = None
+    smb_min_account_password_length: int | None = None
+    smb_max_connections: int | None = None
+    smb_max_credits: int | None = None
+    # Files (FP6.7): most names a file can have, and links one path may pass through. Both apply at once.
+    files_enforce_mode_bits: bool | None = None
+    files_max_link_count: int | None = None
+    files_max_symlink_depth: int | None = None
+    # The rest of the Files block. The rename and deferred delete workers change at the next start, the others at once.
+    # The two modes are decimal numbers: octal 0644 is 420, or 0o644.
+    files_piece_bytes: int | None = None
+    files_inline_max_bytes: int | None = None
+    files_manifest_checkpoint_every: int | None = None
+    files_default_file_mode: int | None = None
+    files_default_directory_mode: int | None = None
+    files_default_uid: int | None = None
+    files_default_gid: int | None = None
+    files_feature_check_interval_seconds: int | None = None
+    files_entry_cache_entries: int | None = None
+    files_write_back_max_bytes: int | None = None
+    files_write_back_max_age_ms: int | None = None
+    files_compaction_max_bytes_per_second: int | None = None
+    files_lock_lease_seconds: int | None = None
+    files_rename_batch_keys: int | None = None
+    files_rename_workers: int | None = None
+    files_deferred_delete_interval_seconds: int | None = None
+    files_deferred_delete_batch_size: int | None = None
+    files_deferred_delete_workers: int | None = None
+    # NFS (FP7): the flat Nfs* fields of the settings API. nfs_grace_period_seconds, nfs_snapshot_directory, and
+    # nfs_server_hostnames apply at once, the rest at the next start. An empty string clears a TLS file; nfs_rpc_bind_port 0 turns
+    # rpcbind off, and nfs_nsm_port 0 picks a free port.
+    nfs_enabled: bool | None = None
+    nfs_hostname: str | None = None
+    nfs_port: int | None = None
+    nfs_mount_port: int | None = None
+    nfs_lock_manager_port: int | None = None
+    nfs_rpc_bind_port: int | None = None
+    nfs_nsm_port: int | None = None
+    nfs_enable_nsm_udp: bool | None = None
+    nfs_server_hostnames: list[str] | None = None
+    nfs_enable_v3: bool | None = None
+    nfs_enable_v40: bool | None = None
+    nfs_enable_v41: bool | None = None
+    nfs_enable_v42: bool | None = None
+    nfs_tls_pem_certificate_file: str | None = None
+    nfs_tls_pem_private_key_file: str | None = None
+    nfs_tls_required: bool | None = None
+    nfs_grace_period_seconds: int | None = None
+    nfs_snapshot_directory: bool | None = None
+    nfs_proxy_protocol_enabled: bool | None = None
+    nfs_trusted_proxies: list[str] | None = None
+    nfs_proxy_protocol_header_timeout_ms: int | None = None
+    nfs_max_connections: int | None = None
+    nfs_max_io_bytes: int | None = None
 
     def to_wire(self) -> dict[str, Any]:
         """Serialize the set fields to the server's JSON representation."""
@@ -3632,6 +4237,367 @@ class StorageJob:
         )
 
 
+class JobState(str, Enum):
+    """State of a job of any kind."""
+
+    # It waits for a controller (or for its next attempt).
+    QUEUED = "Queued"
+    # A controller holds its lease and works on it.
+    RUNNING = "Running"
+    # It is done.
+    COMPLETED = "Completed"
+    # It gave up after its attempts and waits for a retry or a cancel. A failed job is still open.
+    FAILED = "Failed"
+    # An operator stopped it.
+    CANCELLED = "Cancelled"
+
+
+class LivenessState(str, Enum):
+    """Health of a liveness loop."""
+
+    # It ticked within its expected interval and its last tick did not fail.
+    HEALTHY = "Healthy"
+    # Its last tick failed, or it has not ticked for more than two expected intervals (but less than three).
+    DEGRADED = "Degraded"
+    # It has not ticked for three expected intervals or more.
+    STALLED = "Stalled"
+    # It was stopped (its service was disposed).
+    STOPPED = "Stopped"
+
+
+@dataclass
+class Job:
+    """A unit of background work that outlives the request that started it: a folder rename, a deferred delete, an
+    expiry sweep, or a data protection job of the storage layer (repair, drain, reprotect, rebalance, orphan purge).
+
+    - ``id``: Identifier, prefix job_.
+    - ``kind``: The kind, one of the registry's: for example ``Backup``, ``Clone``, ``ContainerDelete``,
+      ``Repair``, ``Drain``, ``Reprotect``, ``Rebalance``, or ``OrphanPurge``.
+    - ``state``: State.
+    - ``priority``: Work with a lower number goes first.
+    - ``parent_job_id``: The job that this one is a part of.
+    - ``schedule_id``: The schedule whose run this is (prefix jsc_), if any.
+    - ``purpose_key``: What the job is for, unique among the open jobs of its kind.
+    - ``tenant_id``: The tenant the job belongs to, when it is tenant-scoped.
+    - ``container_id``: The container the job is about, if any.
+    - ``container_name``: The name of the container, when it still exists.
+    - ``object_id``: The object the job is about, if any.
+    - ``node_id``: The node the job is about, if any (for a storage job, the storage node).
+    - ``payload``: The parameters and results of the kind, as the server sent them (PascalCase JSON).
+    - ``cursor``: Where the job resumes, opaque to everyone but the handler of its kind.
+    - ``unit``: What the units of progress count (for example ``keys``, ``objects``, ``extents``).
+    - ``units_done``: Units done.
+    - ``units_total``: Units in all, or 0 when the kind does not know in advance.
+    - ``bytes_done``: Bytes done.
+    - ``bytes_total``: Bytes in all, or 0 when the kind does not count bytes or does not know in advance.
+    - ``progress``: Fraction done, 0 to 1, from units (or bytes) done and in all; 0 when the total is not known.
+    - ``owner_node_id``: The controller that holds the lease of the job.
+    - ``lease_expires_utc``: When the lease of the owner lapses unless it renews it.
+    - ``lease_epoch``: Incremented on every claim of the job.
+    - ``attempts``: Failed attempts since the job was created or last retried.
+    - ``next_attempt_utc``: When the job may run next.
+    - ``error``: The last failure.
+    - ``error_code``: The code of the last failure.
+    - ``cancel_requested``: A cancel was asked for while the job ran; it stops after the batch in hand.
+    - ``cancellable``: Whether an operator may cancel the job now: its kind can be cancelled and it is not Completed
+      or Cancelled.
+    - ``created_utc``: Created.
+    - ``started_utc``: First claimed.
+    - ``last_update_utc``: Last changed.
+    - ``completed_utc``: Completed or cancelled.
+    """
+
+    id: str = ""
+    kind: str = ""
+    state: JobState = JobState.QUEUED
+    priority: int = 0
+    parent_job_id: str | None = None
+    schedule_id: str | None = None
+    purpose_key: str | None = None
+    tenant_id: str | None = None
+    container_id: str | None = None
+    container_name: str | None = None
+    object_id: int | None = None
+    node_id: str | None = None
+    payload: dict[str, Any] | None = None
+    cursor: str | None = None
+    unit: str | None = None
+    units_done: int = 0
+    units_total: int = 0
+    bytes_done: int = 0
+    bytes_total: int = 0
+    progress: float = 0.0
+    owner_node_id: str | None = None
+    lease_expires_utc: datetime | None = None
+    lease_epoch: int = 0
+    attempts: int = 0
+    next_attempt_utc: datetime = field(default_factory=lambda: datetime.min)
+    error: str | None = None
+    error_code: str | None = None
+    cancel_requested: bool = False
+    cancellable: bool = False
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    started_utc: datetime | None = None
+    last_update_utc: datetime = field(default_factory=lambda: datetime.min)
+    completed_utc: datetime | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> Job:
+        """Build from the server's JSON representation."""
+        return Job(
+            id=data.get("Id", ""),
+            kind=data.get("Kind", ""),
+            state=_parse_lenient(JobState, data.get("State")) or JobState.QUEUED,
+            priority=data.get("Priority", 0),
+            parent_job_id=data.get("ParentJobId"),
+            schedule_id=data.get("ScheduleId"),
+            purpose_key=data.get("PurposeKey"),
+            tenant_id=data.get("TenantId"),
+            container_id=data.get("ContainerId"),
+            container_name=data.get("ContainerName"),
+            object_id=data.get("ObjectId"),
+            node_id=data.get("NodeId"),
+            payload=data.get("Payload"),
+            cursor=data.get("Cursor"),
+            unit=data.get("Unit"),
+            units_done=data.get("UnitsDone", 0),
+            units_total=data.get("UnitsTotal", 0),
+            bytes_done=data.get("BytesDone", 0),
+            bytes_total=data.get("BytesTotal", 0),
+            progress=data.get("Progress", 0.0),
+            owner_node_id=data.get("OwnerNodeId"),
+            lease_expires_utc=_parse_optional_datetime(data.get("LeaseExpiresUtc")),
+            lease_epoch=data.get("LeaseEpoch", 0),
+            attempts=data.get("Attempts", 0),
+            next_attempt_utc=_parse_datetime(data.get("NextAttemptUtc")),
+            error=data.get("Error"),
+            error_code=data.get("ErrorCode"),
+            cancel_requested=data.get("CancelRequested", False),
+            cancellable=data.get("Cancellable", False),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            started_utc=_parse_optional_datetime(data.get("StartedUtc")),
+            last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
+            completed_utc=_parse_optional_datetime(data.get("CompletedUtc")),
+        )
+
+
+@dataclass
+class JobKindSummary:
+    """The open jobs of one kind across the cluster, and the rate of the controller that answered.
+
+    - ``kind``: Kind.
+    - ``queued``: Jobs waiting for a controller.
+    - ``running``: Jobs a controller works on.
+    - ``failed``: Jobs that gave up and wait for a retry.
+    - ``lag_seconds``: Age of the oldest open job (queued, running, or failed), in seconds; 0 when there is none.
+    - ``units_per_second``: Units of progress per second the controller's workers made recently (a moving average).
+    """
+
+    kind: str = ""
+    queued: int = 0
+    running: int = 0
+    failed: int = 0
+    lag_seconds: float = 0.0
+    units_per_second: float = 0.0
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> JobKindSummary:
+        """Build from the server's JSON representation."""
+        return JobKindSummary(
+            kind=data.get("Kind", ""),
+            queued=data.get("Queued", 0),
+            running=data.get("Running", 0),
+            failed=data.get("Failed", 0),
+            lag_seconds=data.get("LagSeconds", 0.0),
+            units_per_second=data.get("UnitsPerSecond", 0.0),
+        )
+
+
+@dataclass
+class JobSummary:
+    """The open jobs of the cluster at a glance, by kind.
+
+    - ``pending``: Open jobs of every kind: queued, running, and failed.
+    - ``failed``: Jobs of every kind that gave up and wait for a retry.
+    - ``lag_seconds``: Age of the oldest open job of any kind, in seconds.
+    - ``kinds``: Each kind with open jobs or a registered handler, in kind order.
+    - ``timestamp_utc``: When the summary was read.
+    """
+
+    pending: int = 0
+    failed: int = 0
+    lag_seconds: float = 0.0
+    kinds: list[JobKindSummary] = field(default_factory=list)
+    timestamp_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> JobSummary:
+        """Build from the server's JSON representation."""
+        return JobSummary(
+            pending=data.get("Pending", 0),
+            failed=data.get("Failed", 0),
+            lag_seconds=data.get("LagSeconds", 0.0),
+            kinds=[JobKindSummary.from_wire(item) for item in data.get("Kinds") or []],
+            timestamp_utc=_parse_datetime(data.get("TimestampUtc")),
+        )
+
+
+@dataclass
+class JobKindInfo:
+    """One entry of the job kind registry.
+
+    - ``kind``: Kind.
+    - ``description``: What jobs of the kind do.
+    - ``unit``: What the units of progress of the kind count.
+    - ``cancellable``: Whether an operator may cancel a job of the kind.
+    - ``retryable``: Whether a failed job of the kind may be retried.
+    - ``concurrency``: How many jobs of the kind the controller that answered runs at once (0: none there).
+    - ``storage``: Whether the kind is a data protection job of the storage layer, which also has routes under
+      ``/v1.0/admin/storage/jobs``.
+    """
+
+    kind: str = ""
+    description: str = ""
+    unit: str = ""
+    cancellable: bool = False
+    retryable: bool = True
+    concurrency: int = 0
+    storage: bool = False
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> JobKindInfo:
+        """Build from the server's JSON representation."""
+        return JobKindInfo(
+            kind=data.get("Kind", ""),
+            description=data.get("Description", ""),
+            unit=data.get("Unit", ""),
+            cancellable=data.get("Cancellable", False),
+            retryable=data.get("Retryable", True),
+            concurrency=data.get("Concurrency", 0),
+            storage=data.get("Storage", False),
+        )
+
+
+@dataclass
+class JobSchedule:
+    """Recurring work: a schedule enqueues an ordinary job of its kind every interval, or at each time its cron
+    expression gives.
+
+    - ``id``: Identifier, prefix jsc_.
+    - ``name``: Name, unique (for example ``expiry-sweep``).
+    - ``kind``: The kind of job each run is.
+    - ``description``: What the schedule does.
+    - ``enabled``: Whether it fires.
+    - ``interval_seconds``: Seconds between runs; None when a cron expression sets the times.
+    - ``cron``: A five-field cron expression in UTC, or None when an interval sets the times.
+    - ``overridden``: Whether an operator changed it from the defaults its settings give.
+    - ``payload``: The payload each run gets, as the server sent it (PascalCase JSON).
+    - ``next_run_utc``: When it fires next.
+    - ``last_run_utc``: When it last fired.
+    - ``last_job_id``: The job its last firing enqueued.
+    - ``last_result``: How its last finished run ended (Completed, Failed, or Cancelled), or None.
+    - ``last_error``: The error of its last run that failed.
+    - ``last_completed_utc``: When its last run finished.
+    - ``runs``: Times it fired.
+    - ``failures``: Runs that failed.
+    - ``skipped``: Times it was due while its last run was still open (the run is not enqueued twice).
+    - ``created_utc``: Created.
+    - ``last_update_utc``: Last changed.
+    """
+
+    id: str = ""
+    name: str = ""
+    kind: str = ""
+    description: str = ""
+    enabled: bool = True
+    interval_seconds: int | None = None
+    cron: str | None = None
+    overridden: bool = False
+    payload: dict[str, Any] | None = None
+    next_run_utc: datetime = field(default_factory=lambda: datetime.min)
+    last_run_utc: datetime | None = None
+    last_job_id: str | None = None
+    last_result: JobState | None = None
+    last_error: str | None = None
+    last_completed_utc: datetime | None = None
+    runs: int = 0
+    failures: int = 0
+    skipped: int = 0
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    last_update_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> JobSchedule:
+        """Build from the server's JSON representation."""
+        return JobSchedule(
+            id=data.get("Id", ""),
+            name=data.get("Name", ""),
+            kind=data.get("Kind", ""),
+            description=data.get("Description", ""),
+            enabled=data.get("Enabled", True),
+            interval_seconds=data.get("IntervalSeconds"),
+            cron=data.get("Cron"),
+            overridden=data.get("Overridden", False),
+            payload=data.get("Payload"),
+            next_run_utc=_parse_datetime(data.get("NextRunUtc")),
+            last_run_utc=_parse_optional_datetime(data.get("LastRunUtc")),
+            last_job_id=data.get("LastJobId"),
+            last_result=_parse_lenient(JobState, data.get("LastResult")),
+            last_error=data.get("LastError"),
+            last_completed_utc=_parse_optional_datetime(data.get("LastCompletedUtc")),
+            runs=data.get("Runs", 0),
+            failures=data.get("Failures", 0),
+            skipped=data.get("Skipped", 0),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
+        )
+
+
+@dataclass
+class LivenessLoop:
+    """A hosted loop of the controller that answered that is not a job (for example ``jobs.scheduler``,
+    ``jobs.monitor``, ``files.handle-lease``), as it last ticked.
+
+    - ``name``: Name, unique on the controller.
+    - ``description``: What the loop does.
+    - ``state``: Health.
+    - ``expected_interval_ms``: Milliseconds between ticks the loop expects; 0 for a loop that waits for events.
+    - ``registered_utc``: When it registered.
+    - ``last_tick_utc``: When it last ticked, or None.
+    - ``seconds_since_tick``: Seconds since its last tick (or since it registered, when it never ticked).
+    - ``ticks``: Ticks since it registered.
+    - ``failures``: Ticks that failed.
+    - ``last_error``: The message of the last failure, cleared by a tick that succeeds.
+    """
+
+    name: str = ""
+    description: str = ""
+    state: LivenessState = LivenessState.HEALTHY
+    expected_interval_ms: int = 0
+    registered_utc: datetime = field(default_factory=lambda: datetime.min)
+    last_tick_utc: datetime | None = None
+    seconds_since_tick: float = 0.0
+    ticks: int = 0
+    failures: int = 0
+    last_error: str | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> LivenessLoop:
+        """Build from the server's JSON representation."""
+        return LivenessLoop(
+            name=data.get("Name", ""),
+            description=data.get("Description", ""),
+            state=_parse_lenient(LivenessState, data.get("State")) or LivenessState.HEALTHY,
+            expected_interval_ms=data.get("ExpectedIntervalMs", 0),
+            registered_utc=_parse_datetime(data.get("RegisteredUtc")),
+            last_tick_utc=_parse_optional_datetime(data.get("LastTickUtc")),
+            seconds_since_tick=data.get("SecondsSinceTick", 0.0),
+            ticks=data.get("Ticks", 0),
+            failures=data.get("Failures", 0),
+            last_error=data.get("LastError"),
+        )
+
+
 @dataclass
 class RebalancePlan:
     """Moves that bring every volume near the mean fill.
@@ -3980,6 +4946,88 @@ class StorageJobQuery(EnumerationQuery):
 
 
 @dataclass
+class JobQuery(EnumerationQuery):
+    """Which jobs to list. Filters that are None match everything. Without ``parent_job_id``, only jobs that are not a
+    part of another are listed.
+
+    - ``kind``: Only jobs of this kind.
+    - ``state``: Only jobs in this state.
+    - ``container``: Only jobs about this container (its name).
+    - ``tenant_id``: Only jobs of this tenant.
+    - ``parent_job_id``: Only the parts of this job.
+    - ``schedule_id``: Only the runs of this schedule (prefix jsc_).
+    """
+
+    kind: str | None = None
+    state: JobState | None = None
+    container: str | None = None
+    tenant_id: str | None = None
+    parent_job_id: str | None = None
+    schedule_id: str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects (``POST /v1.0/admin/jobs/enumerate`` and ``JobList``)."""
+        body = super().to_wire()
+        body.update(
+            _compact(
+                {
+                    "Kind": self.kind,
+                    "State": self.state,
+                    "Container": self.container,
+                    "TenantId": self.tenant_id,
+                    "ParentJobId": self.parent_job_id,
+                    "ScheduleId": self.schedule_id,
+                }
+            )
+        )
+        return body
+
+    def to_query_string(self) -> str:
+        """The query string of ``GET /v1.0/admin/jobs``, with its leading ``?``: filters, page, and order."""
+        ordering = self.ordering.value if isinstance(self.ordering, Enum) else self.ordering
+        parameters = _compact(
+            {
+                "kind": self.kind,
+                "state": self.state,
+                "container": self.container,
+                "tenantId": self.tenant_id,
+                "parentJobId": self.parent_job_id,
+                "scheduleId": self.schedule_id,
+                "maxResults": max(1, min(self.max_results, 1000)),
+                "skip": self.skip or None,
+                "continuationToken": self.continuation_token,
+                "ordering": ordering,
+                "createdAfterUtc": self.created_after_utc.isoformat() if self.created_after_utc else None,
+                "createdBeforeUtc": self.created_before_utc.isoformat() if self.created_before_utc else None,
+            }
+        )
+        return "?" + "&".join(f"{name}={quote(str(value), safe='')}" for name, value in parameters.items())
+
+
+@dataclass
+class JobScheduleUpdateRequest:
+    """A change to a job schedule. Fields that are None keep their values. Give at least one field;
+    ``interval_seconds`` and ``cron`` not both; ``reset`` alone.
+
+    - ``enabled``: Whether it fires.
+    - ``interval_seconds``: Seconds between runs, 1 to 2592000 (30 days). Clears a cron expression.
+    - ``cron``: A five-field cron expression in UTC. Clears an interval.
+    - ``reset``: Return the schedule to the defaults its settings give (the other fields must be None).
+    """
+
+    enabled: bool | None = None
+    interval_seconds: int | None = None
+    cron: str | None = None
+    reset: bool = False
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        return _compact(
+            {"Enabled": self.enabled, "IntervalSeconds": self.interval_seconds, "Cron": self.cron, "Reset": self.reset}
+        )
+
+
+@dataclass
 class RebalancePlanQuery(EnumerationQuery):
     """Which rebalance plans to list. Filters that are None match everything.
 
@@ -4055,3 +5103,1426 @@ class OrphanShardQuery(EnumerationQuery):
             )
         )
         return body
+
+
+class KeyRenameRule(str, Enum):
+    """Why the 0.7.0 migration renamed a key. The rule reported is the first that applied."""
+
+    EMPTY_SEGMENT = "EmptySegment"
+    """An empty part between two slashes became ``_``."""
+    LEADING_SLASH = "LeadingSlash"
+    """A leading ``/`` became ``_/``."""
+    DOT_SEGMENT = "DotSegment"
+    """A ``.`` or ``..`` part became ``%2E`` or ``%2E%2E``."""
+    NUL_BYTE = "NulByte"
+    """A NUL byte became ``%00``."""
+    LONG_COMPONENT = "LongComponent"
+    """A part over 255 bytes was cut and given a hash of the whole part."""
+    FILE_DIRECTORY_CLASH = "FileDirectoryClash"
+    """A key that other keys use as a folder became ``name.file``."""
+    TARGET_TAKEN = "TargetTaken"
+    """The renamed key already existed, so ``~`` and the first 8 hex digits of the old key's SHA-256 went before the
+    extension."""
+
+
+class InvalidKeyReason(str, Enum):
+    """Why a key cannot be a file path, as :class:`~pepperx.InvalidKeyError` reports it."""
+
+    EMPTY_PART = "EmptyPart"
+    """The key is empty, or has an empty part between two slashes."""
+    LEADING_SLASH = "LeadingSlash"
+    """The key starts with a slash."""
+    DOT_PART = "DotPart"
+    """A part is ``.`` or ``..``."""
+    NUL_BYTE = "NulByte"
+    """The key contains a NUL byte."""
+    LONG_PART = "LongPart"
+    """A part is longer than 255 bytes."""
+    PARENT_IS_FILE = "ParentIsFile"
+    """A folder of the key is a file."""
+    IS_FOLDER = "IsFolder"
+    """The key names a folder, so it cannot also be a file."""
+    IS_FILE = "IsFile"
+    """The key ending in ``/`` names a file, so it cannot also be a folder."""
+    IS_LINK = "IsLink"
+    """The key names a symbolic link, which object protocols do not write through."""
+    FOLDER_CONTENT = "FolderContent"
+    """A key ending in ``/`` is a folder and cannot hold content."""
+
+
+@dataclass
+class KeyRename:
+    """A key the 0.7.0 migration renamed because it could not be a file path.
+
+    - ``id``: Identifier, prefixed ``kre_``.
+    - ``container_id``: Container identifier.
+    - ``container_name``: Container name, or empty when the container is gone.
+    - ``object_id``: The object the key named, or None when it was not known.
+    - ``old_key``: The old key as text, or None when it is not valid UTF-8 or holds a NUL byte; see ``old_key_base64``.
+    - ``old_key_base64``: The old key's bytes in base64, set when ``old_key`` is None.
+    - ``new_key``: The key the object has now.
+    - ``rule``: The rule that renamed it. A rule this SDK does not know stays its string.
+    - ``renamed_utc``: When the migration renamed it, UTC.
+    """
+
+    id: str = ""
+    container_id: str = ""
+    container_name: str = ""
+    object_id: int | None = None
+    old_key: str | None = None
+    old_key_base64: str | None = None
+    new_key: str = ""
+    rule: KeyRenameRule | str = KeyRenameRule.EMPTY_SEGMENT
+    renamed_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> KeyRename:
+        """Build from the server's JSON representation."""
+        return KeyRename(
+            id=data.get("Id", ""),
+            container_id=data.get("ContainerId", ""),
+            container_name=data.get("ContainerName", ""),
+            object_id=data.get("ObjectId"),
+            old_key=data.get("OldKey"),
+            old_key_base64=data.get("OldKeyBase64"),
+            new_key=data.get("NewKey", ""),
+            rule=_parse_lenient(KeyRenameRule, data.get("Rule")) or KeyRenameRule.EMPTY_SEGMENT,
+            renamed_utc=_parse_datetime(data.get("RenamedUtc")),
+        )
+
+
+@dataclass
+class KeyRenameQuery(EnumerationQuery):
+    """Which key renames to list, ordered by container then old key. Filters that are None match everything;
+    ``created_after_utc`` and ``created_before_utc`` filter on the time of the rename.
+
+    - ``container``: Container name.
+    - ``rule``: Rule that renamed the key.
+    """
+
+    container: str | None = None
+    rule: KeyRenameRule | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = super().to_wire()
+        body.update(_compact({"Container": self.container, "Rule": self.rule}))
+        return body
+
+    def to_params(self) -> list[tuple[str, str]]:
+        """The filters as query parameters of ``GET /v1.0/admin/key-renames``, without paging."""
+        params: list[tuple[str, str]] = []
+        if self.container:
+            params.append(("container", self.container))
+        if self.rule is not None:
+            params.append(("rule", KeyRenameRule(self.rule).value))
+        if self.created_after_utc is not None:
+            params.append(("createdAfterUtc", self.created_after_utc.isoformat()))
+        if self.created_before_utc is not None:
+            params.append(("createdBeforeUtc", self.created_before_utc.isoformat()))
+        return params
+
+
+# ------------------------------------------------------------------------------ NFS exports
+
+NFS_MAX_ID = 4294967294
+"""Largest user or group ID an NFS export accepts."""
+
+
+class NfsSquash(str, Enum):
+    """Which client users an NFS export maps to the anonymous user (``anonymous_uid``, ``anonymous_gid``)."""
+
+    NONE = "None"
+    """No user is mapped: root on a client acts as root in the export. The node warns when an export is saved this
+    way."""
+    ROOT = "Root"
+    """Root (user 0) is mapped to the anonymous user; other users keep their IDs. The default."""
+    ALL = "All"
+    """Every user is mapped to the anonymous user."""
+
+
+@dataclass
+class NfsExport:
+    """An NFS export: a folder of a container that NFS clients in the given networks mount as ``host:/{name}``.
+
+    - ``id``: Identifier, prefixed ``nfx_``.
+    - ``name``: Export name, unique on the controller ignoring case.
+    - ``container_name``, ``container_id``: The container the export belongs to.
+    - ``path``: The exported folder's current path, empty for the container root. Read-only: the export holds
+      ``object_id``, so it follows a later rename of the folder.
+    - ``object_id``: Object ID of the exported folder, 0 for the container root.
+    - ``client_networks``: CIDR ranges, IPv4 or IPv6, whose clients may mount the export.
+    - ``read_only``: Clients can read but not change anything.
+    - ``squash``: Which client users map to the anonymous user. A value this SDK does not know stays its string.
+    - ``anonymous_uid``, ``anonymous_gid``: The IDs squashed users act as, 0 to 4294967294.
+    - ``require_tls``: Clients must mount over TLS.
+    - ``last_client_address``, ``last_client_utc``: The last client that mounted the export, or None. Read-only.
+    - ``created_utc``, ``last_update_utc``: When the export was created and last changed.
+    - ``warnings``: Warnings about the saved export (NFS off, any address can mount it, root not squashed). Set only on
+      the answers to create and update; None otherwise.
+    """
+
+    id: str = ""
+    name: str = ""
+    container_name: str = ""
+    container_id: str = ""
+    path: str = ""
+    object_id: int = 0
+    client_networks: list[str] = field(default_factory=list)
+    read_only: bool = False
+    squash: NfsSquash | str = NfsSquash.ROOT
+    anonymous_uid: int = 65534
+    anonymous_gid: int = 65534
+    require_tls: bool = False
+    last_client_address: str | None = None
+    last_client_utc: datetime | None = None
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    last_update_utc: datetime = field(default_factory=lambda: datetime.min)
+    warnings: list[str] | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> NfsExport:
+        """Build from the server's JSON representation."""
+        warnings = data.get("Warnings")
+        return NfsExport(
+            id=data.get("Id", ""),
+            name=data.get("Name", ""),
+            container_name=data.get("ContainerName", ""),
+            container_id=data.get("ContainerId", ""),
+            path=data.get("Path") or "",
+            object_id=data.get("ObjectId") or 0,
+            client_networks=list(data.get("ClientNetworks") or []),
+            read_only=bool(data.get("ReadOnly", False)),
+            squash=_parse_lenient(NfsSquash, data.get("Squash")) or NfsSquash.ROOT,
+            anonymous_uid=data.get("AnonymousUid", 65534),
+            anonymous_gid=data.get("AnonymousGid", 65534),
+            require_tls=bool(data.get("RequireTls", False)),
+            last_client_address=data.get("LastClientAddress"),
+            last_client_utc=_parse_optional_datetime(data.get("LastClientUtc")),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
+            warnings=list(warnings) if isinstance(warnings, list) else None,
+        )
+
+
+def _nfs_id(value: int, name: str) -> int:
+    """A user or group ID, checked against 0 to :data:`NFS_MAX_ID`."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value > NFS_MAX_ID:
+        raise ValueError(f"{name} must be an integer from 0 to {NFS_MAX_ID}.")
+    return value
+
+
+@dataclass
+class NfsExportRequest:
+    """An NFS export to create, or the whole new state of one to replace. Update is a full replace: every field is
+    sent, so start from :meth:`from_export` to change only some.
+
+    - ``name``: Required. 1 to 64 of letters, digits, ``.``, ``_``, and ``-``, with a single ``/`` between parts and
+      none at either end. Unique on the controller ignoring case (409 Conflict). Clients mount ``host:/{name}``.
+    - ``container_name``: Required; must exist (404 NotFound).
+    - ``client_networks``: Required: 1 to 64 CIDR ranges, IPv4 or IPv6; a bare address means /32 or /128. Empty or
+      invalid is 400 BadRequest with ``Context.Field``. ``0.0.0.0/0`` or ``::/0`` adds a warning.
+    - ``path``: A folder in the container. Default ``""``: the root. Missing: 404 NotFound; a file: 409 NotADirectory.
+    - ``read_only``: Default False.
+    - ``squash``: Default ``ROOT``; ``NONE`` adds a warning.
+    - ``anonymous_uid``, ``anonymous_gid``: 0 to 4294967294, default 65534. :meth:`to_wire` raises ``ValueError``
+      outside that range.
+    - ``require_tls``: Default False. True while the controller has no ``Nfs.Tls`` certificate is 409 Conflict.
+    """
+
+    name: str = ""
+    container_name: str = ""
+    client_networks: list[str] = field(default_factory=list)
+    path: str = ""
+    read_only: bool = False
+    squash: NfsSquash = NfsSquash.ROOT
+    anonymous_uid: int = 65534
+    anonymous_gid: int = 65534
+    require_tls: bool = False
+
+    @staticmethod
+    def from_export(export: NfsExport) -> NfsExportRequest:
+        """The request that replaces ``export`` with its own current state."""
+        return NfsExportRequest(
+            name=export.name,
+            container_name=export.container_name,
+            client_networks=list(export.client_networks),
+            path=export.path,
+            read_only=export.read_only,
+            squash=NfsSquash(export.squash),
+            anonymous_uid=export.anonymous_uid,
+            anonymous_gid=export.anonymous_gid,
+            require_tls=export.require_tls,
+        )
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects, every field included."""
+        return {
+            "Name": self.name,
+            "ContainerName": self.container_name,
+            "Path": self.path or "",
+            "ClientNetworks": list(self.client_networks),
+            "ReadOnly": self.read_only,
+            "Squash": NfsSquash(self.squash).value,
+            "AnonymousUid": _nfs_id(self.anonymous_uid, "anonymous_uid"),
+            "AnonymousGid": _nfs_id(self.anonymous_gid, "anonymous_gid"),
+            "RequireTls": self.require_tls,
+        }
+
+
+@dataclass
+class NfsExportQuery:
+    """Which NFS exports to list, ordered by name. Filters that are None match everything.
+
+    - ``max_results``: Results per page, clamped to 1 to 1000. Default 100.
+    - ``skip``: Records to skip. Mutually exclusive with ``continuation_token``.
+    - ``continuation_token``: Continuation token from a previous page.
+    - ``container_name``: Keep only exports of this container.
+    - ``prefix``: Keep only exports whose name starts with this prefix.
+    """
+
+    max_results: int = 100
+    skip: int = 0
+    continuation_token: str | None = None
+    container_name: str | None = None
+    prefix: str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body: dict[str, Any] = {"MaxResults": max(1, min(self.max_results, 1000)), "Skip": self.skip}
+        body.update(
+            _compact(
+                {
+                    "ContinuationToken": self.continuation_token,
+                    "ContainerName": self.container_name,
+                    "Prefix": self.prefix,
+                }
+            )
+        )
+        return body
+
+
+# ------------------------------------------------------------------------------ SMB shares and accounts
+
+
+class SmbGuestAccess(str, Enum):
+    """What guest sessions may do on an SMB share. Guests are accepted only while ``Smb.AllowGuest`` is true."""
+
+    NONE = "None"
+    """Guests cannot connect to the share (default)."""
+    READ_ONLY = "ReadOnly"
+    """Guests can read."""
+    READ_WRITE = "ReadWrite"
+    """Guests can read and write."""
+
+
+class SmbEncryption(str, Enum):
+    """Encryption on an SMB share."""
+
+    PREFERRED = "Preferred"
+    """Sessions are encrypted when the client can encrypt (SMB 3 with an account); SMB 2 and guest sessions are not
+    (default)."""
+    REQUIRED = "Required"
+    """Only encrypted sessions can connect, which refuses SMB 2 dialects and guests."""
+    OFF = "Off"
+    """The share asks for nothing more. A session the controller encrypts for another reason stays encrypted."""
+
+
+class SmbAccountSource(str, Enum):
+    """Where an SMB account is defined."""
+
+    API = "Api"
+    """Created over the API or the dashboard."""
+    SETTINGS = "Settings"
+    """Defined in ``Smb.Accounts``, with its password in the environment; read-only over the API."""
+
+
+@dataclass
+class SmbShare:
+    """An SMB share: a container, or a folder in it, offered to SMB clients on given networks. The share holds the
+    folder's object ID, so it follows a rename of the folder.
+
+    - ``id``: Identifier, prefixed ``shr_``.
+    - ``name``: Share name clients connect to (``\\\\server\\name``), unique on the controller ignoring case.
+    - ``container_name``, ``container_id``: The container.
+    - ``path``: The folder's current path relative to the container root; empty for the root.
+    - ``folder_object_id``: Object ID of the shared folder.
+    - ``client_networks``: CIDR ranges, IPv4 or IPv6, that may connect.
+    - ``read_only``: Whether clients can only read.
+    - ``accounts``: Accounts that may connect, or None for every account.
+    - ``guest_access``: What guest sessions may do. A value this SDK does not know stays its string.
+    - ``encryption``: Encryption the share asks for. A value this SDK does not know stays its string.
+    - ``write_through_always``: Whether every write is made durable before it is acknowledged.
+    - ``last_client_address``, ``last_client_utc``: The last client that connected, or None.
+    - ``created_utc``, ``last_update_utc``: When the share was created and last changed.
+    - ``warnings``: On create and update only: why clients cannot connect yet (SMB off, guests off), or why the share
+      is lost on restart (Memory mode). None otherwise.
+    """
+
+    id: str = ""
+    name: str = ""
+    container_name: str = ""
+    container_id: str = ""
+    path: str = ""
+    folder_object_id: int = 0
+    client_networks: list[str] = field(default_factory=list)
+    read_only: bool = False
+    accounts: list[str] | None = None
+    guest_access: SmbGuestAccess | str = SmbGuestAccess.NONE
+    encryption: SmbEncryption | str = SmbEncryption.PREFERRED
+    write_through_always: bool = False
+    last_client_address: str | None = None
+    last_client_utc: datetime | None = None
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    last_update_utc: datetime = field(default_factory=lambda: datetime.min)
+    warnings: list[str] | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> SmbShare:
+        """Build from the server's JSON representation."""
+        accounts = data.get("Accounts")
+        warnings = data.get("Warnings")
+        return SmbShare(
+            id=data.get("Id", ""),
+            name=data.get("Name", ""),
+            container_name=data.get("ContainerName", ""),
+            container_id=data.get("ContainerId", ""),
+            path=data.get("Path", ""),
+            folder_object_id=data.get("FolderObjectId", 0),
+            client_networks=list(data.get("ClientNetworks") or []),
+            read_only=bool(data.get("ReadOnly", False)),
+            accounts=None if accounts is None else list(accounts),
+            guest_access=_parse_lenient(SmbGuestAccess, data.get("GuestAccess")) or SmbGuestAccess.NONE,
+            encryption=_parse_lenient(SmbEncryption, data.get("Encryption")) or SmbEncryption.PREFERRED,
+            write_through_always=bool(data.get("WriteThroughAlways", False)),
+            last_client_address=data.get("LastClientAddress"),
+            last_client_utc=_parse_optional_datetime(data.get("LastClientUtc")),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
+            warnings=None if warnings is None else list(warnings),
+        )
+
+
+@dataclass
+class SmbShareRequest:
+    """An SMB share to create, or the whole share to replace it with. An update replaces every field: a field left at
+    its default takes that default.
+
+    - ``container_name``: Container name. Must exist.
+    - ``client_networks``: 1 to 64 CIDR ranges, IPv4 or IPv6, that may connect.
+    - ``name``: Share name, 1 to 80 characters, none of ``\\ / : * ? " < > |`` or control characters, not ending in
+      ``.``, space, or ``$``; unique ignoring case. None uses the container name.
+    - ``path``: A folder in the container, empty or None for the root. A file raises
+      :class:`~pepperx.NotADirectoryError`.
+    - ``read_only``: Whether clients can only read.
+    - ``accounts``: Accounts that may connect, each of which must exist; None for every account. An empty list is
+      refused.
+    - ``guest_access``: What guest sessions may do. Saved even when ``Smb.AllowGuest`` is false, with a warning.
+    - ``encryption``: Encryption the share asks for.
+    - ``write_through_always``: Make every write durable before it is acknowledged.
+    """
+
+    container_name: str | None = None
+    client_networks: list[str] | None = None
+    name: str | None = None
+    path: str | None = None
+    read_only: bool = False
+    accounts: list[str] | None = None
+    guest_access: SmbGuestAccess = SmbGuestAccess.READ_WRITE
+    encryption: SmbEncryption = SmbEncryption.PREFERRED
+    write_through_always: bool = False
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects: every field, with the defaults it would take."""
+        body = _compact(
+            {
+                "Name": self.name,
+                "ContainerName": self.container_name,
+                "Path": self.path,
+                "ClientNetworks": self.client_networks,
+                "Accounts": self.accounts,
+            }
+        )
+        body["ReadOnly"] = self.read_only
+        body["GuestAccess"] = SmbGuestAccess(self.guest_access).value
+        body["Encryption"] = SmbEncryption(self.encryption).value
+        body["WriteThroughAlways"] = self.write_through_always
+        return body
+
+
+@dataclass
+class SmbShareQuery(EnumerationQuery):
+    """Which SMB shares to list, ordered by name ignoring case. ``prefix`` matches the start of the name, ignoring
+    case. Filters that are None match everything.
+
+    - ``container``: Only shares of this container (name).
+    """
+
+    container: str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = super().to_wire()
+        body.update(_compact({"Container": self.container}))
+        return body
+
+
+@dataclass
+class SmbAccount:
+    """An SMB account on the controllers: a user name and password for SMB clients, with the POSIX IDs files are
+    created with. Neither the password nor its NT one-way function value is ever returned.
+
+    - ``name``: User name, 1 to 32 of letters, digits, ``.``, ``_``, ``-``; unique ignoring case.
+    - ``uid``, ``gid``: POSIX IDs files are created with.
+    - ``groups``: Supplementary POSIX group IDs.
+    - ``has_password``: Whether a password is set. Without one the account cannot sign in.
+    - ``password_set_utc``: When the password was last set, or None.
+    - ``source``: Where the account is defined. A ``SETTINGS`` account cannot be changed or deleted over the API (409).
+    - ``created_utc``, ``last_update_utc``: When the account was created and last changed.
+    """
+
+    name: str = ""
+    uid: int = 0
+    gid: int = 0
+    groups: list[int] = field(default_factory=list)
+    has_password: bool = False
+    password_set_utc: datetime | None = None
+    source: SmbAccountSource | str = SmbAccountSource.API
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    last_update_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> SmbAccount:
+        """Build from the server's JSON representation."""
+        return SmbAccount(
+            name=data.get("Name", ""),
+            uid=data.get("Uid", 0),
+            gid=data.get("Gid", 0),
+            groups=list(data.get("Groups") or []),
+            has_password=bool(data.get("HasPassword", False)),
+            password_set_utc=_parse_optional_datetime(data.get("PasswordSetUtc")),
+            source=_parse_lenient(SmbAccountSource, data.get("Source")) or SmbAccountSource.API,
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
+        )
+
+
+@dataclass
+class SmbAccountRequest:
+    """An SMB account to create, or the IDs to replace an account's with. An update replaces ``uid``, ``gid``, and
+    ``groups``, keeps the password, and refuses ``password``. Only the fields that are set are sent.
+
+    - ``name``: User name. Required when creating; on update it may repeat the name, and accounts cannot be renamed.
+    - ``uid``, ``gid``: POSIX IDs, 0 to 4294967294. None uses 65534.
+    - ``groups``: Supplementary POSIX group IDs, at most 32.
+    - ``password``: At least ``Smb.MinAccountPasswordLength`` characters. Only when creating; without one the account
+      cannot sign in until a password is set.
+    """
+
+    name: str | None = None
+    uid: int | None = None
+    gid: int | None = None
+    groups: list[int] | None = None
+    password: str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        return _compact(
+            {"Name": self.name, "Uid": self.uid, "Gid": self.gid, "Groups": self.groups, "Password": self.password}
+        )
+
+
+@dataclass
+class SmbAccountQuery(EnumerationQuery):
+    """Which SMB accounts to list, ordered by name ignoring case. ``prefix`` matches the start of the name, ignoring
+    case. Filters that are None match everything.
+
+    - ``source``: Only accounts from this source.
+    """
+
+    source: SmbAccountSource | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = super().to_wire()
+        body.update(_compact({"Source": self.source}))
+        return body
+
+
+@dataclass
+class SmbAccountPasswordResult:
+    """The answer to setting or generating an SMB account's password.
+
+    - ``name``: Account name.
+    - ``password``: The generated password, shown this once; None when the password was set rather than generated.
+    - ``password_set_utc``: When the password was set.
+    """
+
+    name: str = ""
+    password: str | None = None
+    password_set_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> SmbAccountPasswordResult:
+        """Build from the server's JSON representation."""
+        return SmbAccountPasswordResult(
+            name=data.get("Name", ""),
+            password=data.get("Password"),
+            password_set_utc=_parse_datetime(data.get("PasswordSetUtc")),
+        )
+
+
+# ------------------------------------------------------------------- open files and locks (NFS, SMB)
+
+
+class FileHoldKind(str, Enum):
+    """What a client of a file protocol holds."""
+
+    OPEN = "Open"
+    """A file the client has open."""
+    LOCK = "Lock"
+    """The byte ranges one lock owner of the client has locked in one file."""
+
+
+class FileHoldReleaseOutcome(str, Enum):
+    """What became of an open file or lock an administrator released."""
+
+    RELEASED = "Released"
+    """It is gone: another client can open the file or lock the range."""
+    PENDING = "Pending"
+    """The server that serves the client has not answered yet. The order stays, and that server does it when it can."""
+    FAILED = "Failed"
+    """It is still held; ``message`` says why."""
+
+
+class FileStateProtocol(str, Enum):
+    """File protocol that an open file or a lock belongs to."""
+
+    NFS = "Nfs"
+    SMB = "Smb"
+
+
+class FileShareMode(str, Enum):
+    """What an open does with a file, or does not let others do with it."""
+
+    NONE = "None"
+    READ = "Read"
+    WRITE = "Write"
+    BOTH = "Both"
+
+
+@dataclass
+class FileStateRange:
+    """A byte range of a lock.
+
+    - ``offset``: First byte.
+    - ``length``: Bytes; for NFS, 0 is to the end of the file and beyond.
+    - ``exclusive``: No other lock may overlap it.
+    """
+
+    offset: int = 0
+    length: int = 0
+    exclusive: bool = False
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileStateRange:
+        """Build from the server's JSON representation."""
+        return FileStateRange(
+            offset=data.get("Offset", 0), length=data.get("Length", 0), exclusive=bool(data.get("Exclusive", False))
+        )
+
+
+@dataclass
+class FileHold:
+    """An open file, or the locks of one lock owner in one file, that a client of a file protocol holds. An enum value
+    this SDK does not know stays its string.
+
+    - ``id``: Identifier, to release it with. It stays the same while the client holds the file.
+    - ``kind``: Open or lock.
+    - ``protocol``: NFS or SMB.
+    - ``client_protocol``: ``nfs3``, ``nfs4.0``, ``nfs4.1``, ``smb``, or the name a client of the state routes gave.
+    - ``client_id``: The client, to release everything it holds with. SMB clients before SMB 2.1 send none and share the
+      ID of 32 zeros, which cannot be released by client.
+    - ``client_name``: Host name, address, or account, as far as the server knows it.
+    - ``container``: Container name.
+    - ``object_id``: The file's object ID; None for a file in a snapshot.
+    - ``path``: The file's current path.
+    - ``owner``: The lock owner, or the user who opened the file.
+    - ``access``: What an open may do; ``NONE`` for a lock.
+    - ``deny``: What an open keeps others from doing; ``NONE`` for a lock.
+    - ``ranges``: The locked ranges; empty for an open.
+    - ``instance_id``: The server that serves the client: a node, or a Warden.
+    - ``node_id``: The node that recorded it.
+    - ``instance_live``: Whether that server still reports.
+    - ``since_utc``, ``age_seconds``: When the client took it, and how long ago that was.
+    - ``last_seen_utc``: When the client last renewed, where the protocol does that.
+    - ``expires_utc``: When it goes away unless the client renews.
+    - ``detached``: The client lost its connection and may still come back for the file.
+    """
+
+    id: str = ""
+    kind: FileHoldKind | str = FileHoldKind.OPEN
+    protocol: FileStateProtocol | str = FileStateProtocol.NFS
+    client_protocol: str = ""
+    client_id: str = ""
+    client_name: str | None = None
+    container: str | None = None
+    object_id: int | None = None
+    path: str | None = None
+    owner: str | None = None
+    access: FileShareMode | str = FileShareMode.NONE
+    deny: FileShareMode | str = FileShareMode.NONE
+    ranges: list[FileStateRange] = field(default_factory=list)
+    instance_id: str = ""
+    node_id: str = ""
+    instance_live: bool = True
+    since_utc: datetime = field(default_factory=lambda: datetime.min)
+    age_seconds: int = 0
+    last_seen_utc: datetime | None = None
+    expires_utc: datetime | None = None
+    detached: bool = False
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileHold:
+        """Build from the server's JSON representation."""
+        return FileHold(
+            id=data.get("Id", ""),
+            kind=_parse_lenient(FileHoldKind, data.get("Kind")) or FileHoldKind.OPEN,
+            protocol=_parse_lenient(FileStateProtocol, data.get("Protocol")) or FileStateProtocol.NFS,
+            client_protocol=data.get("ClientProtocol", ""),
+            client_id=data.get("ClientId", ""),
+            client_name=data.get("ClientName"),
+            container=data.get("Container"),
+            object_id=data.get("ObjectId"),
+            path=data.get("Path"),
+            owner=data.get("Owner"),
+            access=_parse_lenient(FileShareMode, data.get("Access")) or FileShareMode.NONE,
+            deny=_parse_lenient(FileShareMode, data.get("Deny")) or FileShareMode.NONE,
+            ranges=[FileStateRange.from_wire(r) for r in data.get("Ranges") or []],
+            instance_id=data.get("InstanceId", ""),
+            node_id=data.get("NodeId", ""),
+            instance_live=bool(data.get("InstanceLive", True)),
+            since_utc=_parse_datetime(data.get("SinceUtc")),
+            age_seconds=data.get("AgeSeconds", 0),
+            last_seen_utc=_parse_optional_datetime(data.get("LastSeenUtc")),
+            expires_utc=_parse_optional_datetime(data.get("ExpiresUtc")),
+            detached=bool(data.get("Detached", False)),
+        )
+
+
+@dataclass
+class FileHoldQuery(EnumerationQuery):
+    """Which open files and locks of NFS and SMB clients to list, oldest first. ``containers`` filters by container
+    name; ``max_results``, ``skip``, and ``continuation_token`` page. The order cannot be changed. Filters that are None
+    match everything.
+
+    - ``kind``: Only opens, or only locks.
+    - ``protocol``: Only this protocol.
+    - ``client_id``: Only what this client holds.
+    - ``node_id``: Only what this node recorded.
+    """
+
+    kind: FileHoldKind | None = None
+    protocol: FileStateProtocol | None = None
+    client_id: str | None = None
+    node_id: str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = super().to_wire()
+        body.update(
+            _compact(
+                {"Kind": self.kind, "Protocol": self.protocol, "ClientId": self.client_id, "NodeId": self.node_id}
+            )
+        )
+        return body
+
+
+@dataclass
+class FileHoldReleaseRequest:
+    """Release one open file or lock (``id``), or everything a client holds (``client_id``). Exactly one of the two.
+    Meant for a client that is known to be gone: nothing checks that it is. A client that is still there loses its lock
+    or open file without being asked.
+
+    - ``id``: :attr:`FileHold.id` of the open or lock to release.
+    - ``client_id``: :attr:`FileHold.client_id` of the client whose opens and locks to release. The ID of 32 zeros is
+      refused (400).
+    - ``containers``: Only in these containers; None for all. An empty list is sent as it is.
+    - ``reason``: Why, for the log; up to 256 characters.
+    """
+
+    id: str | None = None
+    client_id: str | None = None
+    containers: list[str] | None = None
+    reason: str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        return _compact(
+            {"Id": self.id, "ClientId": self.client_id, "Containers": self.containers, "Reason": self.reason}
+        )
+
+
+@dataclass
+class FileHoldReleaseItem:
+    """What became of one open file or lock.
+
+    - ``hold``: The open or lock, as it was before the release.
+    - ``outcome``: Released, pending, or failed.
+    - ``message``: Why it is pending or failed.
+    """
+
+    hold: FileHold = field(default_factory=FileHold)
+    outcome: FileHoldReleaseOutcome | str = FileHoldReleaseOutcome.RELEASED
+    message: str | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileHoldReleaseItem:
+        """Build from the server's JSON representation."""
+        return FileHoldReleaseItem(
+            hold=FileHold.from_wire(data.get("Hold") or {}),
+            outcome=_parse_lenient(FileHoldReleaseOutcome, data.get("Outcome")) or FileHoldReleaseOutcome.RELEASED,
+            message=data.get("Message"),
+        )
+
+
+@dataclass
+class FileHoldReleaseResult:
+    """The answer to a release: how many opens and locks were released, are pending, or failed, and each of them."""
+
+    released: int = 0
+    pending: int = 0
+    failed: int = 0
+    items: list[FileHoldReleaseItem] = field(default_factory=list)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileHoldReleaseResult:
+        """Build from the server's JSON representation."""
+        return FileHoldReleaseResult(
+            released=data.get("Released", 0),
+            pending=data.get("Pending", 0),
+            failed=data.get("Failed", 0),
+            items=[FileHoldReleaseItem.from_wire(item) for item in data.get("Items") or []],
+        )
+
+
+# ------------------------------------------------------------------------------ node filesystem API
+
+
+class FileKind(str, Enum):
+    """What a name in the filesystem is."""
+
+    FILE = "File"
+    DIRECTORY = "Directory"
+    SYMLINK = "Symlink"
+    STRUCTURED_VALUE = "StructuredValue"
+    """A structured value (a hash, a stream, ...), read-only as a file: its bytes are its serialized form."""
+    FIFO = "Fifo"
+    CHARACTER_DEVICE = "CharacterDevice"
+    BLOCK_DEVICE = "BlockDevice"
+    SOCKET = "Socket"
+    """A FIFO, device, or socket is a name with attributes and no data; nothing passes through it."""
+
+
+def _file_kind(value: Any) -> FileKind | str:
+    """A kind from the wire; an unknown kind stays its string, an absent one is ``FILE``."""
+    return _parse_lenient(FileKind, value) or FileKind.FILE
+
+
+def _file_mode(mode: str | int | None) -> str | None:
+    """A mode for the wire: a string as given, an int as four octal digits (``0o644`` is ``"0644"``)."""
+    if mode is None or isinstance(mode, str):
+        return mode
+    return format(mode, "04o")
+
+
+@dataclass
+class FileEntryAttributes(FileAttributes):
+    """An entry's attributes in a listing with ``include_attributes``: the :class:`FileAttributes` block plus the size,
+    the link target, the value type of a structured value, a folder's entry count, and a device's numbers, where they
+    apply."""
+
+    size_bytes: int | None = None
+    symlink_target: str | None = None
+    value_type: ValueType | str | None = None
+    entry_count: int | None = None
+    device_major: int | None = None
+    device_minor: int | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any] | None) -> FileEntryAttributes | None:
+        """Build from the server's JSON representation, or return None when the block is absent."""
+        if not data:
+            return None
+        base = FileAttributes.from_wire(data) or FileAttributes()
+        return FileEntryAttributes(
+            **{name: getattr(base, name) for name in FileAttributes.__dataclass_fields__},
+            size_bytes=data.get("SizeBytes"),
+            symlink_target=data.get("SymlinkTarget"),
+            value_type=_parse_lenient(ValueType, data.get("ValueType")),
+            entry_count=data.get("EntryCount"),
+            device_major=data.get("DeviceMajor"),
+            device_minor=data.get("DeviceMinor"),
+        )
+
+
+@dataclass
+class FileObject:
+    """An object as the filesystem sees it (``GET .../fs/objects/{id}``).
+
+    - ``object_id``: The object's ID, stable across renames.
+    - ``container_name``: The container.
+    - ``path``: The path from the container's root, without a leading ``/`` (one of its names when it is a
+      hard-linked file; empty for the root folder).
+    - ``kind``: File, folder, link, or structured value. A kind this SDK does not know stays its string.
+    - ``size_bytes``: Size; a structured value's is the length of its serialized form.
+    - ``content_type``, ``etag``, ``version_id``: As object reads report them.
+    - ``file_attributes``: Mode, owner, group, timestamps, link count, and change counter.
+    - ``symlink_target``: A link's target, as stored.
+    - ``value_type``: A structured value's type.
+    - ``entry_count``: A folder's number of entries.
+    - ``device_major``, ``device_minor``: A device's numbers.
+    """
+
+    object_id: int = 0
+    container_name: str = ""
+    path: str = ""
+    kind: FileKind | str = FileKind.FILE
+    size_bytes: int = 0
+    content_type: str | None = None
+    etag: str | None = None
+    version_id: str | None = None
+    file_attributes: FileAttributes | None = None
+    symlink_target: str | None = None
+    value_type: ValueType | str | None = None
+    entry_count: int | None = None
+    device_major: int | None = None
+    device_minor: int | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileObject:
+        """Build from the server's JSON representation."""
+        return FileObject(
+            object_id=data.get("ObjectId", 0),
+            container_name=data.get("ContainerName", ""),
+            path=data.get("Path", ""),
+            kind=_file_kind(data.get("Kind")),
+            size_bytes=data.get("SizeBytes", 0),
+            content_type=data.get("ContentType"),
+            etag=data.get("ETag"),
+            version_id=data.get("VersionId"),
+            file_attributes=FileAttributes.from_wire(data.get("FileAttributes")),
+            symlink_target=data.get("SymlinkTarget"),
+            value_type=_parse_lenient(ValueType, data.get("ValueType")),
+            entry_count=data.get("EntryCount"),
+            device_major=data.get("DeviceMajor"),
+            device_minor=data.get("DeviceMinor"),
+        )
+
+
+@dataclass
+class FileEntry:
+    """A name in a folder.
+
+    - ``name``: The name as text; when it is not valid UTF-8, ``name_base64`` holds its bytes.
+    - ``path``: The full path from the container's root, without a leading ``/``.
+    - ``object_id``: The object the name points to.
+    - ``kind``: What the name is.
+    - ``attributes``: Set when the listing asked for attributes, and on a created entry.
+    """
+
+    name: str = ""
+    name_base64: str | None = None
+    path: str = ""
+    object_id: int = 0
+    kind: FileKind | str = FileKind.FILE
+    attributes: FileEntryAttributes | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileEntry:
+        """Build from the server's JSON representation."""
+        return FileEntry(
+            name=data.get("Name", ""),
+            name_base64=data.get("NameBase64"),
+            path=data.get("Path", ""),
+            object_id=data.get("ObjectId", 0),
+            kind=_file_kind(data.get("Kind")),
+            attributes=FileEntryAttributes.from_wire(data.get("Attributes")),
+        )
+
+
+@dataclass
+class SnapshotFile:
+    """A file or folder as a snapshot holds it.
+
+    - ``node_id``: Names it in this snapshot for good, 36 hexadecimal characters; the root folder's is all zeros.
+    - ``name``, ``name_base64``: As :class:`FileEntry`; empty for the root folder.
+    - ``path``: The path it had, without a leading ``/``.
+    - ``object_id``: The live object it was taken of; 0 for the root folder and a folder that existed only by the names
+      under it.
+    - ``expires_utc``: When the object expires and leaves the snapshot.
+    - ``attributes``: As they were. A listing leaves out ``symlink_target``.
+    """
+
+    node_id: str = ""
+    name: str = ""
+    name_base64: str | None = None
+    path: str = ""
+    kind: FileKind | str = FileKind.FILE
+    object_id: int = 0
+    expires_utc: datetime | None = None
+    attributes: FileEntryAttributes | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> SnapshotFile:
+        """Build from the server's JSON representation."""
+        return SnapshotFile(
+            node_id=data.get("NodeId", ""),
+            name=data.get("Name", ""),
+            name_base64=data.get("NameBase64"),
+            path=data.get("Path", ""),
+            kind=_file_kind(data.get("Kind")),
+            object_id=data.get("ObjectId", 0),
+            expires_utc=_parse_optional_datetime(data.get("ExpiresUtc")),
+            attributes=FileEntryAttributes.from_wire(data.get("Attributes")),
+        )
+
+
+@dataclass
+class SnapshotFileList:
+    """A page of a folder of a snapshot. ``node_id`` and ``path`` are the folder's. It does not count the folder."""
+
+    snapshot_id: str = ""
+    node_id: str = ""
+    path: str = ""
+    max_results: int = 0
+    continuation_token: str | None = None
+    end_of_results: bool = True
+    objects: list[SnapshotFile] = field(default_factory=list)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> SnapshotFileList:
+        """Build from the server's JSON representation."""
+        return SnapshotFileList(
+            snapshot_id=data.get("SnapshotId", ""),
+            node_id=data.get("NodeId", ""),
+            path=data.get("Path", ""),
+            max_results=data.get("MaxResults", 0),
+            continuation_token=data.get("ContinuationToken"),
+            end_of_results=data.get("EndOfResults", True),
+            objects=[SnapshotFile.from_wire(item) for item in data.get("Objects") or []],
+        )
+
+
+@dataclass
+class FolderSnapshot:
+    """A snapshot that holds a live folder, and the ``path`` the folder had then."""
+
+    snapshot_id: str = ""
+    name: str = ""
+    as_of_utc: datetime = field(default_factory=lambda: datetime.min)
+    expires_utc: datetime | None = None
+    path: str = ""
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FolderSnapshot:
+        """Build from the server's JSON representation."""
+        return FolderSnapshot(
+            snapshot_id=data.get("SnapshotId", ""),
+            name=data.get("Name", ""),
+            as_of_utc=_parse_datetime(data.get("AsOfUtc")),
+            expires_utc=_parse_optional_datetime(data.get("ExpiresUtc")),
+            path=data.get("Path", ""),
+        )
+
+
+@dataclass
+class FileResolution:
+    """A resolved path (``GET .../fs/resolve``): the path, its folder's object ID, its last name, and its object."""
+
+    path: str = ""
+    parent_id: int = 0
+    name: str = ""
+    object: FileObject = field(default_factory=FileObject)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileResolution:
+        """Build from the server's JSON representation."""
+        return FileResolution(
+            path=data.get("Path", ""),
+            parent_id=data.get("ParentId", 0),
+            name=data.get("Name", ""),
+            object=FileObject.from_wire(data.get("Object") or {}),
+        )
+
+
+@dataclass
+class FileEntryQuery:
+    """Which names of a folder to list, one page at a time.
+
+    - ``max_results``: Page size, 1 to 1000.
+    - ``continuation_token``: The token of the previous page; the every-page methods follow it for you.
+    - ``skip``: Entries to skip; accepted for parity, and not stable while the folder changes.
+    - ``prefix``: Only names that start with this.
+    - ``include_attributes``: Add each entry's attributes.
+    """
+
+    max_results: int = 100
+    continuation_token: str | None = None
+    skip: int = 0
+    prefix: str | None = None
+    include_attributes: bool = False
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body: dict[str, Any] = {"MaxResults": max(1, min(self.max_results, 1000)), "Skip": self.skip}
+        if self.continuation_token is not None:
+            body["ContinuationToken"] = self.continuation_token
+        if self.prefix is not None:
+            body["Prefix"] = self.prefix
+        if self.include_attributes:
+            body["IncludeAttributes"] = True
+        return body
+
+
+@dataclass
+class FileEntryCreateRequest:
+    """A file (empty), folder, link, FIFO, device, or socket to create in a folder.
+
+    Give one of ``name`` (one part), ``name_base64``, ``path`` (several parts below the folder), or ``path_base64``.
+    ``create_parents`` creates missing folders of ``path`` (``mkdir -p``). ``symlink_target`` is required for a link
+    and at most 4096 bytes. ``device_major`` and ``device_minor`` are only for a device.
+    ``mode`` is a string of octal digits (``"0644"``) or an int (``0o644``); ``mode``, ``uid``, and ``gid`` default
+    from the container. ``exclusive`` (the default) refuses an existing name with
+    :class:`~pepperx.AlreadyExistsError`; False returns the existing entry when it has the same kind.
+    """
+
+    name: str | None = None
+    name_base64: str | None = None
+    path: str | None = None
+    path_base64: str | None = None
+    create_parents: bool = False
+    kind: FileKind | str = FileKind.FILE
+    symlink_target: str | None = None
+    device_major: int | None = None
+    device_minor: int | None = None
+    mode: str | int | None = None
+    uid: int | None = None
+    gid: int | None = None
+    exclusive: bool = True
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = _compact(
+            {
+                "Name": self.name,
+                "NameBase64": self.name_base64,
+                "Path": self.path,
+                "PathBase64": self.path_base64,
+                "Kind": self.kind,
+                "SymlinkTarget": self.symlink_target,
+                "DeviceMajor": self.device_major,
+                "DeviceMinor": self.device_minor,
+                "Mode": _file_mode(self.mode),
+                "Uid": self.uid,
+                "Gid": self.gid,
+            }
+        )
+        body["CreateParents"] = self.create_parents
+        body["Exclusive"] = self.exclusive
+        return body
+
+
+@dataclass
+class FileAttributesUpdate:
+    """Attributes to change (``PATCH .../fs/objects/{id}``); a field left None keeps its value.
+
+    ``size_bytes`` truncates, or extends with a hole. ``modified_to_server_time`` sets the modified time to the
+    server's clock. ``mode`` is a string of octal digits or an int, as in :class:`FileEntryCreateRequest`.
+    """
+
+    mode: str | int | None = None
+    uid: int | None = None
+    gid: int | None = None
+    size_bytes: int | None = None
+    accessed_utc: datetime | None = None
+    modified_utc: datetime | None = None
+    modified_to_server_time: bool = False
+    dos_attributes: list[str] | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize the fields that are set to the server's JSON shape."""
+        body = _compact(
+            {
+                "Mode": _file_mode(self.mode),
+                "Uid": self.uid,
+                "Gid": self.gid,
+                "SizeBytes": self.size_bytes,
+                "AccessedUtc": format_expiry(self.accessed_utc) if self.accessed_utc is not None else None,
+                "ModifiedUtc": format_expiry(self.modified_utc) if self.modified_utc is not None else None,
+                "DosAttributes": list(self.dos_attributes) if self.dos_attributes is not None else None,
+            }
+        )
+        if self.modified_to_server_time:
+            body["ModifiedToServerTime"] = True
+        return body
+
+
+@dataclass
+class FileRenameRequest:
+    """A rename or move inside one container. Name the source by ``source_path``, or by ``source_parent_id`` and
+    ``source_name`` (or ``source_name_base64``); the target the same way. ``replace`` renames over an existing file,
+    or an empty folder."""
+
+    source_parent_id: int | None = None
+    source_name: str | None = None
+    source_name_base64: str | None = None
+    source_path: str | None = None
+    target_parent_id: int | None = None
+    target_name: str | None = None
+    target_name_base64: str | None = None
+    target_path: str | None = None
+    replace: bool = False
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = _compact(
+            {
+                "SourceParentId": self.source_parent_id,
+                "SourceName": self.source_name,
+                "SourceNameBase64": self.source_name_base64,
+                "SourcePath": self.source_path,
+                "TargetParentId": self.target_parent_id,
+                "TargetName": self.target_name,
+                "TargetNameBase64": self.target_name_base64,
+                "TargetPath": self.target_path,
+            }
+        )
+        body["Replace"] = self.replace
+        return body
+
+
+@dataclass
+class FileRenameResult:
+    """Where a renamed object is now; ``replaced_object_id`` is the object it renamed over, or None."""
+
+    object_id: int = 0
+    parent_id: int = 0
+    name: str = ""
+    path: str = ""
+    replaced_object_id: int | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileRenameResult:
+        """Build from the server's JSON representation."""
+        return FileRenameResult(
+            object_id=data.get("ObjectId", 0),
+            parent_id=data.get("ParentId", 0),
+            name=data.get("Name", ""),
+            path=data.get("Path", ""),
+            replaced_object_id=data.get("ReplacedObjectId"),
+        )
+
+
+@dataclass
+class FileEntryReference:
+    """A file, link, or folder: by ``path`` from the root, or by ``parent_id`` (None for the root folder) and ``name``.
+    Bytes that are not valid UTF-8 are fine in either. ``expect_kind`` (``FILE`` for anything but a folder, or
+    ``DIRECTORY``) refuses the other kind."""
+
+    path: KeyLike | None = None
+    parent_id: int | None = None
+    name: KeyLike | None = None
+    expect_kind: FileKind | str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body: dict[str, Any] = {}
+        if self.parent_id is not None:
+            body["ParentId"] = self.parent_id
+        if self.name is not None:
+            body.update(key_fields(self.name, "Name"))
+        if self.path is not None:
+            body.update(key_fields(self.path, "Path"))
+        if self.expect_kind is not None:
+            body["ExpectKind"] = self.expect_kind.value if isinstance(self.expect_kind, FileKind) else self.expect_kind
+        return body
+
+
+@dataclass
+class FileDeleteFailure:
+    """A name that a delete left, and why. ``path_bytes`` is set when the path is not valid UTF-8."""
+
+    path: str = ""
+    path_bytes: bytes | None = None
+    error: ApiError | str = ApiError.INTERNAL_ERROR
+    message: str = ""
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileDeleteFailure:
+        """Build from the server's JSON representation."""
+        encoded = data.get("PathBase64")
+        return FileDeleteFailure(
+            path=data.get("Path", ""),
+            path_bytes=base64.b64decode(encoded) if encoded else None,
+            error=_parse_lenient(ApiError, data.get("Error")) or ApiError.INTERNAL_ERROR,
+            message=data.get("Message", ""),
+        )
+
+
+@dataclass
+class FileDeleteStatus:
+    """How far a delete of files and folders is. ``QUEUED`` and ``RUNNING``: it goes on by itself. ``COMPLETED``: it
+    went through everything; ``failed`` names were left, and ``failures`` has the first 100 of them. ``CANCELLED``: it
+    was stopped. ``FAILED``: it gave up; see ``error``."""
+
+    job_id: str = ""
+    state: StorageJobState | str = StorageJobState.QUEUED
+    cancel_requested: bool = False
+    deleted: int = 0
+    failed: int = 0
+    failures: list[FileDeleteFailure] = field(default_factory=list)
+    error: str | None = None
+    created_utc: datetime | None = None
+    completed_utc: datetime | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileDeleteStatus:
+        """Build from the server's JSON representation."""
+        return FileDeleteStatus(
+            job_id=data.get("JobId", ""),
+            state=_parse_lenient(StorageJobState, data.get("State")) or StorageJobState.QUEUED,
+            cancel_requested=data.get("CancelRequested", False),
+            deleted=data.get("Deleted", 0),
+            failed=data.get("Failed", 0),
+            failures=[FileDeleteFailure.from_wire(failure) for failure in data.get("Failures") or []],
+            error=data.get("Error"),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            completed_utc=_parse_optional_datetime(data.get("CompletedUtc")),
+        )
+
+
+@dataclass
+class FileLinkRequest:
+    """Another name for a file: the file's ``object_id`` and the new name, by ``target_path`` or by
+    ``target_parent_id`` and ``target_name`` (or ``target_name_base64``)."""
+
+    object_id: int = 0
+    target_parent_id: int | None = None
+    target_name: str | None = None
+    target_name_base64: str | None = None
+    target_path: str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body: dict[str, Any] = {"ObjectId": self.object_id}
+        body.update(
+            _compact(
+                {
+                    "TargetParentId": self.target_parent_id,
+                    "TargetName": self.target_name,
+                    "TargetNameBase64": self.target_name_base64,
+                    "TargetPath": self.target_path,
+                }
+            )
+        )
+        return body
+
+
+@dataclass
+class FileReadResult:
+    """Bytes read from a file.
+
+    - ``data``: The bytes; fewer than asked for at the end of the file, and none past it.
+    - ``eof``: True when the read reached the end of the file.
+    - ``etag``: The committed content's ETag.
+    - ``object_id``, ``offset``: What was read, from where.
+    - ``change_counter``: The committed content's change counter.
+    - ``size_bytes``: The file's size, when the transport reports it (WebSocket does; REST does not).
+    """
+
+    data: bytes = b""
+    eof: bool = False
+    etag: str | None = None
+    object_id: int = 0
+    offset: int = 0
+    change_counter: int | None = None
+    size_bytes: int | None = None
+
+
+@dataclass
+class FileWriteResult:
+    """A write (``PUT .../fs/objects/{id}/data``). ``committed`` is False for a buffered write (``stable=False``),
+    which :meth:`~pepperx.PepperXClient.commit_file` commits. A ``write_verifier`` that changes between a buffered
+    write and its commit means the controller restarted and the write is lost; send it again."""
+
+    object_id: int = 0
+    offset: int = 0
+    bytes_written: int = 0
+    size_bytes: int = 0
+    committed: bool = False
+    write_verifier: str = ""
+    change_counter: int = 0
+    version_id: str = "null"
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileWriteResult:
+        """Build from the server's JSON representation."""
+        return FileWriteResult(
+            object_id=data.get("ObjectId", 0),
+            offset=data.get("Offset", 0),
+            bytes_written=data.get("BytesWritten", 0),
+            size_bytes=data.get("SizeBytes", 0),
+            committed=data.get("Committed", False),
+            write_verifier=data.get("WriteVerifier", ""),
+            change_counter=data.get("ChangeCounter", 0),
+            version_id=data.get("VersionId") or "null",
+        )
+
+
+@dataclass
+class FileCommitResponse:
+    """A commit of buffered writes (``POST .../fs/objects/{id}/commit``)."""
+
+    object_id: int = 0
+    committed: bool = True
+    write_verifier: str = ""
+    change_counter: int = 0
+    version_id: str = "null"
+    size_bytes: int = 0
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileCommitResponse:
+        """Build from the server's JSON representation."""
+        return FileCommitResponse(
+            object_id=data.get("ObjectId", 0),
+            committed=data.get("Committed", True),
+            write_verifier=data.get("WriteVerifier", ""),
+            change_counter=data.get("ChangeCounter", 0),
+            version_id=data.get("VersionId") or "null",
+            size_bytes=data.get("SizeBytes", 0),
+        )
+
+
+@dataclass
+class FileLockHolder:
+    """Who holds the byte-range lock that refused an operation (``Context.Holder`` of a ``LockConflict``)."""
+
+    client_id: str | None = None
+    owner: str | None = None
+    offset: int | None = None
+    length: int | None = None
+    instance_id: str | None = None
+    node_id: str | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileLockHolder:
+        """Build from the server's JSON representation."""
+        return FileLockHolder(
+            client_id=data.get("ClientId"),
+            owner=data.get("Owner"),
+            offset=data.get("Offset"),
+            length=data.get("Length"),
+            instance_id=data.get("InstanceId"),
+            node_id=data.get("NodeId"),
+        )

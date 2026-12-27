@@ -13,6 +13,9 @@
 #   8002  WebSockets               9000  Switchboard management   3002  Switchboard dashboard
 #   8003  MCP over HTTP
 #
+# NFS (2049, and 20048, 32803, and 111 for v3) and SMB (445) are off and their ports are commented out in the
+# switchboard service. docs/FILES.md turns them on.
+#
 # The controllers are one scalable service, "node". They answer every protocol and keep no data. Every
 # replica reads the same settings file; each generates its own cluster node ID at startup and registers it
 # in the database. Switchboard resolves the service name "node" into one origin instance per replica
@@ -61,7 +64,7 @@ x-storage-environment: &storage-environment
   PEPPERX_STORAGE_NODE_TELEMETRY_OTLP_PROTOCOL: "${PEPPERX_OTLP_PROTOCOL:-grpc}"
 
 x-storage-node: &storage-node
-  image: ${PEPPERX_STORAGE_IMAGE:-jchristn77/pepperx-storage}:${PEPPERX_VERSION:-v0.6.0}
+  image: ${PEPPERX_STORAGE_IMAGE:-jchristn77/pepperx-storage}:${PEPPERX_VERSION:-v0.7.0}
   restart: unless-stopped
   depends_on:
     otel-collector:
@@ -177,7 +180,7 @@ services:
 
   # Controllers (PepperX in Durable mode). Container names are chosen by compose: <project>-node-<n>.
   node:
-    image: ${PEPPERX_SERVER_IMAGE:-jchristn77/pepperx-server}:${PEPPERX_VERSION:-v0.6.0}
+    image: ${PEPPERX_SERVER_IMAGE:-jchristn77/pepperx-server}:${PEPPERX_VERSION:-v0.7.0}
     restart: unless-stopped
     deploy:
       replicas: ${PEPPERX_NODES:-3}
@@ -214,6 +217,15 @@ services:
       PEPPERX_TELEMETRY_ENABLED: "${PEPPERX_TELEMETRY_ENABLED:-true}"
       PEPPERX_TELEMETRY_OTLP_ENDPOINT: "${PEPPERX_OTLP_ENDPOINT:-http://otel-collector:4317}"
       PEPPERX_TELEMETRY_OTLP_PROTOCOL: "${PEPPERX_OTLP_PROTOCOL:-grpc}"
+      # The host ports below, so the dashboard shows addresses clients can use.
+      PEPPERX_PUBLIC_REST_PORT: "${PEPPERX_REST_PORT:-8000}"
+      PEPPERX_PUBLIC_S3_PORT: "${PEPPERX_S3_PORT:-8001}"
+      PEPPERX_PUBLIC_WS_PORT: "${PEPPERX_WS_PORT:-8002}"
+      PEPPERX_PUBLIC_MCP_HTTP_PORT: "${PEPPERX_MCP_HTTP_PORT:-8003}"
+      PEPPERX_PUBLIC_RESP_PORT: "${PEPPERX_RESP_PORT:-6379}"
+      PEPPERX_PUBLIC_NFS_PORT: "${PEPPERX_NFS_PORT:-2049}"
+      PEPPERX_PUBLIC_NFS_MOUNT_PORT: "${PEPPERX_NFS_MOUNT_PORT:-20048}"
+      PEPPERX_PUBLIC_SMB_PORT: "${PEPPERX_SMB_PORT:-445}"
       # PROXY protocol v2 on RESP and MCP over TCP, from the compose network only (where Switchboard
       # is). With it, CLIENT LIST and MCP rate limits see each client's own address instead of
       # Switchboard's. Accepting the header does nothing until Switchboard sends it: set ProxyProtocol
@@ -223,6 +235,17 @@ services:
       PEPPERX_RESP_TRUSTED_PROXIES: "${PEPPERX_TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8}"
       PEPPERX_MCP_TCP_PROXY_PROTOCOL: "${PEPPERX_PROXY_PROTOCOL:-true}"
       PEPPERX_MCP_TCP_TRUSTED_PROXIES: "${PEPPERX_TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8}"
+      # NFS and SMB, off by default (docs/FILES.md). Set these to true in .env and uncomment the ports of the
+      # switchboard service. Empty leaves the choice to config/node.json. Needs a PepperX server of version 0.7.0
+      # or later; older servers ignore these variables. Switchboard sends PROXY v2 on the NFS ports, so exports
+      # see each client's own address. SMB has no PROXY protocol: shares see Switchboard's address.
+      PEPPERX_NFS_ENABLED: "${PEPPERX_NFS_ENABLED:-}"
+      PEPPERX_NFS_SERVER_HOSTNAMES: "${PEPPERX_NFS_SERVER_HOSTNAMES:-}"
+      PEPPERX_NFS_PROXY_PROTOCOL: "true"
+      PEPPERX_NFS_TRUSTED_PROXIES: "${PEPPERX_TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8}"
+      PEPPERX_SMB_ENABLED: "${PEPPERX_SMB_ENABLED:-}"
+      # Encrypts the SMB account passwords in the database. Empty keeps a generated key beside them.
+      PEPPERX_SMB_ACCOUNT_KEY: "${PEPPERX_SMB_ACCOUNT_KEY:-}"
     volumes:
       # One settings file for every controller. Read-write so the dashboard's Settings page can save edits:
       # a controller writes /app/pepperx.json. Some changes apply at once on that controller; restart
@@ -240,8 +263,9 @@ services:
     networks:
       - pepperx
 
-  # Switchboard v7: one listener per PepperX port (four HTTP, two TCP), three for the web UIs, and the
-  # management API. Origins, endpoints, and TCP endpoints are in switchboard/sb.json.
+  # Switchboard v7: one listener per PepperX port (four HTTP, two TCP, and five TCP for NFS and SMB, whose
+  # ports are commented out below), three for the web UIs, and the management API. Origins, endpoints, and TCP
+  # endpoints are in switchboard/sb.json.
   switchboard:
     image: ${SWITCHBOARD_IMAGE:-jchristn77/switchboard}:${SWITCHBOARD_VERSION:-v7.6.1}
     container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-switchboard
@@ -261,6 +285,13 @@ services:
       - "${PEPPERX_MCP_HTTP_PORT:-8003}:8003"               # MCP over HTTP
       - "${PEPPERX_MCP_TCP_PORT:-8004}:8004"                # MCP over TCP
       - "${PEPPERX_RESP_PORT:-6379}:6379"                   # RESP
+      # File protocols (docs/FILES.md). Uncomment what you use, and set PEPPERX_NFS_ENABLED or
+      # PEPPERX_SMB_ENABLED in .env. NFS v4 needs only 2049; NFS v3 needs all four NFS ports, on these numbers.
+      # - "${PEPPERX_NFS_PORT:-2049}:2049"                  # NFS
+      # - "${PEPPERX_NFS_MOUNT_PORT:-20048}:20048"          # NFS v3 MOUNT
+      # - "${PEPPERX_NFS_LOCK_PORT:-32803}:32803"           # NFS v3 locks (NLM)
+      # - "${PEPPERX_NFS_RPCBIND_PORT:-111}:111"            # NFS v3 port lookup (rpcbind)
+      # - "${PEPPERX_SMB_PORT:-445}:445"                    # SMB
       - "${PEPPERX_MANAGEMENT_PORT:-9000}:9000"             # Switchboard management API
       - "${PEPPERX_DASHBOARD_PORT:-3000}:3000"              # PepperX dashboard
       - "${PEPPERX_GRAFANA_PORT:-3001}:3001"                # Grafana
@@ -298,7 +329,7 @@ services:
 
   # PepperX's dashboard, served through Switchboard on 3000.
   dashboard:
-    image: ${PEPPERX_DASHBOARD_IMAGE:-jchristn77/pepperx-dashboard}:${PEPPERX_VERSION:-v0.6.0}
+    image: ${PEPPERX_DASHBOARD_IMAGE:-jchristn77/pepperx-dashboard}:${PEPPERX_VERSION:-v0.7.0}
     container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-dashboard
     restart: unless-stopped
     environment:

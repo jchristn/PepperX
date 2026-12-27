@@ -12,8 +12,12 @@ namespace Test.Shared.Suites
     /// <summary>
     /// T-BIN-11 to T-BIN-60 (V020_PLAN.md Appendix A, M24-02): binary keys over RESP, compared byte for byte with
     /// Redis 8.12.1 in RESP2 and RESP3 for every family. Every key starts with the run's <c>{p}</c> and then holds
-    /// bytes from the "nasty key set" (NUL, lone continuation bytes, <c>\xff</c>, the U+FFFD encoding, an overlong
-    /// and a surrogate encoding, a truncated sequence, valid two- to four-byte characters, and whitespace).
+    /// bytes from the "nasty key set" (a control byte, lone continuation bytes, <c>\xff</c>, the U+FFFD encoding, an
+    /// overlong and a surrogate encoding, a truncated sequence, valid two- to four-byte characters, and whitespace).
+    /// Since 0.7.0 a key is a file path (archive/FILE_PROTOCOLS_PLAN.md F15) and cannot hold NUL, so the scripts that wrote keys
+    /// holding NUL use <c>\x1f</c> in its place; T-BIN-13 checks that NUL keys are refused. T-BIN-45B (NOGROUP errors for
+    /// missing keys) and T-BIN-60 (COMMAND GETKEYS) still name NUL keys: F15 refuses a key at write, and neither case writes
+    /// one, so PepperX answers exactly as Redis does in both modes (FP3.12 ran both against redis:8.12.1, RESP2 and RESP3).
     /// Memory mode is binary-correct after M24-02; Durable mode after M24-04, which stores keys as <c>bytea</c>.
     /// T-BIN-94 (M24-13) runs the differential fuzzer with its binary key alphabet over every fixed seed.
     /// </summary>
@@ -32,10 +36,11 @@ namespace Test.Shared.Suites
 
         private static readonly string _BaseId = "BinaryKeys";
 
-        // The nasty key set, in script notation, every key after the run's prefix.
+        // The nasty key set, in script notation, every key after the run's prefix. Since 0.7.0 a key cannot hold NUL (F15),
+        // so the control byte \x1f stands where the set had NUL; T-BIN-13 checks that the NUL forms (_NulTails) are refused.
         private static readonly string[] _Nasty = new string[]
         {
-            "\"{p}\\x00k\"", "\"{p}k\\x00k\"", "\"{p}k\\x00\"", "\"{p}\\x80\"", "\"{p}\\xff\"", "\"{p}\\xef\\xbf\\xbd\"", "\"{p}\\xc0\\x80\"",
+            "\"{p}\\x1fk\"", "\"{p}k\\x1fk\"", "\"{p}k\\x1f\"", "\"{p}\\x80\"", "\"{p}\\xff\"", "\"{p}\\xef\\xbf\\xbd\"", "\"{p}\\xc0\\x80\"",
             "\"{p}\\xed\\xa0\\x80\"", "\"{p}\\xe2\\x82\"", "\"{p}\\xc3\\xa9\"", "\"{p}\\xe2\\x82\\xac\"", "\"{p}\\xf0\\x9f\\x98\\x80\"",
             "\"{p}\\r\\n\\t \"", "\"{p}\\xff\\xff\\xff\\xff\\xff\\xff\""
         };
@@ -43,10 +48,16 @@ namespace Test.Shared.Suites
         // The same keys as bytes after the prefix (for the direct SCAN checks).
         private static readonly byte[][] _NastyBytes = new byte[][]
         {
-            new byte[] { 0x00, 0x6B }, new byte[] { 0x6B, 0x00, 0x6B }, new byte[] { 0x6B, 0x00 }, new byte[] { 0x80 }, new byte[] { 0xFF },
+            new byte[] { 0x1F, 0x6B }, new byte[] { 0x6B, 0x1F, 0x6B }, new byte[] { 0x6B, 0x1F }, new byte[] { 0x80 }, new byte[] { 0xFF },
             new byte[] { 0xEF, 0xBF, 0xBD }, new byte[] { 0xC0, 0x80 }, new byte[] { 0xED, 0xA0, 0x80 }, new byte[] { 0xE2, 0x82 },
             new byte[] { 0xC3, 0xA9 }, new byte[] { 0xE2, 0x82, 0xAC }, new byte[] { 0xF0, 0x9F, 0x98, 0x80 }, new byte[] { 0x0D, 0x0A, 0x09, 0x20 },
             new byte[] { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF }
+        };
+
+        // Keys holding NUL at the start, middle, and end, after the prefix: refused since 0.7.0 (F15, T-BIN-13).
+        private static readonly byte[][] _NulTails = new byte[][]
+        {
+            new byte[] { 0x00, 0x6B }, new byte[] { 0x6B, 0x00, 0x6B }, new byte[] { 0x6B, 0x00 }
         };
 
         #endregion
@@ -85,7 +96,7 @@ EXISTS ""{p}\xff"" ""{p}\x80"" ""{p}\xef\xbf\xbd"" ""{p}\xfe""
 "));
             cases.Add(Combined("T-BIN-12", "Each key of the nasty set round-trips through SET, GET, KEYS, and SCAN", NastyRoundTrip(), ScanNastyAsync));
             cases.Add(target == TestTargetEnum.Durable
-                ? new TestCaseDescriptor(_BaseId, "T-BIN-13", "T-BIN-13: NUL keys in Durable, including the extents row bytes", NulKeysDurableAsync)
+                ? new TestCaseDescriptor(_BaseId, "T-BIN-13", "T-BIN-13: NUL keys are refused (F15); the rest of the nasty set keeps its exact bytes in the extents rows", NulKeysDurableAsync)
                 : Skip("T-BIN-13", "NUL keys in Durable, including the extents row bytes", "Durable only"));
             cases.Add(P("T-BIN-14", "Keys differing in one invalid byte", @"
 SET ""{p}a\x80b"" one
@@ -104,21 +115,21 @@ GET ""{p}\xc3\xa9\x80""
             cases.Add(P("T-BIN-16", "DEL of the whole set in one call", "MSET " + Pairs() + "\nDEL " + String.Join(" ", _Nasty) + " {p}missing\nKEYS {p}*\nDEL " + String.Join(" ", _Nasty) + "\n"));
             cases.Add(P("T-BIN-17", "EXISTS counts, duplicates included", "MSET " + Pairs() + "\nEXISTS " + String.Join(" ", _Nasty) + "\nEXISTS " + _Nasty[4] + " " + _Nasty[4] + " " + _Nasty[5] + " {p}missing\nDEL " + _Nasty[4] + "\nEXISTS " + String.Join(" ", _Nasty) + "\n"));
             cases.Add(P("T-BIN-18", "TYPE per type on a binary key", @"
-SET ""{p}\xff\x00s"" v
-HSET ""{p}\xff\x00h"" f v
-RPUSH ""{p}\xff\x00l"" a
-SADD ""{p}\xff\x00t"" a
-ZADD ""{p}\xff\x00z"" 1 a
-XADD ""{p}\xff\x00x"" 1-1 f v
-PFADD ""{p}\xff\x00p"" a
-TYPE ""{p}\xff\x00s""
-TYPE ""{p}\xff\x00h""
-TYPE ""{p}\xff\x00l""
-TYPE ""{p}\xff\x00t""
-TYPE ""{p}\xff\x00z""
-TYPE ""{p}\xff\x00x""
-TYPE ""{p}\xff\x00p""
-TYPE ""{p}\xff\x00missing""
+SET ""{p}\xff\x1fs"" v
+HSET ""{p}\xff\x1fh"" f v
+RPUSH ""{p}\xff\x1fl"" a
+SADD ""{p}\xff\x1ft"" a
+ZADD ""{p}\xff\x1fz"" 1 a
+XADD ""{p}\xff\x1fx"" 1-1 f v
+PFADD ""{p}\xff\x1fp"" a
+TYPE ""{p}\xff\x1fs""
+TYPE ""{p}\xff\x1fh""
+TYPE ""{p}\xff\x1fl""
+TYPE ""{p}\xff\x1ft""
+TYPE ""{p}\xff\x1fz""
+TYPE ""{p}\xff\x1fx""
+TYPE ""{p}\xff\x1fp""
+TYPE ""{p}\xff\x1fmissing""
 TYPE ""{p}\xff""
 "));
             cases.Add(P("T-BIN-19", "OBJECT ENCODING, OBJECT FREQ, and OBJECT REFCOUNT on binary keys", @"
@@ -169,18 +180,18 @@ GETSET ""{p}\xed\xa0\x80"" z
 SETNX ""{p}\xed\xa0\x80"" q
 "));
             cases.Add(P("T-BIN-22", "Strings: counters and floats on binary keys", @"
-INCR ""{p}\x00""
-INCRBY ""{p}\x00"" 41
-DECR ""{p}\x00""
-DECRBY ""{p}\x00"" 2
-INCRBYFLOAT ""{p}\x00f"" 1.5
-GET ""{p}\x00""
-GET ""{p}\x00f""
-SETEX ""{p}\x00e"" 100 v
-PSETEX ""{p}\x00e2"" 100000 v
-@near=1 TTL ""{p}\x00e""
-@near=1000 PTTL ""{p}\x00e2""
-SUBSTR ""{p}\x00f"" 0 1
+INCR ""{p}\x1f""
+INCRBY ""{p}\x1f"" 41
+DECR ""{p}\x1f""
+DECRBY ""{p}\x1f"" 2
+INCRBYFLOAT ""{p}\x1ff"" 1.5
+GET ""{p}\x1f""
+GET ""{p}\x1ff""
+SETEX ""{p}\x1fe"" 100 v
+PSETEX ""{p}\x1fe2"" 100000 v
+@near=1 TTL ""{p}\x1fe""
+@near=1000 PTTL ""{p}\x1fe2""
+SUBSTR ""{p}\x1ff"" 0 1
 "));
             cases.Add(P("T-BIN-23", "Bits: SETBIT, BITCOUNT, BITPOS, BITFIELD, and BITOP into a binary destination", @"
 SETBIT ""{p}\xff\xfe"" 7 1
@@ -198,11 +209,11 @@ BITFIELD ""{p}\xe2\x82"" SET u8 0 255 GET u4 0 INCRBY u8 8 3
 BITFIELD_RO ""{p}\xe2\x82"" GET u8 0
 "));
             cases.Add(P("T-BIN-24", "HyperLogLog: PFADD, PFCOUNT over several binary keys, PFMERGE into a binary destination", @"
-PFADD ""{p}\xff\x00h1"" a b c
-PFADD ""{p}\x80\x00h2"" c d e
-PFCOUNT ""{p}\xff\x00h1""
-PFCOUNT ""{p}\xff\x00h1"" ""{p}\x80\x00h2""
-PFMERGE ""{p}\xef\xbf\xbd"" ""{p}\xff\x00h1"" ""{p}\x80\x00h2""
+PFADD ""{p}\xff\x1fh1"" a b c
+PFADD ""{p}\x80\x1fh2"" c d e
+PFCOUNT ""{p}\xff\x1fh1""
+PFCOUNT ""{p}\xff\x1fh1"" ""{p}\x80\x1fh2""
+PFMERGE ""{p}\xef\xbf\xbd"" ""{p}\xff\x1fh1"" ""{p}\x80\x1fh2""
 PFCOUNT ""{p}\xef\xbf\xbd""
 GET ""{p}\xef\xbf\xbd""
 TYPE ""{p}\xef\xbf\xbd""
@@ -214,10 +225,10 @@ EXISTS ""{p}\xff""
 GET ""{p}\x80""
 SET ""{p}\xef\xbf\xbd"" other
 RENAMENX ""{p}\x80"" ""{p}\xef\xbf\xbd""
-RENAMENX ""{p}\x80"" ""{p}\x00""
-GET ""{p}\x00""
-RENAME ""{p}\x00"" ""{p}\x00""
-RENAME ""{p}\xfe"" ""{p}\x00""
+RENAMENX ""{p}\x80"" ""{p}\x1f""
+GET ""{p}\x1f""
+RENAME ""{p}\x1f"" ""{p}\x1f""
+RENAME ""{p}\xfe"" ""{p}\x1f""
 HSET ""{p}\xc3h"" f v
 RENAME ""{p}\xc3h"" ""{p}\xc3\xa9h""
 HGETALL ""{p}\xc3\xa9h""
@@ -241,26 +252,26 @@ GET ""{p}\x80""
 ");
             cases.Add(RedisParityRunner.Case(_BaseId, "T-BIN-26", "T-BIN-26: Keys: COPY and MOVE with binary keys, across databases", copyMove));
             cases.Add(P("T-BIN-27", "Keys: EXPIRE, TTL, PERSIST, EXPIRETIME, TOUCH, UNLINK on binary keys", @"
-SET ""{p}\x00\xff"" v
-EXPIRE ""{p}\x00\xff"" 100
-@near=1 TTL ""{p}\x00\xff""
-PEXPIRE ""{p}\x00\xff"" 200000 GT
-@near=1000 PTTL ""{p}\x00\xff""
-EXPIREAT ""{p}\x00\xff"" 4102444800
-EXPIRETIME ""{p}\x00\xff""
-PEXPIRETIME ""{p}\x00\xff""
-PERSIST ""{p}\x00\xff""
-TTL ""{p}\x00\xff""
-TOUCH ""{p}\x00\xff"" ""{p}\x80"" ""{p}\x00\xff""
+SET ""{p}\x1f\xff"" v
+EXPIRE ""{p}\x1f\xff"" 100
+@near=1 TTL ""{p}\x1f\xff""
+PEXPIRE ""{p}\x1f\xff"" 200000 GT
+@near=1000 PTTL ""{p}\x1f\xff""
+EXPIREAT ""{p}\x1f\xff"" 4102444800
+EXPIRETIME ""{p}\x1f\xff""
+PEXPIRETIME ""{p}\x1f\xff""
+PERSIST ""{p}\x1f\xff""
+TTL ""{p}\x1f\xff""
+TOUCH ""{p}\x1f\xff"" ""{p}\x80"" ""{p}\x1f\xff""
 SET ""{p}\x80"" w
-UNLINK ""{p}\x00\xff"" ""{p}\x80"" ""{p}\xfe""
-EXISTS ""{p}\x00\xff"" ""{p}\x80""
+UNLINK ""{p}\x1f\xff"" ""{p}\x80"" ""{p}\xfe""
+EXISTS ""{p}\x1f\xff"" ""{p}\x80""
 TTL ""{p}\x80""
 "));
             RedisScript randomKey = RedisScript.Parse("T-BIN-28", @"
-SET ""{p}\xff\x00\x80"" v
+SET ""{p}\xff\x1f\x80"" v
 RANDOMKEY
-DEL ""{p}\xff\x00\x80""
+DEL ""{p}\xff\x1f\x80""
 RANDOMKEY
 ");
             randomKey.EmptyKey = true;
@@ -288,7 +299,7 @@ SET ""{p}axb"" 7
             cases.Add(Direct("T-BIN-30", "SCAN MATCH over bytes to completion, on both servers, for *, ?, ??, a byte class, and a byte prefix ending inside a character", ScanPatternsAsync));
             cases.Add(Direct("T-BIN-31", "SCAN TYPE with binary keys of every core type, on both servers", ScanTypeAsync));
             cases.Add(P("T-BIN-32", "SORT with BY and GET patterns holding binary bytes", @"
-RPUSH ""{p}\xff\x00list"" 1 2 3
+RPUSH ""{p}\xff\x1flist"" 1 2 3
 SET ""{p}\x80w_1"" 30
 SET ""{p}\x80w_2"" 10
 SET ""{p}\x80w_3"" 20
@@ -298,12 +309,12 @@ SET ""{p}\xc3\xa9o_3"" three
 HSET ""{p}\xe2\x82h_1"" f a
 HSET ""{p}\xe2\x82h_2"" f b
 HSET ""{p}\xe2\x82h_3"" f c
-SORT ""{p}\xff\x00list"" BY ""{p}\x80w_*""
-SORT ""{p}\xff\x00list"" BY ""{p}\x80w_*"" GET ""{p}\xc3\xa9o_*"" GET #
-SORT ""{p}\xff\x00list"" BY nosort GET ""{p}\xe2\x82h_*->f""
-SORT ""{p}\xff\x00list"" BY ""{p}\x80w_*"" DESC GET ""{p}\xc3\xa9o_*"" STORE ""{p}\xed\xa0\x80dst""
+SORT ""{p}\xff\x1flist"" BY ""{p}\x80w_*""
+SORT ""{p}\xff\x1flist"" BY ""{p}\x80w_*"" GET ""{p}\xc3\xa9o_*"" GET #
+SORT ""{p}\xff\x1flist"" BY nosort GET ""{p}\xe2\x82h_*->f""
+SORT ""{p}\xff\x1flist"" BY ""{p}\x80w_*"" DESC GET ""{p}\xc3\xa9o_*"" STORE ""{p}\xed\xa0\x80dst""
 LRANGE ""{p}\xed\xa0\x80dst"" 0 -1
-SORT_RO ""{p}\xff\x00list"" BY ""{p}\x80w_*"" GET ""{p}\xc3\xa9o_*""
+SORT_RO ""{p}\xff\x1flist"" BY ""{p}\x80w_*"" GET ""{p}\xc3\xa9o_*""
 "));
             cases.Add(P("T-BIN-33", "DUMP and RESTORE of every core type at a binary key", @"
 SET ""{p}\xffs"" hello
@@ -323,19 +334,19 @@ DUMP ""{p}\xffmissing""
 "));
             cases.Add(Direct("T-BIN-34", "RESTORE of each DUMP payload at another binary key reads back the same on both servers, and a time series DUMP is byte-equal to Redis", RestoreAsync));
             cases.Add(P("T-BIN-35", "Hashes on binary keys: HSET, HGETALL, HSCAN, HINCRBY, HRANDFIELD count", @"
-HSET ""{p}\x00\xff"" f1 v1 f2 v2 ""\xff"" ""\x80""
-HGET ""{p}\x00\xff"" ""\xff""
-@pairs HGETALL ""{p}\x00\xff""
-HLEN ""{p}\x00\xff""
-HINCRBY ""{p}\x00\xff"" n 5
-HINCRBYFLOAT ""{p}\x00\xff"" n 1.5
-HDEL ""{p}\x00\xff"" f1 nope
-HEXISTS ""{p}\x00\xff"" f2
-HSETNX ""{p}\x00\xff"" f2 x
-@unordered HKEYS ""{p}\x00\xff""
-HSTRLEN ""{p}\x00\xff"" f2
-HMGET ""{p}\x00\xff"" f2 n missing
-@len HRANDFIELD ""{p}\x00\xff"" 2
+HSET ""{p}\x1f\xff"" f1 v1 f2 v2 ""\xff"" ""\x80""
+HGET ""{p}\x1f\xff"" ""\xff""
+@pairs HGETALL ""{p}\x1f\xff""
+HLEN ""{p}\x1f\xff""
+HINCRBY ""{p}\x1f\xff"" n 5
+HINCRBYFLOAT ""{p}\x1f\xff"" n 1.5
+HDEL ""{p}\x1f\xff"" f1 nope
+HEXISTS ""{p}\x1f\xff"" f2
+HSETNX ""{p}\x1f\xff"" f2 x
+@unordered HKEYS ""{p}\x1f\xff""
+HSTRLEN ""{p}\x1f\xff"" f2
+HMGET ""{p}\x1f\xff"" f2 n missing
+@len HRANDFIELD ""{p}\x1f\xff"" 2
 "));
             cases.Add(P("T-BIN-36", "Hashes on binary keys with field expiry", @"
 HSET ""{p}\xc0\x80"" a 1 b 2 c 3
@@ -384,17 +395,17 @@ BRPOPLPUSH ""{p}\xffa"" ""{p}\xc3c"" 1
 LMPOP 2 ""{p}\xffa"" ""{p}\xc3c"" LEFT
 "));
             cases.Add(P("T-BIN-39", "Sets on binary keys: SADD, SMOVE, SISMEMBER, SMISMEMBER, SCARD, SPOP count", @"
-SADD ""{p}\x00s"" a b c ""\xff""
-SADD ""{p}\xff\x00"" c d
-SMOVE ""{p}\x00s"" ""{p}\xff\x00"" a
-SMOVE ""{p}\x00s"" ""{p}\xff\x00"" missing
-SISMEMBER ""{p}\xff\x00"" a
-SMISMEMBER ""{p}\x00s"" a b ""\xff""
-SCARD ""{p}\x00s""
-@unordered SMEMBERS ""{p}\x00s""
-@unordered SMEMBERS ""{p}\xff\x00""
-SREM ""{p}\x00s"" ""\xff""
-@len SPOP ""{p}\x00s"" 1
+SADD ""{p}\x1fs"" a b c ""\xff""
+SADD ""{p}\xff\x1f"" c d
+SMOVE ""{p}\x1fs"" ""{p}\xff\x1f"" a
+SMOVE ""{p}\x1fs"" ""{p}\xff\x1f"" missing
+SISMEMBER ""{p}\xff\x1f"" a
+SMISMEMBER ""{p}\x1fs"" a b ""\xff""
+SCARD ""{p}\x1fs""
+@unordered SMEMBERS ""{p}\x1fs""
+@unordered SMEMBERS ""{p}\xff\x1f""
+SREM ""{p}\x1fs"" ""\xff""
+@len SPOP ""{p}\x1fs"" 1
 "));
             cases.Add(P("T-BIN-40", "Sets on binary keys: SINTERSTORE, SUNIONSTORE, SDIFFSTORE, SINTERCARD, SINTER, SUNION, SDIFF", @"
 SADD ""{p}\xe2\x82a"" 1 2 3 4
@@ -438,15 +449,15 @@ ZRANGE ""{p}\xed\xa0\x80r"" 0 -1 WITHSCORES
 ZUNION 2 ""{p}\xc3a"" ""{p}\xc3\xa9b"" WITHSCORES
 "));
             cases.Add(P("T-BIN-43", "Geo on binary keys: GEOADD, GEOPOS, GEODIST, GEOSEARCH, GEOSEARCHSTORE into a binary destination", @"
-GEOADD ""{p}\xff\x00g"" 13.361389 38.115556 Palermo 15.087269 37.502669 Catania
-GEODIST ""{p}\xff\x00g"" Palermo Catania km
-GEOPOS ""{p}\xff\x00g"" Palermo nope
-GEOSEARCH ""{p}\xff\x00g"" FROMLONLAT 15 37 BYRADIUS 200 km ASC
-GEOSEARCHSTORE ""{p}\x80\x00dst"" ""{p}\xff\x00g"" FROMLONLAT 15 37 BYRADIUS 200 km ASC COUNT 1
-ZRANGE ""{p}\x80\x00dst"" 0 -1
-GEOSEARCHSTORE ""{p}\x80\x00dist"" ""{p}\xff\x00g"" FROMMEMBER Palermo BYBOX 400 400 km ASC STOREDIST
-ZRANGE ""{p}\x80\x00dist"" 0 -1
-GEORADIUS ""{p}\xff\x00g"" 15 37 200 km STORE ""{p}\xe2\x82r""
+GEOADD ""{p}\xff\x1fg"" 13.361389 38.115556 Palermo 15.087269 37.502669 Catania
+GEODIST ""{p}\xff\x1fg"" Palermo Catania km
+GEOPOS ""{p}\xff\x1fg"" Palermo nope
+GEOSEARCH ""{p}\xff\x1fg"" FROMLONLAT 15 37 BYRADIUS 200 km ASC
+GEOSEARCHSTORE ""{p}\x80\x1fdst"" ""{p}\xff\x1fg"" FROMLONLAT 15 37 BYRADIUS 200 km ASC COUNT 1
+ZRANGE ""{p}\x80\x1fdst"" 0 -1
+GEOSEARCHSTORE ""{p}\x80\x1fdist"" ""{p}\xff\x1fg"" FROMMEMBER Palermo BYBOX 400 400 km ASC STOREDIST
+ZRANGE ""{p}\x80\x1fdist"" 0 -1
+GEORADIUS ""{p}\xff\x1fg"" 15 37 200 km STORE ""{p}\xe2\x82r""
 TYPE ""{p}\xe2\x82r""
 "));
             cases.Add(P("T-BIN-44", "Streams on binary keys: XADD, XRANGE, XLEN, XREAD over several binary keys", @"
@@ -490,67 +501,67 @@ XINFO CONSUMERS ""{p}\xff\x80"" nog
 XREADGROUP GROUP ""g\x00x"" c STREAMS ""{p}\xff\x80"" >
 "));
             cases.Add(P("T-BIN-46", "JSON on binary keys: JSON.SET, JSON.GET, JSON.MSET, JSON.MGET, JSON.TYPE, JSON.NUMINCRBY", @"
-JSON.SET ""{p}\xff\x00j1"" $ ""{\""a\"":1,\""b\"":[1,2]}""
-JSON.SET ""{p}\x80\x00j2"" $ ""{\""a\"":2}""
-JSON.GET ""{p}\xff\x00j1""
-JSON.GET ""{p}\xff\x00j1"" $.a
-JSON.MGET ""{p}\xff\x00j1"" ""{p}\x80\x00j2"" ""{p}\xfe"" $.a
-JSON.MSET ""{p}\xc3\xa9j3"" $ ""[1]"" ""{p}\x80\x00j2"" $.c ""\""x\""""
-JSON.MGET ""{p}\xc3\xa9j3"" ""{p}\x80\x00j2"" $
-JSON.TYPE ""{p}\xff\x00j1"" $.b
-JSON.NUMINCRBY ""{p}\xff\x00j1"" $.a 2
-JSON.ARRAPPEND ""{p}\xff\x00j1"" $.b 3
-JSON.DEL ""{p}\x80\x00j2"" $.c
-JSON.GET ""{p}\x80\x00j2""
-TYPE ""{p}\xff\x00j1""
+JSON.SET ""{p}\xff\x1fj1"" $ ""{\""a\"":1,\""b\"":[1,2]}""
+JSON.SET ""{p}\x80\x1fj2"" $ ""{\""a\"":2}""
+JSON.GET ""{p}\xff\x1fj1""
+JSON.GET ""{p}\xff\x1fj1"" $.a
+JSON.MGET ""{p}\xff\x1fj1"" ""{p}\x80\x1fj2"" ""{p}\xfe"" $.a
+JSON.MSET ""{p}\xc3\xa9j3"" $ ""[1]"" ""{p}\x80\x1fj2"" $.c ""\""x\""""
+JSON.MGET ""{p}\xc3\xa9j3"" ""{p}\x80\x1fj2"" $
+JSON.TYPE ""{p}\xff\x1fj1"" $.b
+JSON.NUMINCRBY ""{p}\xff\x1fj1"" $.a 2
+JSON.ARRAPPEND ""{p}\xff\x1fj1"" $.b 3
+JSON.DEL ""{p}\x80\x1fj2"" $.c
+JSON.GET ""{p}\x80\x1fj2""
+TYPE ""{p}\xff\x1fj1""
 "));
             cases.Add(P("T-BIN-47", "Bloom on binary keys", @"
-BF.RESERVE ""{p}\xff\x00b"" 0.01 100
-BF.ADD ""{p}\xff\x00b"" a
-BF.MADD ""{p}\xff\x00b"" b c
-BF.EXISTS ""{p}\xff\x00b"" a
-BF.MEXISTS ""{p}\xff\x00b"" a z
-BF.INSERT ""{p}\x80\x00b"" ITEMS x y
-BF.CARD ""{p}\x80\x00b""
-BF.INFO ""{p}\xff\x00b"" ITEMS
-TYPE ""{p}\x80\x00b""
+BF.RESERVE ""{p}\xff\x1fb"" 0.01 100
+BF.ADD ""{p}\xff\x1fb"" a
+BF.MADD ""{p}\xff\x1fb"" b c
+BF.EXISTS ""{p}\xff\x1fb"" a
+BF.MEXISTS ""{p}\xff\x1fb"" a z
+BF.INSERT ""{p}\x80\x1fb"" ITEMS x y
+BF.CARD ""{p}\x80\x1fb""
+BF.INFO ""{p}\xff\x1fb"" ITEMS
+TYPE ""{p}\x80\x1fb""
 "));
             cases.Add(P("T-BIN-48", "Cuckoo on binary keys", @"
-CF.RESERVE ""{p}\xff\x00c"" 100
-CF.ADD ""{p}\xff\x00c"" a
-CF.ADDNX ""{p}\xff\x00c"" a
-CF.INSERT ""{p}\x80\x00c"" ITEMS x y x
-CF.EXISTS ""{p}\x80\x00c"" x
-CF.COUNT ""{p}\x80\x00c"" x
-CF.DEL ""{p}\x80\x00c"" x
-CF.MEXISTS ""{p}\xff\x00c"" a b
-TYPE ""{p}\xff\x00c""
+CF.RESERVE ""{p}\xff\x1fc"" 100
+CF.ADD ""{p}\xff\x1fc"" a
+CF.ADDNX ""{p}\xff\x1fc"" a
+CF.INSERT ""{p}\x80\x1fc"" ITEMS x y x
+CF.EXISTS ""{p}\x80\x1fc"" x
+CF.COUNT ""{p}\x80\x1fc"" x
+CF.DEL ""{p}\x80\x1fc"" x
+CF.MEXISTS ""{p}\xff\x1fc"" a b
+TYPE ""{p}\xff\x1fc""
 "));
             cases.Add(P("T-BIN-49", "Count-min on binary keys, CMS.MERGE into a binary destination", @"
-CMS.INITBYDIM ""{p}\xff\x00m1"" 100 5
-CMS.INITBYDIM ""{p}\x80\x00m2"" 100 5
+CMS.INITBYDIM ""{p}\xff\x1fm1"" 100 5
+CMS.INITBYDIM ""{p}\x80\x1fm2"" 100 5
 CMS.INITBYDIM ""{p}\xc3\xa9dst"" 100 5
-CMS.INCRBY ""{p}\xff\x00m1"" a 3 b 1
-CMS.INCRBY ""{p}\x80\x00m2"" a 2
-CMS.MERGE ""{p}\xc3\xa9dst"" 2 ""{p}\xff\x00m1"" ""{p}\x80\x00m2"" WEIGHTS 1 2
+CMS.INCRBY ""{p}\xff\x1fm1"" a 3 b 1
+CMS.INCRBY ""{p}\x80\x1fm2"" a 2
+CMS.MERGE ""{p}\xc3\xa9dst"" 2 ""{p}\xff\x1fm1"" ""{p}\x80\x1fm2"" WEIGHTS 1 2
 CMS.QUERY ""{p}\xc3\xa9dst"" a b c
 CMS.INFO ""{p}\xc3\xa9dst""
 "));
             cases.Add(P("T-BIN-50", "Top-K on binary keys", @"
-TOPK.RESERVE ""{p}\xff\x00k"" 3 50 4 0.9
-TOPK.ADD ""{p}\xff\x00k"" a b a c a
-TOPK.INCRBY ""{p}\xff\x00k"" b 5
-TOPK.QUERY ""{p}\xff\x00k"" a b z
-TOPK.LIST ""{p}\xff\x00k""
-TOPK.INFO ""{p}\xff\x00k""
-TYPE ""{p}\xff\x00k""
+TOPK.RESERVE ""{p}\xff\x1fk"" 3 50 4 0.9
+TOPK.ADD ""{p}\xff\x1fk"" a b a c a
+TOPK.INCRBY ""{p}\xff\x1fk"" b 5
+TOPK.QUERY ""{p}\xff\x1fk"" a b z
+TOPK.LIST ""{p}\xff\x1fk""
+TOPK.INFO ""{p}\xff\x1fk""
+TYPE ""{p}\xff\x1fk""
 "));
             cases.Add(P("T-BIN-51", "t-digest on binary keys, TDIGEST.MERGE into a binary destination", @"
-TDIGEST.CREATE ""{p}\xff\x00t1""
-TDIGEST.CREATE ""{p}\x80\x00t2""
-TDIGEST.ADD ""{p}\xff\x00t1"" 1 2 3
-TDIGEST.ADD ""{p}\x80\x00t2"" 10 20
-TDIGEST.MERGE ""{p}\xc3\xa9dst"" 2 ""{p}\xff\x00t1"" ""{p}\x80\x00t2""
+TDIGEST.CREATE ""{p}\xff\x1ft1""
+TDIGEST.CREATE ""{p}\x80\x1ft2""
+TDIGEST.ADD ""{p}\xff\x1ft1"" 1 2 3
+TDIGEST.ADD ""{p}\x80\x1ft2"" 10 20
+TDIGEST.MERGE ""{p}\xc3\xa9dst"" 2 ""{p}\xff\x1ft1"" ""{p}\x80\x1ft2""
 TDIGEST.MIN ""{p}\xc3\xa9dst""
 TDIGEST.MAX ""{p}\xc3\xa9dst""
 TDIGEST.QUANTILE ""{p}\xc3\xa9dst"" 0.5
@@ -558,32 +569,32 @@ TDIGEST.CDF ""{p}\xc3\xa9dst"" 2
 TYPE ""{p}\xc3\xa9dst""
 "));
             RedisScript tsRules = RedisScript.Parse("T-BIN-52", @"
-TS.CREATE ""{p}\xff\x00src""
-TS.CREATE ""{p}\x80\x00dst""
+TS.CREATE ""{p}\xff\x1fsrc""
+TS.CREATE ""{p}\x80\x1fdst""
 TS.CREATE ""{p}\xc3\xa9dst2""
-TS.CREATERULE ""{p}\xff\x00src"" ""{p}\x80\x00dst"" AGGREGATION sum 10
-TS.CREATERULE ""{p}\xff\x00src"" ""{p}\xc3\xa9dst2"" AGGREGATION max 10
-TS.CREATERULE ""{p}\xff\x00src"" ""{p}\xfe"" AGGREGATION max 10
-TS.ADD ""{p}\xff\x00src"" 1 1
-TS.ADD ""{p}\xff\x00src"" 2 2
-TS.ADD ""{p}\xff\x00src"" 11 5
-TS.RANGE ""{p}\x80\x00dst"" - +
+TS.CREATERULE ""{p}\xff\x1fsrc"" ""{p}\x80\x1fdst"" AGGREGATION sum 10
+TS.CREATERULE ""{p}\xff\x1fsrc"" ""{p}\xc3\xa9dst2"" AGGREGATION max 10
+TS.CREATERULE ""{p}\xff\x1fsrc"" ""{p}\xfe"" AGGREGATION max 10
+TS.ADD ""{p}\xff\x1fsrc"" 1 1
+TS.ADD ""{p}\xff\x1fsrc"" 2 2
+TS.ADD ""{p}\xff\x1fsrc"" 11 5
+TS.RANGE ""{p}\x80\x1fdst"" - +
 TS.RANGE ""{p}\xc3\xa9dst2"" - +
-@mask=memoryUsage TS.INFO ""{p}\xff\x00src""
-@mask=memoryUsage TS.INFO ""{p}\x80\x00dst""
-TS.DELETERULE ""{p}\xff\x00src"" ""{p}\xc3\xa9dst2""
-@mask=memoryUsage TS.INFO ""{p}\xff\x00src""
-TS.MADD ""{p}\xff\x00src"" 21 1 ""{p}\x80\x00dst"" 21 2
+@mask=memoryUsage TS.INFO ""{p}\xff\x1fsrc""
+@mask=memoryUsage TS.INFO ""{p}\x80\x1fdst""
+TS.DELETERULE ""{p}\xff\x1fsrc"" ""{p}\xc3\xa9dst2""
+@mask=memoryUsage TS.INFO ""{p}\xff\x1fsrc""
+TS.MADD ""{p}\xff\x1fsrc"" 21 1 ""{p}\x80\x1fdst"" 21 2
 ");
             tsRules.Database = 0;
             cases.Add(RedisParityRunner.Case(_BaseId, "T-BIN-52", "T-BIN-52: Time series: TS.CREATERULE from and to binary keys, TS.INFO rule and source bytes (database 0)", tsRules));
             RedisScript tsRename = RedisScript.Parse("T-BIN-53", @"
-TS.CREATE ""{p}\xff\x00a""
-TS.CREATE ""{p}\x80\x00b""
-TS.CREATERULE ""{p}\xff\x00a"" ""{p}\x80\x00b"" AGGREGATION avg 10
-RENAME ""{p}\x80\x00b"" ""{p}\xed\xa0\x80b""
-@mask=memoryUsage TS.INFO ""{p}\xff\x00a""
-RENAME ""{p}\xff\x00a"" ""{p}\xe2\x82a""
+TS.CREATE ""{p}\xff\x1fa""
+TS.CREATE ""{p}\x80\x1fb""
+TS.CREATERULE ""{p}\xff\x1fa"" ""{p}\x80\x1fb"" AGGREGATION avg 10
+RENAME ""{p}\x80\x1fb"" ""{p}\xed\xa0\x80b""
+@mask=memoryUsage TS.INFO ""{p}\xff\x1fa""
+RENAME ""{p}\xff\x1fa"" ""{p}\xe2\x82a""
 @mask=memoryUsage TS.INFO ""{p}\xed\xa0\x80b""
 TS.ADD ""{p}\xe2\x82a"" 1 4
 TS.ADD ""{p}\xe2\x82a"" 20 4
@@ -596,13 +607,13 @@ TS.CREATE {p}B LABELS g {p}
 TS.CREATE {p}a LABELS g {p}
 TS.CREATE ""{p}\xff"" LABELS g {p}
 TS.CREATE ""{p}\xc3\xa9"" LABELS g {p}
-TS.CREATE ""{p}\x00"" LABELS g {p}
+TS.CREATE ""{p}\x1f"" LABELS g {p}
 TS.CREATE {p}A LABELS g {p}
 TS.ADD {p}B 1 1
 TS.ADD {p}a 1 2
 TS.ADD ""{p}\xff"" 1 3
 TS.ADD ""{p}\xc3\xa9"" 1 4
-TS.ADD ""{p}\x00"" 1 5
+TS.ADD ""{p}\x1f"" 1 5
 TS.ADD {p}A 1 6
 TS.QUERYINDEX g={p}
 TS.MGET FILTER g={p}
@@ -611,18 +622,18 @@ TS.MREVRANGE - + WITHLABELS FILTER g={p}
 TS.MRANGE - + FILTER g={p} GROUPBY g REDUCE sum
 "));
             cases.Add(P("T-BIN-55", "Vector sets on binary keys", @"
-VADD ""{p}\xff\x00v"" VALUES 3 1 0 0 a
-VADD ""{p}\xff\x00v"" VALUES 3 0 1 0 b
-VADD ""{p}\xff\x00v"" VALUES 3 0.9 0.1 0 ""\xff""
-VCARD ""{p}\xff\x00v""
-VDIM ""{p}\xff\x00v""
-VSIM ""{p}\xff\x00v"" ELE a WITHSCORES
-VISMEMBER ""{p}\xff\x00v"" ""\xff""
-VREM ""{p}\xff\x00v"" b
-VCARD ""{p}\xff\x00v""
-TYPE ""{p}\xff\x00v""
-RENAME ""{p}\xff\x00v"" ""{p}\x80\x00v""
-VCARD ""{p}\x80\x00v""
+VADD ""{p}\xff\x1fv"" VALUES 3 1 0 0 a
+VADD ""{p}\xff\x1fv"" VALUES 3 0 1 0 b
+VADD ""{p}\xff\x1fv"" VALUES 3 0.9 0.1 0 ""\xff""
+VCARD ""{p}\xff\x1fv""
+VDIM ""{p}\xff\x1fv""
+VSIM ""{p}\xff\x1fv"" ELE a WITHSCORES
+VISMEMBER ""{p}\xff\x1fv"" ""\xff""
+VREM ""{p}\xff\x1fv"" b
+VCARD ""{p}\xff\x1fv""
+TYPE ""{p}\xff\x1fv""
+RENAME ""{p}\xff\x1fv"" ""{p}\x80\x1fv""
+VCARD ""{p}\x80\x1fv""
 "));
             cases.Add(FtsParity.Case(_BaseId, "T-BIN-56", "Query Engine: PREFIX with high bytes and a prefix ending inside a character; document ids in FT.SEARCH", RedisScript.Parse("T-BIN-56", @"
 FT.CREATE {p}idx1 ON HASH PREFIX 1 ""{p}caf\xc3"" SCHEMA t TEXT n NUMERIC
@@ -630,7 +641,7 @@ FT.CREATE {p}idx2 ON HASH PREFIX 2 ""{p}\xff"" ""{p}\x80"" SCHEMA t TEXT
 HSET ""{p}caf\xc3\xa9"" t hello n 1
 HSET ""{p}caf\xc3\xa8"" t hello n 2
 HSET ""{p}cafe"" t hello n 3
-HSET ""{p}\xff\x00doc"" t world
+HSET ""{p}\xff\x1fdoc"" t world
 HSET ""{p}\x80doc"" t world
 HSET ""{p}\xfedoc"" t world
 FT.SEARCH {p}idx1 hello SORTBY n
@@ -648,22 +659,22 @@ FT.AGGREGATE {p}idx * LOAD 1 @__key SORTBY 2 @n ASC
             cases.Add(Direct("T-BIN-58", "Query Engine: FT.INFO index_definition prefixes carry the prefix bytes exactly, on both servers", FtInfoPrefixesAsync));
             cases.Add(MultiConnectionScript.Case(_BaseId, "T-BIN-59", "T-BIN-59: MULTI/EXEC on binary keys, and WATCH on a binary key aborts after another connection writes it", @"
 a MULTI
-a SET ""{p}\xff\x00"" v
-a INCR ""{p}\x80\x00""
-a GET ""{p}\xff\x00""
+a SET ""{p}\xff\x1f"" v
+a INCR ""{p}\x80\x1f""
+a GET ""{p}\xff\x1f""
 a EXEC
-a WATCH ""{p}\xff\x00"" ""{p}\xef\xbf\xbd""
+a WATCH ""{p}\xff\x1f"" ""{p}\xef\xbf\xbd""
 b SET ""{p}\xef\xbf\xbd"" other
 a MULTI
-a SET ""{p}\xff\x00"" w
+a SET ""{p}\xff\x1f"" w
 a EXEC
-a GET ""{p}\xff\x00""
-a WATCH ""{p}\xff\x00""
+a GET ""{p}\xff\x1f""
+a WATCH ""{p}\xff\x1f""
 b SET ""{p}\xff"" unrelated
 a MULTI
-a SET ""{p}\xff\x00"" x
+a SET ""{p}\xff\x1f"" x
 a EXEC
-a GET ""{p}\xff\x00""
+a GET ""{p}\xff\x1f""
 "));
             cases.Add(P("T-BIN-60", "COMMAND GETKEYS and GETKEYSANDFLAGS return the binary key bytes", @"
 COMMAND GETKEYS SET ""{p}\xff\x00"" v
@@ -871,12 +882,12 @@ COMMAND GETKEYSANDFLAGS LMOVE ""{p}\xc3"" ""{p}\xc3\xa9"" LEFT RIGHT
             byte[][] tails = new byte[][]
             {
                 B("cafe"), new byte[] { 0x63, 0x61, 0x66, 0xC3, 0xA9 }, new byte[] { 0x63, 0x61, 0x66, 0xFF }, new byte[] { 0x63, 0x61, 0x66, 0xC3 },
-                new byte[] { 0x63, 0x61, 0x66, 0xE2, 0x82, 0xAC }, new byte[] { 0x00, 0x80 }, new byte[] { 0xFF, 0xFE }, B("a*b"), B("axb")
+                new byte[] { 0x63, 0x61, 0x66, 0xE2, 0x82, 0xAC }, new byte[] { 0x1F, 0x80 }, new byte[] { 0xFF, 0xFE }, B("a*b"), B("axb")
             };
             byte[][] patterns = new byte[][]
             {
                 B("*"), B("caf?"), B("caf??"), new byte[] { 0x63, 0x61, 0x66, 0x5B, 0x80, 0x2D, 0xFF, 0x5D, 0x2A }, new byte[] { 0x63, 0x61, 0x66, 0xC3, 0x2A },
-                new byte[] { 0x63, 0x61, 0x66, 0xC3, 0x3F }, new byte[] { 0x00, 0x2A }, new byte[] { 0xFF, 0x3F }, B("a\\*b"), B("a?b"), B("[^c]*")
+                new byte[] { 0x63, 0x61, 0x66, 0xC3, 0x3F }, new byte[] { 0x1F, 0x2A }, new byte[] { 0xFF, 0x3F }, B("a\\*b"), B("a?b"), B("[^c]*")
             };
             string prefixR = Prefix();
             string prefixP = Prefix();
@@ -928,7 +939,7 @@ COMMAND GETKEYSANDFLAGS LMOVE ""{p}\xc3"" ""{p}\xc3\xa9"" LEFT RIGHT
                 {
                     foreach (string[] w in writes)
                     {
-                        foreach (byte[] tail in new byte[][] { new byte[] { 0xFF, 0x00 }, new byte[] { 0x80 } })
+                        foreach (byte[] tail in new byte[][] { new byte[] { 0xFF, 0x1F }, new byte[] { 0x80 } })
                         {
                             byte[][] rArgs = new byte[w.Length][];
                             byte[][] pArgs = new byte[w.Length][];
@@ -965,8 +976,8 @@ COMMAND GETKEYSANDFLAGS LMOVE ""{p}\xc3"" ""{p}\xc3\xa9"" LEFT RIGHT
             return all;
         }
 
-        // T-BIN-13: keys holding NUL at the start, middle, and end (and the rest of the nasty set) are stored in
-        // extents.object_key with their exact bytes, and each reads back by those bytes.
+        // T-BIN-13: keys holding NUL at the start, middle, and end are refused, since 0.7.0 a key must be a file path (F15);
+        // the rest of the nasty set is stored in extents.object_key with its exact bytes, and each reads back by those bytes.
         private static async Task NulKeysDurableAsync(CancellationToken token)
         {
             RestTestServer server = await SharedServer.GetAsync(TestTargetEnum.Durable, token).ConfigureAwait(false);
@@ -976,6 +987,11 @@ COMMAND GETKEYSANDFLAGS LMOVE ""{p}\xc3"" ""{p}\xc3\xa9"" LEFT RIGHT
             {
                 using (RawResp client = await OpenAsync(endpoint, 0, 2, token).ConfigureAwait(false))
                 {
+                    for (int i = 0; i < _NulTails.Length; i++)
+                    {
+                        string reply = await client.CommandAsync(new byte[][] { B("SET"), Key(prefix, _NulTails[i]), B("n" + i.ToString(CultureInfo.InvariantCulture)) }).ConfigureAwait(false);
+                        Check.True(reply.StartsWith("-ERR invalid key ", StringComparison.Ordinal), "SET NUL key " + i.ToString(CultureInfo.InvariantCulture) + ": " + reply);
+                    }
                     for (int i = 0; i < _NastyBytes.Length; i++)
                     {
                         string reply = await client.CommandAsync(new byte[][] { B("SET"), Key(prefix, _NastyBytes[i]), B("v" + i.ToString(CultureInfo.InvariantCulture)) }).ConfigureAwait(false);
@@ -1068,7 +1084,7 @@ COMMAND GETKEYSANDFLAGS LMOVE ""{p}\xc3"" ""{p}\xc3\xa9"" LEFT RIGHT
                     {
                         foreach (string[] w in writes)
                         {
-                            byte[] key = Key(prefix, Concat(new byte[] { 0xFF, 0x00, 0x80 }, B(w[1])));
+                            byte[] key = Key(prefix, Concat(new byte[] { 0xFF, 0x1F, 0x80 }, B(w[1])));
                             byte[] copy = Key(prefix, Concat(new byte[] { 0xC3, 0xA9 }, B(w[1])));
                             byte[][] args = new byte[w.Length][];
                             for (int i = 0; i < w.Length; i++) args[i] = i == 1 ? key : Encoding.UTF8.GetBytes(w[i]);

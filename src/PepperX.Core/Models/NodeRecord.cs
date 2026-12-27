@@ -64,6 +64,12 @@ namespace PepperX.Core.Models
         public List<string> Protocols { get; set; } = new List<string>();
 
         /// <summary>
+        /// What this node's build understands (archive/FILE_PROTOCOLS_PLAN.md FP1.7), for example <c>content-forms-1</c>. Empty for a
+        /// node from before 0.7.0.
+        /// </summary>
+        public List<string> Capabilities { get; set; } = new List<string>();
+
+        /// <summary>
         /// Storage node that it runs itself, or null.
         /// </summary>
         public string? InProcessStorageNodeId { get; set; } = null;

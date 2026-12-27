@@ -37,7 +37,7 @@ namespace PepperX.Warden.Server.Routes
 
         private const string _Tag = "Settings";
         private static readonly WardenSerializer _Serializer = new WardenSerializer();
-        private static readonly string[] _LivePrefixes = new string[] { "Management.CorsOrigins", "RequestHistory.RetentionDays", "Audit.RetentionDays", "Shutdown.", "Scripting." };
+        private static readonly string[] _LivePrefixes = new string[] { "Management.CorsOrigins", "RequestHistory.RetentionDays", "Audit.RetentionDays", "Shutdown.", "Scripting.", "Files.", "DataPlane.Nfs.ServerHostnames", "DataPlane.Smb.ServerHostnames" };
         private readonly ManagementApi _Api;
         private readonly System.Threading.SemaphoreSlim _Gate = new System.Threading.SemaphoreSlim(1, 1);
 
@@ -164,6 +164,9 @@ namespace PepperX.Warden.Server.Routes
                     {
                         errors.Add(new SettingsFieldError("Auth", Clean(ex.Message)));
                     }
+
+                    SettingsFieldError? files = WardenSettingsManager.FileListenerProblem(next);
+                    if (files != null) errors.Add(files);
                 }
 
                 if (errors.Count > 0 || next == null) throw new ManagementException(400, "InvalidSettings", "The settings were not changed: " + errors.Count + " field(s) are invalid.", errors);
@@ -189,6 +192,8 @@ namespace PepperX.Warden.Server.Routes
                         foreach (string field in changed)
                         {
                             if (!field.StartsWith("DataPlane.", StringComparison.Ordinal)) continue;
+                            // The NFS and SMB listeners are Warden's own, not Switchboard's, and read their settings when they start.
+                            if (field.StartsWith("DataPlane.Nfs.", StringComparison.Ordinal) || field.StartsWith("DataPlane.Smb.", StringComparison.Ordinal)) continue;
                             bool listener = applied.RestartRequired.Exists(l => field == l || field.StartsWith(l + ".", StringComparison.Ordinal));
                             if (!listener) dataPlaneLive.Add(field);
                         }
@@ -218,6 +223,9 @@ namespace PepperX.Warden.Server.Routes
                 current.Audit.RetentionDays = next.Audit.RetentionDays;
                 current.Shutdown = next.Shutdown;
                 current.Scripting = next.Scripting;
+                current.Files = next.Files;
+                current.DataPlane.Nfs.ServerHostnames = new List<string>(next.DataPlane.Nfs.ServerHostnames);
+                current.DataPlane.Smb.ServerHostnames = new List<string>(next.DataPlane.Smb.ServerHostnames);
 
                 // S21.4: DataPlane.S3Protocol is read by the S3 decision handler on every request, so once the data plane
                 // took the change (dataPlaneLive) the running settings get it too; it is not a listener setting.

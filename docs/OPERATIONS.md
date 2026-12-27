@@ -103,6 +103,7 @@ change settings in it by hand. Storage nodes have their own file and variables
 | The other `PEPPERX_STORAGE_*` variables | `Storage.Distributed`: timeouts, failure detection, repair, and whether this controller runs storage jobs ([the full list](STORAGE.md#settings)) |
 | `PEPPERX_STORAGE_ROOT` | `Storage.Disk.RootDirectory`: the old files that `convert-storage` reads. Nothing else uses it |
 | `PEPPERX_REST_PORT`, `PEPPERX_S3_PORT`, `PEPPERX_WS_PORT`, `PEPPERX_MCP_HTTP_PORT`, `PEPPERX_MCP_TCP_PORT`, `PEPPERX_RESP_PORT` | Listener ports |
+| `PEPPERX_PUBLIC_REST_PORT`, `PEPPERX_PUBLIC_S3_PORT`, `PEPPERX_PUBLIC_WS_PORT`, `PEPPERX_PUBLIC_MCP_HTTP_PORT`, `PEPPERX_PUBLIC_RESP_PORT`, `PEPPERX_PUBLIC_NFS_PORT`, `PEPPERX_PUBLIC_NFS_MOUNT_PORT`, `PEPPERX_PUBLIC_SMB_PORT` | `PublicPorts.*`: the ports clients connect to when a container or load balancer publishes others. Used only for the addresses the dashboard's Connect page and `Protocols` of the settings response show; no listener binds them. 0 (the default) means the listener's own port. The compose files set them from the host ports |
 | `PEPPERX_RESP_PROXY_PROTOCOL`, `PEPPERX_RESP_TRUSTED_PROXIES` | `Resp.ProxyProtocol` ([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#proxy-protocol)) |
 | `PEPPERX_MCP_HOSTNAME` | `Mcp.Hostname`: `127.0.0.1` (the default), or `*` for all interfaces ([MCP_API.md](MCP_API.md#binding)) |
 | `PEPPERX_MCP_TCP_PROXY_PROTOCOL`, `PEPPERX_MCP_TCP_TRUSTED_PROXIES` | `Mcp.ProxyProtocol` |
@@ -116,7 +117,8 @@ change settings in it by hand. Storage nodes have their own file and variables
 | `PEPPERX_REST_TRUSTED_PROXIES`, `PEPPERX_S3_TRUSTED_PROXIES`, `PEPPERX_WS_TRUSTED_PROXIES`, `PEPPERX_MCP_HTTP_TRUSTED_PROXIES` | `Rest.TrustedProxies`, `S3.TrustedProxies`, `Websocket.TrustedProxies`, `Mcp.HttpTrustedProxies` ([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#forwarded-client-addresses-on-http)) |
 | `PEPPERX_TELEMETRY_ENABLED`, `PEPPERX_TELEMETRY_OTLP_ENDPOINT`, `PEPPERX_TELEMETRY_OTLP_PROTOCOL` | `Telemetry.*` ([TELEMETRY.md](TELEMETRY.md)) |
 | `PEPPERX_ANALYTICS_ENABLED` | `Analytics.Enabled` ([ANALYTICS.md](ANALYTICS.md)) |
-| `PEPPERX_EXPIRY_SWEEPER_ENABLED`, `PEPPERX_EXPIRY_SWEEP_INTERVAL_SECONDS`, `PEPPERX_EXPIRY_SWEEP_BATCH_SIZE` | `Expiry.*` |
+| `PEPPERX_EXPIRY_SWEEPER_ENABLED`, `PEPPERX_EXPIRY_SWEEP_INTERVAL_SECONDS`, `PEPPERX_EXPIRY_SWEEP_BATCH_SIZE` | `Expiry.*`: the defaults of the `expiry-sweep` schedule and the size of a sweep batch ([JOBS.md](JOBS.md#schedules)) |
+| `PEPPERX_JOBS_LEASE_SECONDS`, `PEPPERX_JOBS_POLL_MS`, `PEPPERX_JOBS_MAX_ATTEMPTS`, `PEPPERX_JOBS_BACKOFF_BASE_SECONDS`, `PEPPERX_JOBS_BACKOFF_MAX_SECONDS`, `PEPPERX_JOBS_RETENTION_HOURS`, `PEPPERX_JOBS_SCHEDULER_INTERVAL_MS`, `PEPPERX_JOBS_SUMMARY_INTERVAL_SECONDS` | `Jobs.*`: leases, retries, retention, and the scheduler of background jobs ([JOBS.md](JOBS.md#settings)) |
 | `PEPPERX_NOTIFICATIONS_ENABLED` | `Notifications.Enabled` |
 | `PEPPERX_RESP_SCRIPTING_*` | `Resp.Scripting.*`: whether Lua scripts run, on which protocols, and their limits ([RESP_API.md](RESP_API.md#settings-and-limits) lists the variables) |
 | `PEPPERX_BACKUP_RETENTION_DAYS`, `PEPPERX_BACKUP_MAX_BACKUPS` | `Backups.*` ([BACKUPS.md](BACKUPS.md)) |
@@ -167,7 +169,7 @@ curl -s -H 'Authorization: Bearer sbadmin' http://127.0.0.1:9000/_sb/v1.0/origin
 ```
 
 Controllers send a heartbeat every `Cluster.HeartbeatIntervalSeconds` (5). A controller with no heartbeat for
-`Cluster.NodeDeadAfterSeconds` (60) is listed as dead until the janitor removes it. The dashboard's
+`Cluster.NodeDeadAfterSeconds` (60) is listed as dead until the `cluster-cleanup` schedule removes it. The dashboard's
 Capacity view shows the same list.
 
 ---
@@ -348,8 +350,8 @@ Switchboard configuration.
 Upgrade storage nodes one at a time, with `docker compose up -d --no-deps storage-1` and so on, and wait for `Healthy` between them. They
 may run beside controllers of a neighboring version ([protocol versions](STORAGE_NODE_API.md#protocol-versions)).
 
-**A release that changes the schema or the file format** (for example 0.4.0 to 0.5.0, or 0.5.0 to
-0.6.0) needs every controller stopped first. Never run two versions against the same database at once: an
+**A release that changes the schema or the file format** (for example 0.5.0 to 0.6.0, or 0.6.0 to
+0.7.0) needs every controller stopped first. Never run two versions against the same database at once: an
 older controller does not know the newer data, and would serve it incorrectly.
 
 1. Copy the volumes ([Backups](#backups)). There is no supported downgrade: once a migration has run,
@@ -367,6 +369,53 @@ older controller does not know the newer data, and would serve it incorrectly.
    docker exec pepperx-postgres psql -U pepperx -d pepperx \
      -c 'SELECT version, description FROM schema_migrations ORDER BY version'
    ```
+
+### Upgrading to 0.7.0: keys that cannot be file paths
+
+From 0.7.0 every key must also be a file path, so that NFS and SMB can show it. The 0.7.0 migration renames the keys that cannot be,
+and records each rename:
+
+| Rule | What it renames | Example |
+|---|---|---|
+| `EmptySegment` | An empty part between two slashes | `logs//2026/a.txt` becomes `logs/_/2026/a.txt` |
+| `LeadingSlash` | A leading `/` | `/a` becomes `_/a` |
+| `DotSegment` | A `.` or `..` part | `a/../b` becomes `a/%2E%2E/b` |
+| `NulByte` | A NUL byte | the byte becomes `%00` |
+| `LongComponent` | A part over 255 bytes | the part is cut and given a hash of the whole part |
+| `FileDirectoryClash` | A key that other keys use as a folder | `a` beside `a/b` becomes `a.file` |
+| `TargetTaken` | A renamed key that already existed | `~` and the first 8 hex digits of the old key's SHA-256 go before the extension |
+
+Applications that use one of these keys have to use the new one afterwards. Find out before upgrading with `check-keys`, which prints
+what the migration would rename and changes nothing. It reads the database without migrating it, a 0.6.x database as well as a
+migrated one, so run it with the 0.7.0 binary and the controllers' settings before step 4 below:
+
+```bash
+dotnet PepperX.Server.dll check-keys [--container NAME] [--format text|csv] [--settings FILE]
+```
+
+| Option | Meaning |
+|---|---|
+| `--container NAME` | Only this container |
+| `--format text` | One line per key, then a count (the default) |
+| `--format csv` | `container,old_key,old_key_base64,new_key,rule`, header row first. A key that is not text has `old_key` empty and its bytes in `old_key_base64` |
+| `--settings FILE` | The settings file to read; otherwise the one the server reads, and the same environment variables |
+
+```text
+shop: 'logs//2026/a.txt' -> 'logs/_/2026/a.txt' (EmptySegment)
+shop: 'base64:Y2ZnAC94' -> 'cfg%00/x' (NulByte)
+2 key(s) would be renamed. The upgrade records each rename; GET /v1.0/admin/key-renames lists them afterwards.
+```
+
+| Exit code | Meaning |
+|---|---|
+| 0 | No key would be renamed |
+| 3 | Some keys would be renamed; the output lists them |
+| 1 | Refused: an unknown option, a `--format` other than `text` or `csv`, or settings with no PostgreSQL database (a Memory-mode controller keeps nothing to check) |
+
+After the upgrade, `GET /v1.0/admin/key-renames` lists each rename, with `Accept: text/csv` as CSV
+([Key renames](REST_API.md#key-renames)). The SDKs read them with `EnumerateKeyRenamesAsync` and `ExportKeyRenamesCsvAsync`
+(C#), `enumerate_key_renames` and `export_key_renames_csv` (Python), and `enumerateKeyRenames` and `exportKeyRenamesCsv`
+(JavaScript).
 
 ### Upgrading to 0.4.0
 
@@ -596,7 +645,7 @@ never deleted automatically ([STORAGE.md](STORAGE.md#files-without-a-database-re
 keeps nothing on disk.
 
 `FLUSHDB`, `FLUSHALL`, and transactions that delete more than 64 keys reply when the keys are deleted in PostgreSQL. The controller then
-removes the files and rows in the background, about 4,000 a second. If it stops meanwhile, the janitor of any controller goes on. With
+removes the files and rows in the background as a `TombstoneSweep` job, about 4,000 a second. If it stops meanwhile, any controller goes on. With
 fewer keys the files are removed before the reply, except that of a value that somebody still reads: it goes after the last reader.
 
 **Deleted keys can come back in a rebuild from files.** Only PostgreSQL knows that a key is deleted while its file still exists. If
@@ -624,9 +673,15 @@ curl -X POST http://127.0.0.1:8000/v1.0/admin/rehydrate -H 'Content-Type: applic
 docker compose run --rm node rehydrate --mode Verify          # the same from a container of its own
 ```
 
+Use the version that wrote the storage, or a later one: 0.6.x cannot read what 0.7.0 records there.
+
 With an empty database, run `rehydrate --mode Rebuild` before the controllers start. The command needs the storage nodes to be up. It gives back objects,
 containers, function libraries, and structured values as of their last snapshot, and the protection policies that containers had of their own. The default
 policy is made anew, with three copies for separate storage nodes.
+
+Read the report. `SnapshotObjectsMissing` above 0 means that container snapshots came back without some of their objects, and `Drift` names
+them with the reason. If a storage node was away, bring it back and run `Repair`, which adds them. After an upgrade, manifests of old
+snapshots can lack files until the `SnapshotManifests` job has written them again ([SNAPSHOTS.md](SNAPSHOTS.md#upgrading)).
 
 A single controller holds its volume locked while it runs. The command then answers `PepperX cannot rehydrate: Volume '...' is in use by another process`, so use the
 route, or stop the controller first.
@@ -788,6 +843,7 @@ stopped and started, while the stack scales from 2 to 3 controllers, and during 
 | A storage node exits with code 2 | Its settings or volumes cannot be used | The line after `PepperX storage node cannot start:` says what to do |
 | The storage health stays `Degraded` although all storage nodes are up | Repair cannot place a shard | `Repair.BlockedReason` and `Repair.PausedReason` in the storage health. With too few storage nodes for the policy, add one, or lower the policy with `Reprotect` ([STORAGE.md](STORAGE.md#when-something-fails)) |
 | A controller exits at startup with a settings error | An invalid or contradictory setting | The log line names the field and the fix |
+| A file stays locked or in use and nobody has it open | Its NFSv3 or SMB client vanished | See who holds it and release it: [Open files and locks](REST_API.md#open-files-and-locks) |
 | `502` from Switchboard on every request | No healthy controller | `docker compose ps`, then `docker compose logs node` |
 | `CLIENT LIST` shows one address for every client | PROXY protocol is off | [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#proxy-protocol) |
 | Every RESP connection closes at once after turning on PROXY protocol | Switchboard sends the header and the controller does not accept it (PepperX v0.2.0, or `Enabled` false, or Switchboard's address not in `TrustedProxies`) | Turn it on in PepperX first, then in Switchboard |

@@ -260,7 +260,10 @@ namespace Test.Shared.Suites.Warden
             Check.True(await f.Users.VerifyPasswordAsync(tenant.Id, "USER@example.com", "correct horse battery").ConfigureAwait(false) != null, "email case ignored");
             Check.True(await f.Users.VerifyPasswordAsync(tenant.Id, "user@example.com", "wrong password!").ConfigureAwait(false) == null, "wrong password");
             Check.True(await f.Users.VerifyPasswordAsync(tenant.Id, "nobody@example.com", "correct horse battery").ConfigureAwait(false) == null, "unknown email");
-            string json = JsonSerializer.Serialize(user);
+            // The one public field with the word in its name says when the SMB password was set (FP10.2a).
+            user.SmbPasswordEncrypted = "sealed-nt-hash";
+            string json = JsonSerializer.Serialize(user).Replace("SmbPasswordSetUtc", String.Empty, StringComparison.Ordinal);
+            Check.False(json.Contains("sealed-nt-hash", StringComparison.Ordinal), "the stored SMB password is never serialized");
             Check.False(json.Contains("Password", StringComparison.Ordinal) || json.Contains(user.PasswordHash, StringComparison.Ordinal), "password fields never serialized");
             await ExpectRuleAsync(IdentityRuleEnum.Invalid, () => f.Users.SetPasswordAsync(tenant.Id, user.Id, "short"), "minimum length").ConfigureAwait(false);
             await f.Users.SetPasswordAsync(tenant.Id, user.Id, "a brand new password").ConfigureAwait(false);

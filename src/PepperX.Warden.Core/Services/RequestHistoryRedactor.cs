@@ -28,7 +28,7 @@ namespace PepperX.Warden.Core.Services
             "authorization", "proxy-authorization", "cookie", "set-cookie", "x-password", "x-secret-key", "x-signature"
         };
 
-        private static readonly string[] _Fragments = new string[] { "api-key", "apikey", "api_key", "token", "secret", "password", "signature" };
+        private static readonly string[] _Fragments = new string[] { "api-key", "apikey", "api_key", "token", "secret", "password", "signature", "keytabbase64" };
 
         /// <summary>
         /// Whether a header, query parameter, or JSON property name carries a secret.

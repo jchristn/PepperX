@@ -64,6 +64,7 @@ namespace Test.Shared.Suites
             AddKeyCases(Add);
             AddVersioningCases(Add);
             AddS3BaselineCases(Add);
+            AddFileTreeCases(Add);
 
             return new TestSuiteDescriptor(suite, TestTarget.DisplayName("External clients (D42, T-EXT)", target), cases, null, async ct =>
             {

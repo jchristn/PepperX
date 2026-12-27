@@ -466,12 +466,13 @@ Helpers: `formatKey` (redis-cli quoted form for display), `keyOf` (the key to pa
 `keyToBytes`, `keyBytesToText` (null when not valid UTF-8), `isTextKey`, `isEmptyKey`, `readKey`,
 `keyToWire`, `keyToQuery`, and `EMPTY_KEY_MESSAGE`.
 
-Where the empty key works: the command interface (`executeCommand`, `executeCommandRequest`,
-`executeTransaction`, the convenience wrappers) over REST and WebSockets. The object methods
-(`writeObject`, `readObject`, `readObjectMetadata`, `updateExpiry`, `deleteObject`, `readValue`,
-`writeValue`, and their WebSocket forms) cannot address it: the server answers 400 with
-"The empty key is reachable only over RESP and the command interface." and the SDK raises a
-`PepperXError` carrying that message. Listings still return the empty key, as `key: ""`.
+Keys must be file paths (F15), so the server refuses the empty key on every protocol. On the
+command interface (`executeCommand`, `executeCommandRequest`, `executeTransaction`, the convenience
+wrappers) `""` still names it, distinct from a keyless command, and a command that writes it fails
+with `InvalidKey`. The object methods (`writeObject`, `readObject`, `readObjectMetadata`,
+`updateExpiry`, `deleteObject`, `readValue`, `writeValue`, and their WebSocket forms) get a 400 with
+"Keys must be file paths, so the empty key is refused on every protocol." and the SDK raises a
+`PepperXError` carrying that message.
 
 Over the command interface, replies that hold keys (`SCAN`, `KEYS`, `FT.SEARCH` ids) arrive base64
 when any key in them is binary; read them with `asBytes()`.
@@ -526,6 +527,12 @@ const snap = await client.createSnapshot('app', { name: 'before-migration', rete
 const page = await client.listSnapshots('app', { maxResults: 100 });
 const objects = await client.listSnapshotObjects('app', 'before-migration', { prefix: 'users/' });
 const old = await client.readSnapshotObject('app', 'before-migration', 'users/42');
+
+// The same as folders and files, as NFS shows them in .snapshot and SMB as previous versions.
+const holding = await client.listFolderSnapshots('app', 'root'); // or a folder's object ID; newest first
+const folder = await client.listSnapshotFiles('app', 'before-migration', 'users', { maxResults: 100 });
+const file = await client.readSnapshotFile('app', 'before-migration', 'users/42'); // by path, or { nodeId }
+const bytes = await client.readSnapshotFileData('app', 'before-migration', 'users/42', 0, 4096);
 
 // See what a rollback would change first. Nothing is written.
 const look = await client.previewSnapshotRollback('app', 'before-migration');
@@ -757,7 +764,25 @@ console.log(done.state === 'Completed' ? 'drained' : `stopped: ${done.error}`);
 check `state`. After `timeoutMs`, when you give one, it rejects with an `Error` named `TimeoutError`.
 
 `enumerate...` methods return one page and take a query. `allStorageNodes`, `allStorageVolumes`, `allStorageJobs`,
-`allRebalanceMoves`, `allUnreadableObjects`, and `allOrphanShards` read every page.
+`allJobs`, `allRebalanceMoves`, `allUnreadableObjects`, and `allOrphanShards` read every page.
+
+Every background job, whatever its kind (`Backup`, `Clone`, `ContainerDelete`, `Rename`, and the others of `GET /v1.0/admin/jobs/kinds`), is read through the jobs routes under `/v1.0/admin/jobs` (global administrators only).
+`listJobs` sends a `JobQuery` (`kind`, `state`, `container`, `tenantId`, `parentJobId`, `scheduleId`, and the paging fields) in the
+query string, `enumerateJobs` sends it as a body, and `allJobs` reads every page. `readJob` reads one (null when there is none),
+`cancelJob` cancels one (409 `Conflict` when its kind cannot be cancelled or it has ended), and `retryJob` queues a `Failed` one
+again (409 `Conflict` for any other state). `readJobSummary` returns `pending`, `failed`, `lagSeconds`, and the same for each kind;
+`listJobKinds` lists the kind registry. `listJobSchedules`, `readJobSchedule`, `updateJobSchedule` (`enabled`, `intervalSeconds` or
+`cron`, or `reset` alone), and `runJobSchedule` manage the schedules by identifier or name; `listLivenessLoops` lists the liveness
+loops of the controller. The WebSocket client has the same methods.
+
+```ts
+const summary = await client.readJobSummary();
+if (summary.failed > 0) {
+  for await (const job of client.allJobs({ state: 'Failed' })) await client.retryJob(job.id);
+}
+await client.updateJobSchedule('expiry-sweep', { intervalSeconds: 600 });
+const run = await client.runJobSchedule('expiry-sweep');
+```
 
 ```ts
 for await (const volume of client.allStorageVolumes({ minFillPercent: 80, fullestFirst: true })) {
@@ -804,6 +829,212 @@ shards on them were not rebuilt elsewhere, and `purgeOrphanShards` (`confirm: tr
 
 `read...` methods resolve to null and `deleteProtectionPolicy` to false for an ID that does not exist; the others throw.
 
+## Key renames and file-path errors
+
+From 0.7.0 every key must also be a file path. The 0.7.0 migration renames the keys that cannot be (an empty part, a leading `/`, a
+`.` or `..` part, a NUL byte, a part over 255 bytes, a file and folder clash, or a taken target) and records each rename.
+`PepperXClient` lists the records ([Key renames](../../docs/REST_API.md#key-renames)); a Memory-mode node lists none:
+
+```ts
+const page = await client.enumerateKeyRenames({ container: 'shop', rule: 'NulByte' });
+for await (const rename of client.allKeyRenames({ container: 'shop' })) {
+  console.log(rename.oldKey ?? `base64:${rename.oldKeyBase64}`, '->', rename.newKey, rename.rule);
+}
+const csv = await client.exportKeyRenamesCsv({ container: 'shop' }); // header row first, unpaged
+```
+
+`exportKeyRenamesCsv` applies `container`, `rule`, `createdAfterUtc`, and `createdBeforeUtc` and ignores paging.
+
+The file-path errors throw subclasses of `PepperXError`: `InvalidKeyError` (400; `key`, `reason`, and `part` from the error's
+`Context`), `AlreadyExistsError`, `NotADirectoryError`, `IsADirectoryError`, `NotAFileError`, `RenameCycleError`, and
+`NameCaseConflictError` (409 each).
+
+## Files
+
+The node filesystem API (`/v1.0/containers/{container}/fs`) works on the same objects as the other protocols, by path and by
+object ID: resolve a path, list a folder by page, create, remove, rename, and link names, read and write bytes by range, and
+commit buffered writes. `PepperXClient` and `PepperXWebsocketClient` have the same methods. The root folder's ID is `'root'`;
+a name or path given as a `Uint8Array` is sent as base64 (`NameBase64`, `PathBase64`).
+
+```ts
+await client.createDirectories('shop', 'reports/2026');
+await client.writeFileByPath('shop', 'reports/2026/q1.csv', 'id,sku,qty\n1,A-7,3\n');
+
+const found = await client.resolvePath('shop', 'reports/2026/q1.csv'); // null when missing
+if (found) {
+  const { objectId } = found.object;
+  await client.writeFile('shop', objectId, found.object.sizeBytes, '2,B-1,9\n'); // stable: true by default
+  const part = await client.readFile('shop', objectId, 0, 4096); // { data, eof, etag, ... }, null for a stale ID
+  await client.updateFileAttributes('shop', objectId, { mode: '0640' }, part?.etag);
+}
+
+for await (const entry of client.allEntries('shop', found!.parentId, { includeAttributes: true })) {
+  console.log(entry.name, entry.kind, entry.attributes?.sizeBytes);
+}
+
+await client.renamePath('shop', 'reports/2026', 'archive/2026');
+await client.removeEntry('shop', 'root', 'old.txt', 'File'); // false when it did not exist
+
+const archive = await client.openZip('shop', ['archive/2026']); // a ReadableStream, REST only
+const started = await client.deleteFiles('shop', ['archive/2026']); // folders with everything in them, up to 1000 entries
+const ended = await client.waitForFileDelete('shop', started.jobId); // a large delete goes on after the call
+console.log(ended.deleted, ended.failures); // what was left, and why
+```
+
+`enumerateEntries` returns one page; `allEntries` follows `continuationToken`. `createEntry` takes `name` or `path`, `kind`
+(`File`, `Directory`, `Symlink`), `mode` as an octal string, and `exclusive` (default true). `rename` and `link` take folder IDs
+and names, or paths. `writeFile(container, id, offset, data, { stable: false })` buffers the write on the controller that took
+it; call `commitFile` on the same controller. Keep `stable: true` behind a balancer that spreads requests.
+`readFileByPath` follows links; `resolvePath` follows them only with `{ followSymlinks: true }`.
+
+`resolvePath`, `readFileObject`, `readFile`, and `readFileByPath` resolve null for a 404, `removeEntry` resolves false, and
+other failures throw: `StaleObjectError` (404, the ID names nothing; resolve the path again), `AlreadyExistsError` (with
+`objectId`), `NotADirectoryError`, `IsADirectoryError`, `NotAFileError`, `RenameCycleError`, `NameCaseConflictError`,
+`LockConflictError` (with `holder`), `ShareModeConflictError`, `TooManyLinksError` (409 each), `InvalidKeyError` (400), and
+`WriteBufferFullError` (503; retry after `retryAfter` seconds). A folder that is not empty is a `PepperXError` with
+`errorType` `NotEmpty`.
+
+## NFS exports
+
+`PepperXClient` manages the controller's NFS exports (`/v1.0/admin/nfs/exports`, see the NFS exports section of
+[docs/REST_API.md](../../docs/REST_API.md)). An export publishes a folder of a container, the root by default, to clients in
+the given networks, which mount `host:/{name}`. The export holds the folder's object ID, so it follows a later rename.
+
+```ts
+import { nfsExportToRequest } from '@joelchristner/pepperx-sdk';
+
+let entry = await client.createNfsExport({
+  name: 'shop',
+  containerName: 'shop',
+  path: '', // the container root
+  clientNetworks: ['10.0.4.0/24'],
+  squash: 'Root', // the default; 'None' and 'All' are the others
+});
+for (const warning of entry.warnings ?? []) console.log(warning); // for example, NFS is off
+
+const page = await client.enumerateNfsExports({ containerName: 'shop' });
+for await (const each of client.allNfsExports({ prefix: 'shop' })) console.log(each.name);
+
+const current = await client.readNfsExport(entry.id); // null when missing
+entry = await client.updateNfsExport(entry.id, { ...nfsExportToRequest(current!), readOnly: true }); // full replace
+const deleted = await client.deleteNfsExport(entry.id); // false when it did not exist
+```
+
+| Method | Route |
+|---|---|
+| `createNfsExport(request)` | `POST /v1.0/admin/nfs/exports`; the answer carries `warnings` |
+| `enumerateNfsExports(query)`, `allNfsExports(query)` | `POST .../enumerate` (`maxResults`, `skip`, `continuationToken`, `containerName`, `prefix`); ordered by name |
+| `readNfsExport(id)` | `GET .../{id}`; null on 404 |
+| `updateNfsExport(id, request)` | `PUT .../{id}`, a full replace; start from `nfsExportToRequest(entry)` |
+| `deleteNfsExport(id)` | `DELETE .../{id}`; false on 404 |
+
+Every field of `NfsExportRequest` is sent, the defaults filled in: `path` `''`, `readOnly` false, `squash` `'Root'`,
+`anonymousUid` and `anonymousGid` 65534 (0 to 4294967294, `NFS_MAX_ID`; outside that the call throws `RangeError`), `requireTls`
+false. `warnings` (create and update only, otherwise null) says when NFS is off on the controller, when `0.0.0.0/0` or `::/0`
+lets any address mount, and when `squash` is `'None'`. `lastClientAddress` and `lastClientUtc` are the last client that
+mounted. Errors: an empty or invalid field is a `PepperXError` with `errorType` `BadRequest` (400; the body's `Context.Field`
+names it), a missing container or folder `NotFound` (404), a taken name or `requireTls` without an `Nfs.Tls` certificate
+`Conflict` (409), and a `path` that names a file `NotADirectoryError` (409).
+
+### NFS settings
+
+`ServerSettings.nfs` is the `Nfs` block of the settings: hostname, ports, versions, `tls`, grace period, limits, and
+`proxyProtocol`. It never holds the file handle secret, which is set only in the controller's environment
+(`PEPPERX_NFS_FILE_HANDLE_SECRET`). `protocols` lists `NFS` with scheme `nfs`. `updateSettings` takes the fields below.
+`nfsGracePeriodSeconds`, `nfsSnapshotDirectory`, and `nfsServerHostnames` apply at once, the others at the next start; an empty string clears a
+TLS file.
+
+`nfsEnabled`, `nfsHostname`, `nfsPort`, `nfsMountPort`, `nfsLockManagerPort`, `nfsRpcBindPort`, `nfsNsmPort`,
+`nfsEnableNsmUdp`, `nfsServerHostnames`, `nfsEnableV3`, `nfsEnableV40`, `nfsEnableV41`, `nfsEnableV42`,
+`nfsTlsPemCertificateFile`, `nfsTlsPemPrivateKeyFile`, `nfsTlsRequired`, `nfsGracePeriodSeconds`,
+`nfsSnapshotDirectory`, `nfsProxyProtocolEnabled`, `nfsTrustedProxies`, `nfsProxyProtocolHeaderTimeoutMs`,
+`nfsMaxConnections`, `nfsMaxIoBytes`.
+
+`ServerSettings.files` is the `Files` block ([docs/STORAGE.md](../../docs/STORAGE.md#files-settings)), changed with the fields below.
+`filesRenameWorkers` and `filesDeferredDeleteWorkers` apply at the next start, the others at once. The two modes are numbers, not octal strings:
+0644 is `0o644`.
+
+`filesPieceBytes`, `filesInlineMaxBytes`, `filesManifestCheckpointEvery`, `filesDefaultFileMode`,
+`filesDefaultDirectoryMode`, `filesDefaultUid`, `filesDefaultGid`, `filesFeatureCheckIntervalSeconds`,
+`filesEntryCacheEntries`, `filesWriteBackMaxBytes`, `filesWriteBackMaxAgeMs`, `filesCompactionMaxBytesPerSecond`,
+`filesLockLeaseSeconds`, `filesRenameBatchKeys`, `filesRenameWorkers`, `filesDeferredDeleteIntervalSeconds`,
+`filesDeferredDeleteBatchSize`, `filesDeferredDeleteWorkers`, `filesMaxSymlinkDepth`, `filesMaxLinkCount`,
+`filesEnforceModeBits`.
+
+## File sharing
+
+SMB shares and SMB accounts of the controller (`/v1.0/admin/smb/shares` and `/v1.0/admin/smb/accounts`, see
+[docs/SMB.md](../../docs/SMB.md)). They work whether or not `Smb.Enabled` is set; a change reaches this controller's listener at
+once. Shares are addressed by ID (`shr_...`), accounts by name, ignoring case. `PepperXClient` and `PepperXWebsocketClient` have
+the same methods.
+
+```ts
+await client.createSmbAccount({ name: 'alice', uid: 1000, gid: 1000, groups: [2000], password: 'correct horse battery' });
+
+const share = await client.createSmbShare({
+  name: 'shop',
+  containerName: 'shop',
+  path: '', // the container root; a folder follows renames
+  clientNetworks: ['10.0.4.0/24'],
+  accounts: ['alice'], // left out or null: every account
+  encryption: 'Required',
+});
+for (const warning of share.warnings ?? []) console.warn(warning); // SMB off, guests off, Memory mode
+
+const { password } = await client.generateSmbAccountPassword('alice'); // shown this once
+await client.setSmbAccountPassword('alice', 'another long password');
+
+for await (const item of client.allSmbShares({ container: 'shop' })) {
+  console.log(item.name, item.path, item.lastClientAddress);
+}
+```
+
+| Method | Does |
+|---|---|
+| `createSmbShare(request)`, `updateSmbShare(id, request)` | Create a share; replace the whole share (a field left out takes its default) |
+| `enumerateSmbShares(query)`, `allSmbShares(query)` | One page, or every share; filters `container`, `prefix`; ordered by name |
+| `readSmbShare(id)`, `deleteSmbShare(id)` | null and false on 404; deleting leaves the files |
+| `createSmbAccount(request)`, `updateSmbAccount(name, request)` | Create an account; replace `uid`, `gid`, and `groups` (the password stays; `password` is refused) |
+| `enumerateSmbAccounts(query)`, `allSmbAccounts(query)` | One page, or every account; filters `source` (`'Api'`, `'Settings'`), `prefix` |
+| `readSmbAccount(name)`, `deleteSmbAccount(name)` | null and false on 404 |
+| `setSmbAccountPassword(name, password)`, `generateSmbAccountPassword(name)` | `{ name, password, passwordSetUtc }`; `password` is null unless generated |
+
+Neither the password nor its NT one-way function value is ever returned: an account shows `hasPassword` and
+`passwordSetUtc`. Accounts from `Smb.Accounts` list with `source` `'Settings'`; changing or deleting one throws a `PepperXError`
+with 409 `Conflict`. A `path` that names a file throws `NotADirectoryError`. Over WebSockets the methods are the `SmbShare*` and
+`SmbAccount*` operations with the share ID or account name in `Key`.
+
+`ServerSettings.smb` is the `Smb` block of the settings (never the account key), and `protocols` lists `SMB` with scheme `smb`.
+`updateSettings` takes `smbEnabled`, `smbPort`, `smbMinDialect`, `smbMaxDialect`, `smbServerName`, and `smbMaxConnections` (at
+the next start) and `smbAllowGuest`, `smbPreviousVersions`, `smbGuestUid`, `smbGuestGid`, `smbMaxCredits`, and
+`smbMinAccountPasswordLength` (live).
+
+## Open files and locks
+
+The files that NFS and SMB clients have open and the byte ranges they have locked (`/v1.0/admin/files/holds`), on every
+controller and on Warden's file servers. Release what a client left behind when it is gone for good: nothing checks that it
+is, and a client that is still there loses its lock or open file without being asked.
+
+```ts
+for await (const hold of client.allFileHolds({ kind: 'Lock', containers: ['shop'] })) {
+  console.log(hold.path, 'locked by', hold.clientName, 'since', hold.sinceUtc, hold.id);
+}
+
+const result = await client.releaseFileHolds({ id: holdId, reason: 'build-07 was replaced' });
+for (const item of result.items) console.log(item.hold.path, item.outcome, item.message);
+
+await client.releaseFileHolds({ clientId });   // everything it holds; containers limits it
+```
+
+| Method | Purpose |
+|---|---|
+| `enumerateFileHolds(query)`, `allFileHolds(query)` | One page, or all; filters `kind`, `protocol`, `clientId`, `nodeId`, `containers`; the oldest first |
+| `releaseFileHolds(request)` | `{ released, pending, failed, items }`; exactly one of `id` and `clientId`; throws on 404 |
+
+A release takes up to about 10 seconds when another controller or a Warden serves the client, so do not set `timeoutMs`
+lower. An item that is still `Pending` then is released by that server when it can. Over WebSockets the methods are the
+`FileHoldEnumerate` and `FileHoldRelease` operations. Offsets and lengths of a lock above 2^53 are rounded.
+
 ## WebSockets
 
 Browsers supply a `WebSocket` global; on Node, pass an implementation such as [`ws`](https://www.npmjs.com/package/ws):
@@ -827,6 +1058,16 @@ await client.close();
 The WebSocket client supports the same expiry options on `writeObject` and `createContainer`, plus
 `updateExpiry`. `readObjectResult` returns the payload together with its expiry.
 
+`updateObjectMetadata` changes labels, tags, the metadata object (or clears it with `clearObject`), and file
+attributes through the `ObjectUpdateMetadata` operation, with the same `UpdateMetadataOptions` and
+`ObjectWriteResult` as the REST client; the payload is kept. The key may be a string or a `Uint8Array` (sent as
+`KeyBase64`), and `versionId` addresses one version: a noncurrent version takes labels and tags only, and
+`fileAttributes` are refused with a version ID.
+
+```js
+const updated = await client.updateObjectMetadata('events', 'e-1', { labels: ['processed'], tags: { stage: 'done' } });
+```
+
 [User metadata and content headers](#user-metadata-and-content-headers) travel in the `ObjectWrite` body
 (`UserMetadata`, `ContentDisposition`, `ContentEncoding`, `ContentLanguage`, `CacheControl`, `ExpiresHeader`), so any
 text survives, non-ASCII too, and `readObjectResult` and `readObjectMetadata` return them exactly. `readObject` and
@@ -841,7 +1082,11 @@ Subscribe a connection to object changes and receive them as listener callbacks.
 `Written`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`, and `Modified` (a command
 changed a structured value in place; `event.command` names it, for example `hset`, and
 `event.valueType` and `event.version` describe the result), and for a container's snapshots and clones
-`SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed`. Every filter field is optional, including
+`SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed`, and
+`Renamed`: one event per rename, also for a folder with everything under it, with `key` the new key and `previousKey`
+the old one (a folder's keys end in `/`; `previousKeyBytes` holds the bytes, also when the old key is not valid UTF-8).
+A rename that replaced a target also sends `Deleted` for the target. `objectId` is the object's ID, which a rename does not
+change (null when it is not known). Every filter field is optional, including
 `valueTypes`, which limits events to keys of the listed value types.
 
 ```ts
@@ -985,8 +1230,9 @@ await acme.users.read('usr_missing');                      // null when missing 
 
 The tenant scope has `users`, `credentials`, `sessions`, `roles` (with `builtIn()` and `clone()`),
 `permissions`, `rolePermissionMaps`, `userRoleAssignments`, `userRoleMaps`,
-`credentialScopeAssignments`, `audit`, and `containers` (with `adopt`, `release`, and
-`setRespIndex`). The client also has `containerFindings()`, `getSettings()`, `updateSettings()`, and
+`credentialScopeAssignments`, `audit`, `containers` (with `adopt`, `release`,
+`setRespIndex`, and `setFileAccess`), `protectionPolicies`, `fileProtocols`, and `kerberosRealms` (see
+[NFS file protocols](#nfs-file-protocols)). The client also has `containerFindings()`, `getSettings()`, `updateSettings()`, and
 `restart()`. Controller status and drain (`/v1.0/proxy/...`) are not wrapped yet; call them over HTTP as
 `docs/WARDEN_REST_API.md` shows.
 
@@ -1077,6 +1323,77 @@ Only system administrators (an administrator, an API key, or a user with `isAdmi
 own `isTenantAdmin` users, who may also nuke other users of their tenant (not themselves and not
 `isAdmin` users). The `TenantAdmin` role alone is not enough for either, and a tenant administrator's
 credential is not a tenant administrator.
+
+### NFS file protocols
+
+A tenant offers NFS only when it turns it on with mutual TLS, Kerberos, or both (AUTH_SYS alone is never accepted),
+and only with methods the system allows (`system.allowedNfsMethods`):
+
+```ts
+const protocols = await acme.fileProtocols.get();   // { tenantId, nfs: { enabled, tls, kerberos, ... }, system }
+await acme.fileProtocols.update({ nfs: { enabled: true, tls: 'allowed', kerberos: 'allowed', kerberosMinimumFlavor: 'krb5i' } });
+
+// Mutual TLS: register the client's certificate (never its private key) on a credential.
+const certificates = acme.credentials.certificates(credential.id);
+const certificate = await certificates.create({ certificatePem, name: 'build-host' });
+await certificates.update(certificate.id, { active: false });   // only name and active change
+for await (const c of certificates.all()) console.log(c.thumbprint, c.notAfterUtc);
+
+// Kerberos: register the realm, upload its service keytab, and map principals to users.
+const realm = await acme.kerberosRealms.create({ realm: 'CORP.EXAMPLE', kdcs: ['kdc.corp.example'], mappingRule: 'explicit' });
+await acme.kerberosRealms.uploadKeytab(realm.id, readFileSync('nfs.keytab'));   // bytes, sent as keytabBase64
+// or: await acme.kerberosRealms.uploadKeytabBase64(realm.id, base64Text);
+await acme.kerberosRealms.principals(realm.id).create({ principal: 'alice', userId: user.id });
+await acme.kerberosRealms.removeKeytab(realm.id);
+```
+
+Users and credentials carry `posixUid` and `posixGid` (allocated on create; set them on create or update with
+values from 1000 to 2147483646, not 65534). System administrators read and change the `files` and `dataPlane.nfs`
+settings with `getFilesSettings()`, `updateFilesSettings()`, `getNfsSettings()`, and `updateNfsSettings()`; the
+`files` section applies live, and `dataPlane.nfs` needs a restart except for `serverHostnames`. Audit records use the
+`nfs` protocol and the `clientCertificate` and `kerberos` auth schemes for NFS, and the file-protocol event types
+(`fileProtocolsUpdated`, `clientCertificateRegistered`, `kerberosRealmCreated`, `posixIdsChanged`, and so on).
+
+### SMB through Warden
+
+A tenant offers SMB when it turns it on with access keys, SMB passwords, Kerberos, or any of them together. A client signs in with an access key and
+its secret key, or with a user's ID and the SMB password an administrator set. With
+Kerberos it presents a ticket of a realm the tenant registered, whose keytab holds the `cifs/<host>@REALM` key.
+
+```ts
+await admin.updateSmbSettings({ enabled: true, serverHostnames: ['files.example.com'] });   // needs a restart
+await acme.fileProtocols.update({ smb: { enabled: true, accessKey: true, password: true, encryption: 'preferred' } });
+const updated = await acme.users.setSmbPassword(user.id, smbPassword);   // 12 to 256 characters, not the login password
+await acme.users.removeSmbPassword(user.id);
+```
+
+The SMB password is never returned; `smbPasswordSetUtc` on the user says when it was set. Changing or removing it ends the
+SMB sessions made with it. `updateFilesSettings({ allowedSmbMethods })` limits what tenants may turn on. Audit records use
+the `smb` protocol and the `ntlmAccessKey` and `ntlmSmbPassword` auth schemes.
+
+### Containers over NFS and SMB
+
+Every container is offered over the file protocols its tenant offers. `containers.setFileAccess` withdraws one from NFS or SMB, or lets every
+NFS and SMB client only read it, administrators included; clients that are connected follow. It never grants anything, and
+REST and S3 are not affected. It needs Update on the container and is audited as `containerFileAccessUpdated`. `fileProtocols.getConnect` returns what
+connecting needs (the methods in force, host names, ports, encryption) to anyone of the tenant.
+
+```ts
+const media = await acme.containers.setFileAccess(containerId, { smb: false, readOnly: true });   // nfs keeps its value
+const connect = await acme.fileProtocols.getConnect();
+console.log(media.fileAccess?.smb, connect.nfs.enabled, connect.nfs.port);
+```
+
+### Open files and locks through Warden
+
+`acme.fileProtocols.holds` lists and releases what NFS and SMB clients hold in the tenant's containers, by their names in
+the tenant. It needs Admin on Tenant. `release` is meant for a client that is known to be gone, as
+[above](#open-files-and-locks), and is audited as `fileHoldsReleased`.
+
+```ts
+for await (const hold of acme.fileProtocols.holds.all({ protocol: 'smb' })) console.log(hold.container, hold.path);
+await acme.fileProtocols.holds.release({ clientId, reason: 'laptop lost' });
+```
 
 ### Errors
 

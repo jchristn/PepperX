@@ -4,10 +4,11 @@
 
 # PepperX
 
-> **Alpha, v0.6.0.** Interfaces, the database schema, and on-disk formats may change between releases.
+> **Alpha, v0.7.0.** Interfaces, the database schema, and on-disk formats may change between releases.
 
 A key-value store with native Redis data types and searchable metadata, reachable over five protocols
-at once: REST, S3, Redis RESP, WebSockets, and MCP. Values are strings or any Redis
+at once: REST, S3, Redis RESP, WebSockets, and MCP. From v0.7.0 containers can also be mounted as network drives over
+NFS and SMB, once turned on ([FILES.md](https://github.com/jchristn/PepperX/blob/main/docs/FILES.md)). Values are strings or any Redis
 type: hashes, lists, sets, sorted sets, streams, geospatial indexes, HyperLogLog, JSON documents,
 Bloom and Cuckoo filters, Count-min sketches, Top-K, t-digest, time series, and vector sets, plus the
 Query Engine (`FT.*`). RESP adds transactions, pub/sub, keyspace notifications, blocking commands, and, from v0.4.0,
@@ -52,7 +53,7 @@ the internet.
 | `jchristn77/pepperx-warden` | PepperX.Warden: authentication, tenants, and access control in front of the controllers ([below](#pepperxwarden)) |
 | `jchristn77/pepperx-warden-dashboard` | The Warden dashboard (static, served by nginx) |
 
-Tags: `v0.6.0` for a pinned version, `latest` for the newest build. Pin the version in anything you
+Tags: `v0.7.0` for a pinned version, `latest` for the newest build. Pin the version in anything you
 depend on: this is alpha software, and `latest` will move under you.
 
 All five images are multi-architecture: `linux/amd64` and `linux/arm64/v8`, so they run on Intel/AMD
@@ -84,7 +85,7 @@ services:
       retries: 20
 
   pepperx:
-    image: jchristn77/pepperx-server:v0.6.0
+    image: jchristn77/pepperx-server:v0.7.0
     depends_on:
       postgres: { condition: service_healthy }
     ports:
@@ -99,7 +100,7 @@ services:
       - storage-data:/app/data/storage
 
   dashboard:
-    image: jchristn77/pepperx-dashboard:v0.6.0
+    image: jchristn77/pepperx-dashboard:v0.7.0
     environment:
       # Pre-filled on the connect screen. Resolved by the browser, not the container.
       PEPPERX_SERVER_URL: http://127.0.0.1:8000
@@ -137,7 +138,7 @@ name: pepperx-memory
 
 services:
   pepperx:
-    image: jchristn77/pepperx-server:v0.6.0
+    image: jchristn77/pepperx-server:v0.7.0
     mem_limit: 2g
     environment:
       PEPPERX_MODE: Memory
@@ -153,7 +154,7 @@ services:
       - ./memory.json:/app/pepperx.json:ro
 
   dashboard:
-    image: jchristn77/pepperx-dashboard:v0.6.0
+    image: jchristn77/pepperx-dashboard:v0.7.0
     environment:
       PEPPERX_SERVER_URL: http://127.0.0.1:8000
     ports:
@@ -204,6 +205,8 @@ A few environment variables override the file at startup:
 | `PEPPERX_MEMORY_EVICTION_POLICY` | One of Redis's eight policy names |
 | `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS` | `Storage.VersionRetentionSweepIntervalSeconds`: how often version retention runs (default 300) |
 | `PEPPERX_MAX_USER_METADATA_BYTES` | `Storage.MaxUserMetadataBytes`: largest total of an object's user metadata (default 2048, at most 8192) |
+| `PEPPERX_NFS_ENABLED`, `PEPPERX_SMB_ENABLED` | `Nfs.Enabled`, `Smb.Enabled` (from v0.7.0): `true` turns NFS or SMB on (default `false`). Publish the ports too |
+| `PEPPERX_SMB_ACCOUNT_KEY` | `Smb.AccountKey` (from v0.7.0): encrypts the stored SMB passwords, 32 bytes in base64, the same on every controller. Without it a generated key is kept in the database |
 | `PEPPERX_S3_ALLOW_ANONYMOUS`, `PEPPERX_S3_STATIC_ACCESS_KEY`, `PEPPERX_S3_STATIC_SECRET_KEY` | `false` requires every S3 request to be signed with this key pair (default `true`, `pepperx`, `pepperx`). |
 | `PEPPERX_S3_BEHIND_WARDEN` | `S3.BehindWarden`: `true` on a controller whose S3 port only Warden reaches (default `false`). |
 | `PEPPERX_S3_BASE_DOMAINS` | `S3.BaseDomains`, comma-separated: host names under which requests are virtual-hosted style (default empty: path-style only) |
@@ -260,6 +263,8 @@ them. A controller that uses separate storage nodes needs no volume: they have t
 | 8003 | MCP over Streamable HTTP |
 | 8004 | MCP over TCP JSON-RPC |
 | 6379 | Redis RESP |
+| 2049; 20048, 32803, and 111 for NFSv3 | NFS (from v0.7.0, off by default) |
+| 445 | SMB (from v0.7.0, off by default) |
 
 All are configurable in `pepperx.json`; these are the defaults.
 
@@ -390,7 +395,7 @@ two controllers, and PostgreSQL together. The image itself is small to describe:
 
 | | |
 |---|---|
-| Ports | `9000` management API, `8000` REST, `8001` S3, `8002` WebSockets, `8003` MCP over HTTP, `8004` MCP over TCP, `6379` RESP |
+| Ports | `9000` management API, `8000` REST, `8001` S3, `8002` WebSockets, `8003` MCP over HTTP, `8004` MCP over TCP, `6379` RESP; from v0.7.0, when turned on, `2049` NFS (with `20048`, `32803`, and `111` for NFSv3) and `445` SMB |
 | Settings | `/app/warden.json`; written with defaults and fresh keys on first start when missing |
 | Data and logs | `/app/data` (SQLite, and the bootstrap password file when Warden generates one) and `/app/logs` |
 | User | Non-root (`warden`) |
@@ -422,7 +427,7 @@ writes it to `/app/data/bootstrap-admin.txt`; the log says where and never print
 `jchristn77/pepperx-warden-dashboard` serves the Warden dashboard. It reads `WARDEN_MANAGEMENT_URL` and
 `WARDEN_DATA_URL` at start (the addresses the browser should use for the management API and the REST data port),
 and `WARDEN_S3_URL` (Warden's S3 port as clients reach it, default `http://127.0.0.1:8001`, for the Connect page's
-snippets), and answers `/health` for probes.
+snippets), `WARDEN_NFS_PUBLIC_PORT` and `WARDEN_SMB_PUBLIC_PORT` (the ports clients reach NFS and SMB on; empty shows Warden's own), and answers `/health` for probes.
 
 Neither image is published as native AOT; both are multi-architecture like the others.
 

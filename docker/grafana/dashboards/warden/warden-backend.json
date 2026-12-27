@@ -161,7 +161,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(warden_backend_calls_total{service_name=\"PepperX.Warden\", service_instance_id=~\"$instance\", outcome!=\"success\"}[$__rate_interval])) / clamp_min(sum(rate(warden_backend_calls_total{service_name=\"PepperX.Warden\", service_instance_id=~\"$instance\"}[$__rate_interval])), 1e-9)",
+          "expr": "(sum(rate(warden_backend_calls_total{service_name=\"PepperX.Warden\", service_instance_id=~\"$instance\", outcome=~\".*(rejected|unavailable|error|failed|lost|missed)\"}[$__rate_interval])) or vector(0)) / clamp_min(sum(rate(warden_backend_calls_total{service_name=\"PepperX.Warden\", service_instance_id=~\"$instance\"}[$__rate_interval])), 1e-9)",
           "legendFormat": ""
         }
       ],

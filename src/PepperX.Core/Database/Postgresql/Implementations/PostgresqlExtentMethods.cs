@@ -2,6 +2,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -9,6 +10,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using NpgsqlTypes;
     using PepperX.Core.Database.Interfaces;
     using PepperX.Core.Database.Postgresql;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
@@ -20,22 +22,41 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     /// create increments, tombstone decrements, replace applies the byte delta, and purge does not change
     /// them.
     /// </summary>
-    public sealed class PostgresqlExtentMethods : IExtentMethods
+    public sealed partial class PostgresqlExtentMethods : IExtentMethods
     {
         #region Private-Members
 
-        internal const string Columns = "id, container_id, object_key, state, size_bytes, sha256, md5, etag, content_type, storage_driver, storage_location, has_metadata_object, created_utc, last_update_utc, expires_utc, value_type, version, member_count, member_bytes, snapshot_utc, encoding_hint, source_extent_id, file_extent_id, version_id, version_seq, is_delete_marker, noncurrent_since_utc, " + PostgresqlObjectAttributes.Columns;
+        internal const string Columns = "id, container_id, object_key, state, size_bytes, sha256, md5, etag, content_type, storage_driver, storage_location, has_metadata_object, created_utc, last_update_utc, expires_utc, value_type, version, member_count, member_bytes, snapshot_utc, encoding_hint, source_extent_id, file_extent_id, version_id, version_seq, is_delete_marker, noncurrent_since_utc, " + PostgresqlObjectAttributes.Columns + ", " + PostgresqlContentColumns.Columns;
+
+        /// <summary>
+        /// <see cref="Columns"/> with the requested key (<c>@key</c>) in place of the key the row was written under: a row read
+        /// by key reports the key it was read by, whatever renames happened since it was written (FP3.1).
+        /// </summary>
+        internal const string KeyedColumns = "id, container_id, @key AS object_key, state, size_bytes, sha256, md5, etag, content_type, storage_driver, storage_location, has_metadata_object, created_utc, last_update_utc, expires_utc, value_type, version, member_count, member_bytes, snapshot_utc, encoding_hint, source_extent_id, file_extent_id, version_id, version_seq, is_delete_marker, noncurrent_since_utc, " + PostgresqlObjectAttributes.Columns + ", " + PostgresqlContentColumns.Columns;
+
+        /// <summary>
+        /// <see cref="Columns"/> with the current key of the row's object (built from the entry tree) in place of the key it was
+        /// written under, which it keeps when the object has no entry.
+        /// </summary>
+        internal const string CurrentKeyColumns = "id, container_id, " + NamespaceSql.CurrentKey + " AS object_key, state, size_bytes, sha256, md5, etag, content_type, storage_driver, storage_location, has_metadata_object, created_utc, last_update_utc, expires_utc, value_type, version, member_count, member_bytes, snapshot_utc, encoding_hint, source_extent_id, file_extent_id, version_id, version_seq, is_delete_marker, noncurrent_since_utc, " + PostgresqlObjectAttributes.Columns + ", " + PostgresqlContentColumns.Columns;
+
+        /// <summary>
+        /// <see cref="Columns"/> for a join of <c>unnest(@keys) u(k)</c> with <c>extents</c>: each row reports the key it was read by.
+        /// </summary>
+        internal const string ManyKeyedColumns = "id, container_id, u.k AS object_key, state, size_bytes, sha256, md5, etag, content_type, storage_driver, storage_location, has_metadata_object, created_utc, last_update_utc, expires_utc, value_type, version, member_count, member_bytes, snapshot_utc, encoding_hint, source_extent_id, file_extent_id, version_id, version_seq, is_delete_marker, noncurrent_since_utc, " + PostgresqlObjectAttributes.Columns + ", " + PostgresqlContentColumns.Columns;
         private const string _Live = "(expires_utc IS NULL OR expires_utc > now())";
         private const string _ExpiredFlag = "(expires_utc IS NOT NULL AND expires_utc <= now()) AS expired";
         private const string _UniqueViolation = "23505";
         private const string _DeadlockDetected = "40P01";
         private const string _SerializationFailure = "40001";
         // True when no newer version (object or marker) of the row's key exists (ListObjectVersions IsLatest).
-        private const string _IsLatest = "NOT EXISTS (SELECT 1 FROM extents n WHERE n.container_id = e.container_id AND n.object_key = e.object_key AND n.version_seq > e.version_seq AND n.state IN ('Active', 'Noncurrent', 'DeleteMarker'))";
+        private const string _IsLatest = "NOT EXISTS (SELECT 1 FROM extents n WHERE n.object_id = e.object_id AND n.version_seq > e.version_seq AND n.state IN ('Active', 'Noncurrent', 'DeleteMarker'))";
         // Key locks one sweep statement takes: PostgreSQL's lock table holds about 6,400 at its default settings.
         private const int _SweepLocks = 500;
+        private static readonly Serialization.PepperXSerializer _Json = new Serialization.PepperXSerializer();
         private readonly NpgsqlDataSource _DataSource;
         private readonly NpgsqlDataSource _IntentSource;
+        private readonly EntryCache? _EntryCache;
 
         #endregion
 
@@ -49,10 +70,12 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// A separate pool keeps a caller that already holds a connection (the data-type engine, inside its
         /// key-locked transaction) from starving the main pool when it records an intent before a file write.</param>
         /// <exception cref="ArgumentNullException"><paramref name="dataSource"/> is null.</exception>
-        public PostgresqlExtentMethods(NpgsqlDataSource dataSource, NpgsqlDataSource? intentSource = null)
+        /// <param name="entryCache">The controller's entry cache (FP3.2), or null for none.</param>
+        public PostgresqlExtentMethods(NpgsqlDataSource dataSource, NpgsqlDataSource? intentSource = null, EntryCache? entryCache = null)
         {
             _DataSource = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
             _IntentSource = intentSource ?? dataSource;
+            _EntryCache = entryCache;
         }
 
         #endregion
@@ -84,6 +107,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         extent.Version = NextVersion(extent.Version, PostgresqlVersioning.PriorVersionAfter(outcome));
                         await InsertExtentAsync(connection, tx, extent, token).ConfigureAwait(false);
                         await AdjustCountersAsync(connection, tx, extent.ContainerId, 1 - outcome.ActiveCount, extent.SizeBytes - outcome.ActiveBytes, token).ConfigureAwait(false);
+                        await Jobs.JobFence.CommitAsync(connection, tx, token).ConfigureAwait(false);
                         await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                         PostgresqlVersioning.Record(outcome, versioning);
                         return extent;
@@ -94,7 +118,13 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     extent.Version = NextVersion(extent.Version, priorVersion);
                     await InsertExtentAsync(connection, tx, extent, token).ConfigureAwait(false);
                     await AdjustCountersAsync(connection, tx, extent.ContainerId, 1, extent.SizeBytes, token).ConfigureAwait(false);
+                    await Jobs.JobFence.CommitAsync(connection, tx, token).ConfigureAwait(false);
                     await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
+                {
+                    // The key cannot be a path here (F15), or a case-insensitive container holds the name in another case (F14).
+                    throw PostgresqlNamespaceErrors.Translate(ex)!;
                 }
                 catch (PostgresException ex) when (ex.SqlState == _UniqueViolation)
                 {
@@ -115,6 +145,68 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<IReadOnlyDictionary<long, Extent>> ReadCurrentRowsAsync(string containerId, IReadOnlyCollection<long> objectIds, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            ArgumentNullException.ThrowIfNull(objectIds);
+            Dictionary<long, Extent> rows = new Dictionary<long, Extent>();
+            if (objectIds.Count == 0) return rows;
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "SELECT " + Columns + " FROM extents WHERE object_id = ANY(@oids) AND container_id = @cid AND state = 'Active' AND (expires_utc IS NULL OR expires_utc > now());"))
+            {
+                cmd.Parameters.AddWithValue("oids", objectIds.ToArray());
+                cmd.Parameters.AddWithValue("cid", containerId);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        Extent row = Converters.ReadExtent(reader);
+                        rows[row.ObjectId] = row;
+                    }
+                }
+            }
+            return rows;
+        }
+
+        /// <inheritdoc />
+        public async Task<Extent?> ReadCurrentByObjectIdAsync(long objectId, CancellationToken token = default)
+        {
+            if (objectId <= 0) return null;
+            // F25: the object's name from the entry tree, not its stored key, which a rename job may not have rewritten yet.
+            string? containerId = null;
+            string? key = null;
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT container_id, COALESCE(pepperx_object_path(object_id, false), object_key) FROM extents WHERE object_id = @oid AND state = 'Active' LIMIT 1;"))
+            {
+                cmd.Parameters.AddWithValue("oid", objectId);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    if (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        containerId = reader.GetString(0);
+                        key = PostgresqlKeys.Read(reader, 1);
+                    }
+                }
+            }
+            // F26: an object unlinked while open has no 'Active' row and is read through its nameless one.
+            if (containerId == null || key == null) return await ReadUnlinkedByObjectIdAsync(objectId, token).ConfigureAwait(false);
+            Extent? extent = await ReadActiveAsync(containerId, key, token).ConfigureAwait(false);
+            if (extent != null && extent.ObjectId == objectId) return extent;
+
+            // FP6: a hard-linked file whose first name was removed keeps that name in object_key; it is found by a name it
+            // still has.
+            string? path = null;
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT pepperx_object_path(@oid, false);"))
+            {
+                cmd.Parameters.AddWithValue("oid", objectId);
+                object? value = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                if (value is byte[] bytes) path = RedisKeyCodec.Decode(bytes);
+            }
+            if (path == null || path.Length == 0 || path.EndsWith('/') || String.Equals(path, key, StringComparison.Ordinal)) return null;
+            extent = await ReadActiveAsync(containerId, path, token).ConfigureAwait(false);
+            return extent != null && extent.ObjectId == objectId ? extent : null;
+        }
+
+        /// <inheritdoc />
         public async Task<Extent?> ReadActiveRowAsync(string containerId, string key, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
@@ -122,20 +214,30 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
             Extent? extent = null;
             bool expired = false;
+            // FP3.2: a cached resolution is used while the namespace generation is unchanged and the object current; the
+            // statement reads the generation in the same snapshot as the resolution it caches.
+            EntryCacheItem? cached = _EntryCache?.Get(containerId, key);
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "SELECT " + Columns + ", " + _ExpiredFlag + " FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' LIMIT 1;"))
+                "SELECT " + KeyedColumns + PostgresqlShareModes.Denied + ", " + _ExpiredFlag + ", " + NamespaceSql.Generation + " AS ns_gen FROM extents WHERE container_id = @cid AND object_id = " +
+                NamespaceSql.LiveObjectCached + " AND state = 'Active' LIMIT 1;"))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
+                cmd.Parameters.AddWithValue("coid", cached?.ObjectId ?? 0L);
+                cmd.Parameters.AddWithValue("cgen", cached?.Generation ?? -1L);
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
                     if (await reader.ReadAsync(token).ConfigureAwait(false))
                     {
                         extent = Converters.ReadExtent(reader);
                         expired = reader.GetBoolean(reader.GetOrdinal("expired"));
+                        int gen = reader.GetOrdinal("ns_gen");
+                        if (_EntryCache != null && !reader.IsDBNull(gen) && (cached == null || cached.ObjectId != extent.ObjectId))
+                            _EntryCache.Put(containerId, key, extent.ObjectId, reader.GetInt64(gen));
                     }
                 }
             }
+            if (extent == null && cached != null) _EntryCache!.Forget(containerId, key);
 
             // Expiry is evaluated against the database clock so every node agrees on the instant an object
             // stops being visible, independent of node clock skew.
@@ -146,6 +248,17 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
 
             return extent;
+        }
+
+        /// <inheritdoc />
+        public async Task RequireShareAsync(Extent extent, FileShareAccessEnum access, string client, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(extent);
+            if (!PostgresqlShareModes.Denies(extent.ShareDenied, access)) return;
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            {
+                await PostgresqlShareModes.RequireAsync(connection, null, extent.ContainerId, extent.ObjectId, extent.Key, access, client, token).ConfigureAwait(false);
+            }
         }
 
         /// <inheritdoc />
@@ -174,7 +287,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             if (key == null) throw new ArgumentNullException(nameof(key));
 
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "SELECT " + _ExpiredFlag + " FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' LIMIT 1;"))
+                "SELECT " + _ExpiredFlag + " FROM extents WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' LIMIT 1;"))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
@@ -196,7 +309,15 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task<Extent?> MarkDeletingAsync(string containerId, string key, bool liveOnly, CancellationToken token = default)
+        public Task<Extent?> MarkDeletingAsync(string containerId, string key, bool liveOnly, CancellationToken token = default)
+        {
+            return MarkDeletingAsync(containerId, key, liveOnly, false, null, token);
+        }
+
+        // deferOpen (F26): an object a file client holds open (a row of fs_opens names it) becomes 'Unlinked' instead of
+        // 'Deleting', with its deferred delete recorded in the same statement; the caller must not reclaim it.
+        // With a result (FP4.9), a key that is one of several names of an object loses only that name, and the result says so.
+        private async Task<Extent?> MarkDeletingAsync(string containerId, string key, bool liveOnly, bool deferOpen, ExtentCurrentDeleteResult? oneName, CancellationToken token)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
             if (key == null) throw new ArgumentNullException(nameof(key));
@@ -205,6 +326,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
                 Extent? extent = null;
+                Jobs.JobFence? held;
                 await using (NpgsqlBatch batch = new NpgsqlBatch(connection, tx))
                 {
                     // The key lock first (E5.1), in the same round trip; the update sees what is committed once it has it.
@@ -212,19 +334,40 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     advisory.Parameters.AddWithValue("fence", containerId);
                     advisory.Parameters.AddWithValue("id", PepperX.Core.DataTypes.KeyLockOrder.LockId(containerId, key));
                     batch.BatchCommands.Add(advisory);
+                    // FP6.8: before the row goes, which would hide it from the check.
+                    string? shareClient = FileState.ShareModeScope.Client;
+                    if (shareClient != null) batch.BatchCommands.Add(PostgresqlShareModes.ByKey(containerId, key, FileShareAccessEnum.Delete, shareClient));
 
-                    NpgsqlBatchCommand tombstone = new NpgsqlBatchCommand(
-                        "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND object_key = @key AND state = 'Active'" +
-                        (liveOnly ? " AND " + _Live : "") + " RETURNING " + Columns + ";");
+                    NpgsqlBatchCommand tombstone = new NpgsqlBatchCommand(TombstoneSql(liveOnly, deferOpen, oneName != null));
                     tombstone.Parameters.AddWithValue("cid", containerId);
                     tombstone.Parameters.Add(PostgresqlKeys.Param("key", key));
                     batch.BatchCommands.Add(tombstone);
+                    held = Jobs.JobFence.AddCheck(batch);
 
                     await using (NpgsqlDataReader reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false))
                     {
                         await reader.NextResultAsync(token).ConfigureAwait(false);
+                        if (shareClient != null)
+                        {
+                            await PostgresqlShareModes.RequireNoneAsync(reader, key, FileShareAccessEnum.Delete, token).ConfigureAwait(false);
+                            await reader.NextResultAsync(token).ConfigureAwait(false);
+                        }
                         if (await reader.ReadAsync(token).ConfigureAwait(false)) extent = Converters.ReadExtent(reader);
+                        if (held != null) await held.RequireHeldAsync(reader, token).ConfigureAwait(false);
                     }
+                }
+
+                if (extent == null && oneName != null)
+                {
+                    bool? removed = await UnlinkLinkedNameAsync(connection, tx, containerId, key, token).ConfigureAwait(false);
+                    if (removed == true)
+                    {
+                        await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+                        oneName.Found = true;
+                        return null;
+                    }
+                    // The last name of an object whose link count was too high goes with its object.
+                    if (removed == false) extent = await TombstoneAsync(connection, tx, containerId, key, liveOnly, token).ConfigureAwait(false);
                 }
 
                 if (extent == null)
@@ -234,8 +377,22 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
 
                 await AdjustCountersAsync(connection, tx, containerId, -1, -extent.SizeBytes, token).ConfigureAwait(false);
+                if (held == null) await Jobs.JobFence.CommitAsync(connection, tx, token).ConfigureAwait(false);
                 await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                 return extent;
+            }
+        }
+
+        private static async Task<Extent?> TombstoneAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, string key, bool liveOnly, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(TombstoneSql(liveOnly, true), connection, tx))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    return await reader.ReadAsync(token).ConfigureAwait(false) ? Converters.ReadExtent(reader) : null;
+                }
             }
         }
 
@@ -268,7 +425,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     // S13.1: a conditional write commits only if the key's live current object is still the one its
                     // condition was evaluated against (or there still is none), checked under the key lock.
                     // S31.4: the lock, the condition, and the versioning state go in one round trip.
-                    ContainerVersioningStateEnum versioning = await LockKeyAsync(connection, tx, newExtent.ContainerId, newExtent.Key, condition, true, token).ConfigureAwait(false);
+                    ContainerVersioningStateEnum versioning = await LockKeyAsync(connection, tx, newExtent.ContainerId, newExtent.Key, condition, true, token, newExtent.RewritesCurrentVersion ? null : FileShareAccessEnum.Write).ConfigureAwait(false);
                     ExtentReplaceResult result = new ExtentReplaceResult();
 
                     // A new row marked RewritesCurrentVersion with the current version's ID rewrites that version in place (a metadata update
@@ -281,10 +438,13 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         // Versioned (V1): the prior current string becomes noncurrent in this transaction; the new row
                         // is the next version (a generated ID when enabled, the null version when suspended).
                         VersionRetireOutcome outcome = await PostgresqlVersioning.RetireAsync(connection, tx, newExtent.ContainerId, newExtent.Key, versioning, RetireScopeEnum.All, true, false, false, token).ConfigureAwait(false);
+                        newExtent.InheritFrom(outcome.PriorCurrent);
                         PostgresqlVersioning.AssignVersionId(newExtent, versioning);
                         newExtent.Version = NextVersion(newExtent.Version, PostgresqlVersioning.PriorVersionAfter(outcome));
+                        newExtent.CommitReplaced = outcome.Replaced();
                         await InsertExtentAsync(connection, tx, newExtent, token).ConfigureAwait(false);
                         await AdjustCountersAsync(connection, tx, newExtent.ContainerId, 1 - outcome.ActiveCount, newExtent.SizeBytes - outcome.ActiveBytes, token).ConfigureAwait(false);
+                        await Jobs.JobFence.CommitAsync(connection, tx, token).ConfigureAwait(false);
                         await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                         PostgresqlVersioning.Record(outcome, versioning);
                         result.Replaced = outcome.ActiveCount > 0;
@@ -299,7 +459,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     long oldVersion = -1;
 
                     await using (NpgsqlCommand tombstone = new NpgsqlCommand(
-                        "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND object_key = @key AND state = 'Active' RETURNING id, size_bytes, version;",
+                        "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE " + NamespaceSql.WriteKey + " AND state = 'Active' RETURNING id, size_bytes, version, created_utc, " +
+                        PostgresqlContentColumns.Columns + ";",
                         connection, tx))
                     {
                         tombstone.Parameters.AddWithValue("cid", newExtent.ContainerId);
@@ -311,21 +472,31 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                                 oldId = reader.GetString(0);
                                 oldSize = reader.GetInt64(1);
                                 oldVersion = reader.GetInt64(2);
+                                Extent prior = new Extent { Id = oldId, ContainerId = newExtent.ContainerId, Key = newExtent.Key, CreatedUtc = DateTime.SpecifyKind(reader.GetDateTime(3), DateTimeKind.Utc) };
+                                PostgresqlContentColumns.Read(reader, prior, 4);
+                                newExtent.InheritFrom(prior);
                             }
                         }
                     }
 
                     newExtent.Version = NextVersion(newExtent.Version, oldVersion);
+                    newExtent.CommitReplaced = oldId == null ? null : new List<string> { oldId };
                     await InsertExtentAsync(connection, tx, newExtent, token).ConfigureAwait(false);
 
                     long countDelta = oldId == null ? 1 : 0;
                     long byteDelta = newExtent.SizeBytes - (oldId == null ? 0 : oldSize);
                     await AdjustCountersAsync(connection, tx, newExtent.ContainerId, countDelta, byteDelta, token).ConfigureAwait(false);
 
+                    await Jobs.JobFence.CommitAsync(connection, tx, token).ConfigureAwait(false);
                     await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                     result.Replaced = oldId != null;
                     if (oldId != null) result.ReclaimedIds.Add(oldId);
                     return result;
+                }
+                catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
+                {
+                    // The key cannot be a path here (F15), or a case-insensitive container holds the name in another case (F14).
+                    throw PostgresqlNamespaceErrors.Translate(ex)!;
                 }
                 catch (PostgresException ex) when (ex.SqlState == _UniqueViolation || ex.SqlState == _DeadlockDetected || ex.SqlState == _SerializationFailure)
                 {
@@ -346,28 +517,34 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task<ExtentCurrentDeleteResult> DeleteCurrentAsync(string containerId, string key, bool liveOnly, bool alwaysMarker, ObjectWriteCondition? condition, CancellationToken token)
+        public Task<ExtentCurrentDeleteResult> DeleteCurrentAsync(string containerId, string key, bool liveOnly, bool alwaysMarker, ObjectWriteCondition? condition, CancellationToken token)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
             if (key == null) throw new ArgumentNullException(nameof(key));
+            return PostgresqlDeadlockRetry.RunAsync(() => DeleteCurrentOnceAsync(containerId, key, liveOnly, alwaysMarker, condition, token), token);
+        }
 
+        private async Task<ExtentCurrentDeleteResult> DeleteCurrentOnceAsync(string containerId, string key, bool liveOnly, bool alwaysMarker, ObjectWriteCondition? condition, CancellationToken token)
+        {
             ExtentCurrentDeleteResult result = new ExtentCurrentDeleteResult();
             ContainerVersioningStateEnum versioning = await PostgresqlVersioning.ReadStateAsync(_DataSource, containerId, token).ConfigureAwait(false);
             if (!PostgresqlVersioning.IsVersioned(versioning) && condition != null)
             {
-                Extent? removed = await MarkDeletingConditionalAsync(containerId, key, liveOnly, condition, token).ConfigureAwait(false);
+                Extent? removed = await MarkDeletingConditionalAsync(containerId, key, liveOnly, condition, result, token).ConfigureAwait(false);
                 if (removed == null) return result;
                 result.Found = true;
-                result.Reclaimed.Add(removed);
+                result.Deferred = removed.State == ExtentStateEnum.Unlinked;
+                if (!result.Deferred) result.Reclaimed.Add(removed);
                 return result;
             }
 
             if (!PostgresqlVersioning.IsVersioned(versioning))
             {
-                Extent? tomb = await MarkDeletingAsync(containerId, key, liveOnly, token).ConfigureAwait(false);
+                Extent? tomb = await MarkDeletingAsync(containerId, key, liveOnly, true, result, token).ConfigureAwait(false);
                 if (tomb == null) return result;
                 result.Found = true;
-                result.Reclaimed.Add(tomb);
+                result.Deferred = tomb.State == ExtentStateEnum.Unlinked;
+                if (!result.Deferred) result.Reclaimed.Add(tomb);
                 return result;
             }
 
@@ -376,20 +553,28 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             {
                 try
                 {
-                    await LockKeyAsync(connection, tx, containerId, key, condition, false, token).ConfigureAwait(false);
+                    await LockKeyAsync(connection, tx, containerId, key, condition, false, token, FileShareAccessEnum.Delete).ConfigureAwait(false);
+                    // One of several names of the object: only the name goes, and a delete marker takes its place.
+                    bool unlinked = await UnlinkLinkedNameAsync(connection, tx, containerId, key, token).ConfigureAwait(false) == true;
                     VersionRetireOutcome outcome = await PostgresqlVersioning.RetireAsync(
                         connection, tx, containerId, key, versioning, liveOnly ? RetireScopeEnum.LiveOnly : RetireScopeEnum.All, false, alwaysMarker, true, token).ConfigureAwait(false);
                     if (outcome.ActiveCount > 0)
                         await AdjustCountersAsync(connection, tx, containerId, -outcome.ActiveCount, -outcome.ActiveBytes, token).ConfigureAwait(false);
+                    await Jobs.JobFence.CommitAsync(connection, tx, token).ConfigureAwait(false);
                     await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                     PostgresqlVersioning.Record(outcome, versioning);
-                    result.Found = outcome.ActiveCount > 0;
+                    result.Found = unlinked || outcome.ActiveCount > 0;
                     result.Noncurrent = outcome.Retired.Count > 0 ? outcome.Retired[0] : null;
                     result.Reclaimed = outcome.AllReclaimed();
                     result.Marker = outcome.Marker;
                     return result;
                 }
-                catch (PostgresException ex) when (ex.SqlState == _UniqueViolation || ex.SqlState == _DeadlockDetected || ex.SqlState == _SerializationFailure)
+                catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
+                {
+                    // The key cannot be a path here (F15), or a case-insensitive container holds the name in another case (F14).
+                    throw PostgresqlNamespaceErrors.Translate(ex)!;
+                }
+                catch (PostgresException ex) when (ex.SqlState == _UniqueViolation)
                 {
                     await tx.RollbackAsync(token).ConfigureAwait(false);
                     throw new ConcurrentModificationException("A concurrent write to key '" + PepperX.Core.DataTypes.RedisKeyCodec.Display(key) + "' occurred; retry the operation.");
@@ -443,6 +628,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
 
                 await PostgresqlVersioning.AdjustCountersAsync(connection, tx, containerId, -noncurrent, -bytes, -markers, token).ConfigureAwait(false);
+                await Jobs.JobFence.CheckAsync(connection, tx, token).ConfigureAwait(false);
                 await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
             }
 
@@ -460,8 +646,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             bool expired = false;
             bool latest = false;
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "SELECT " + PrefixColumns() + ", (e.state = 'Active' AND e.expires_utc IS NOT NULL AND e.expires_utc <= now()) AS expired, " + _IsLatest + " AS is_latest " +
-                "FROM extents e WHERE e.container_id = @cid AND e.object_key = @key AND e.version_id = @vid AND e.state IN ('Active', 'Noncurrent', 'DeleteMarker') " +
+                "SELECT " + PrefixKeyedColumns() + ", (e.state = 'Active' AND e.expires_utc IS NOT NULL AND e.expires_utc <= now()) AS expired, " + _IsLatest + " AS is_latest " +
+                "FROM extents e WHERE " + NamespaceSql.HistoryKeyE + " AND e.version_id = @vid AND e.state IN ('Active', 'Noncurrent', 'DeleteMarker') " +
                 "ORDER BY e.version_seq DESC LIMIT 1;"))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
@@ -521,6 +707,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
             }
 
+            bool linked = await HasLinksAsync(containerId, token).ConfigureAwait(false);
             string? lastKey = null;
             string? lastVersionId = null;
             string? lastPrefix = null;
@@ -530,7 +717,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             while (true)
             {
                 token.ThrowIfCancellationRequested();
-                List<Extent> rows = await ReadVersionPageAsync(containerId, prefix, afterKey, afterSeq, fromBytes, query.MaxResults + 1, token).ConfigureAwait(false);
+                List<Extent> rows = await ReadVersionPageAsync(containerId, prefix, afterKey, afterSeq, fromBytes, linked, query.MaxResults + 1, token).ConfigureAwait(false);
                 if (rows.Count == 0) break;
 
                 bool restarted = false;
@@ -606,7 +793,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     Extent? target = null;
                     bool latest = false;
                     await using (NpgsqlCommand select = new NpgsqlCommand(
-                        "SELECT " + PrefixColumns() + ", " + _IsLatest + " AS is_latest FROM extents e WHERE e.container_id = @cid AND e.object_key = @key AND e.version_id = @vid " +
+                        "SELECT " + PrefixKeyedColumns() + ", " + _IsLatest + " AS is_latest FROM extents e WHERE " + NamespaceSql.HistoryKeyE + " AND e.version_id = @vid " +
                         "AND ((e.state = 'Active' AND (e.expires_utc IS NULL OR e.expires_utc > now())) OR e.state IN ('Noncurrent', 'DeleteMarker')) " +
                         "ORDER BY e.version_seq DESC LIMIT 1 FOR UPDATE OF e;", connection, tx))
                     {
@@ -664,9 +851,15 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     if (latest && prior != ExtentStateEnum.Noncurrent)
                         result.Promoted = await PostgresqlVersioning.PromoteAsync(connection, tx, containerId, key, token).ConfigureAwait(false);
 
+                    await Jobs.JobFence.CheckAsync(connection, tx, token).ConfigureAwait(false);
                     await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                     result.Removed = target;
                     return result;
+                }
+                catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
+                {
+                    // The key cannot be a path here (F15), or a case-insensitive container holds the name in another case (F14).
+                    throw PostgresqlNamespaceErrors.Translate(ex)!;
                 }
                 catch (PostgresException ex) when (ex.SqlState == _UniqueViolation || ex.SqlState == _DeadlockDetected || ex.SqlState == _SerializationFailure)
                 {
@@ -691,7 +884,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
             string sql =
                 "WITH ranked AS (" +
-                "  SELECT id, noncurrent_since_utc, row_number() OVER (PARTITION BY object_key ORDER BY version_seq DESC) AS rn " +
+                "  SELECT id, noncurrent_since_utc, row_number() OVER (PARTITION BY object_id ORDER BY version_seq DESC) AS rn " +
                 "  FROM extents WHERE container_id = @cid AND state = 'Noncurrent'" +
                 "), candidates AS (" +
                 "  SELECT e.id FROM extents e JOIN ranked r ON r.id = e.id WHERE " + String.Join(" AND ", conditions) +
@@ -731,7 +924,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             string sql =
                 "WITH c AS (" +
                 "  SELECT m.id FROM extents m WHERE m.container_id = @cid AND m.state = 'DeleteMarker' AND NOT EXISTS (" +
-                "    SELECT 1 FROM extents o WHERE o.container_id = m.container_id AND o.object_key = m.object_key AND o.state IN ('Active', 'Noncurrent')) " +
+                "    SELECT 1 FROM extents o WHERE o.object_id = m.object_id AND o.state IN ('Active', 'Noncurrent')) " +
                 "  ORDER BY m.version_seq ASC LIMIT @limit FOR UPDATE SKIP LOCKED" +
                 "), d AS (" +
                 "  DELETE FROM extents e USING c WHERE e.id = c.id AND e.state = 'DeleteMarker' RETURNING " + PrefixColumns() +
@@ -765,6 +958,26 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("id", id);
                 cmd.Parameters.AddWithValue("md5", md5);
                 return await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false) > 0;
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<Extent?> MarkOrphanDeletingAsync(string id, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
+
+            // The key of a row whose container is gone resolves to nothing (pepperx_resolve starts at the container's root
+            // object), so the row is reached by its identifier. The container check keeps this from touching a live one.
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE id = @id AND state = 'Active' " +
+                "AND NOT EXISTS (SELECT 1 FROM containers c WHERE c.id = extents.container_id) RETURNING " + Columns + ";"))
+            {
+                cmd.Parameters.AddWithValue("id", id);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    if (await reader.ReadAsync(token).ConfigureAwait(false)) return Converters.ReadExtent(reader);
+                    return null;
+                }
             }
         }
 
@@ -863,29 +1076,53 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             AppendLabelFilter(where, parameters, query);
             AppendTagFilter(where, parameters, query);
 
-            long total = await CountAsync(where.ToString(), parameters, token).ConfigureAwait(false);
+            bool walk = CanWalk(containerId, query);
+            // F25: the stored keys a range read selects on are brought up to date first while a move covers the range (the walk
+            // reads the entry tree; only its count reads stored keys).
+            if (!walk || query.IncludeTotals) await CatchUpAsync(containerId, query.Prefix, token).ConfigureAwait(false);
+            if (walk) return await WalkAsync(containerId!, query, includeExpired, where.ToString(), parameters, token).ConfigureAwait(false);
+
+            // FP4.9: a hard-linked file is listed under every name it has. A container without one pays one index probe.
+            bool linked = await HasLinksAsync(containerId, token).ConfigureAwait(false);
+            long total = await CountAsync(where.ToString(), parameters, token, linked).ConfigureAwait(false);
 
             // A keyset page starts after the token, so the rows still ahead of it are the rows in that
             // window -- not the total minus this page, which ignored every page already consumed.
             bool useKeyset = !String.IsNullOrEmpty(query.ContinuationToken)
                 && (query.Ordering == EnumerationOrderEnum.CreatedAscending || query.Ordering == EnumerationOrderEnum.CreatedDescending);
             string keysetClause = query.Ordering == EnumerationOrderEnum.CreatedDescending ? " AND e.id < @token" : " AND e.id > @token";
+            string? tokenKey = null;
+            string? tokenId = query.ContinuationToken;
+            if (useKeyset && TryReadLinkToken(tokenId!, out string splitId, out string splitKey))
+            {
+                // The page before ended between two names of one object.
+                tokenId = splitId;
+                tokenKey = splitKey;
+                keysetClause = " AND (" + keysetClause.Substring(5) + " OR (e.id = @token AND e.object_key > @tokenkey))";
+            }
             long available = total - query.Skip;
             if (useKeyset)
             {
-                parameters.Add(new NpgsqlParameter("token", query.ContinuationToken));
-                available = await CountAsync(where.ToString() + keysetClause, parameters, token).ConfigureAwait(false);
+                parameters.Add(new NpgsqlParameter("token", tokenId!));
+                if (tokenKey != null) parameters.Add(PostgresqlKeys.Param("tokenkey", tokenKey));
+                available = await CountAsync(where.ToString() + keysetClause, parameters, token, linked).ConfigureAwait(false);
             }
 
+            string filter = useKeyset ? where.ToString() + keysetClause : where.ToString();
+            string order = OrderByClause(query.Ordering, linked);
             StringBuilder sql = new StringBuilder("SELECT " + PrefixColumns() + " FROM extents e");
-            sql.Append(where);
-
-            if (useKeyset)
+            if (linked)
             {
-                sql.Append(keysetClause);
+                // Each branch stops at the end of the page, so the first still reads along its index.
+                parameters.Add(new NpgsqlParameter("reach", (long)query.MaxResults + (useKeyset ? 0 : query.Skip)));
+                sql = new StringBuilder("SELECT * FROM ((" + sql + filter + order + " LIMIT @reach) UNION ALL (" + LinkedNamesSelect(filter) + ")) e");
+            }
+            else
+            {
+                sql.Append(filter);
             }
 
-            sql.Append(OrderByClause(query.Ordering));
+            sql.Append(order);
             sql.Append(" LIMIT @limit");
             parameters.Add(new NpgsqlParameter("limit", query.MaxResults));
             if (!useKeyset && query.Skip > 0)
@@ -961,7 +1198,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
                 Extent? extent = null;
                 await using (NpgsqlCommand select = new NpgsqlCommand(
-                    "SELECT " + Columns + " FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' AND " + _Live + " LIMIT 1 FOR UPDATE;",
+                    "SELECT " + KeyedColumns + " FROM extents WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' AND " + _Live + " LIMIT 1 FOR UPDATE;",
                     connection, tx))
                 {
                     select.Parameters.AddWithValue("cid", containerId);
@@ -1045,7 +1282,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
                 more = ids.Count == page;
                 if (ids.Count == 0) break;
-                await using (NpgsqlCommand cmd = _DataSource.CreateCommand(Queries.ExpirySweepQueries.ClaimStart + PrefixColumns() + Queries.ExpirySweepQueries.ClaimEnd))
+                await using (NpgsqlCommand cmd = _DataSource.CreateCommand(Queries.ExpirySweepQueries.ClaimStart + PrefixColumns().Replace("e.object_key,", "c.k AS object_key,", StringComparison.Ordinal) + Queries.ExpirySweepQueries.ClaimEnd))
                 {
                     cmd.Parameters.Add(new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Varchar) { Value = ids.ToArray() });
                     cmd.Parameters.Add(new NpgsqlParameter("locks", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = locks.ToArray() });
@@ -1076,6 +1313,130 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<Extent?> SetPosixAsync(string containerId, string key, PosixAttributes posix, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            if (posix == null) throw new ArgumentNullException(nameof(posix));
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+                Extent? row = null;
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                    "UPDATE extents SET mode = @pmode, uid = @puid, gid = @pgid, dos_attributes = @pdos, atime_utc = COALESCE(@patime, atime_utc), " +
+                    "mtime_utc = COALESCE(@pmtime, mtime_utc), birth_utc = COALESCE(birth_utc, created_utc), ctime_utc = now(), version = version + 1, " +
+                    "last_update_utc = now(), manifested = true WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' AND value_type = 0 " +
+                    "RETURNING " + KeyedColumns + ";", connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("cid", containerId);
+                    cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
+                    cmd.Parameters.AddWithValue("pmode", posix.Mode);
+                    cmd.Parameters.AddWithValue("puid", posix.Uid);
+                    cmd.Parameters.AddWithValue("pgid", posix.Gid);
+                    cmd.Parameters.AddWithValue("pdos", posix.DosAttributes);
+                    cmd.Parameters.Add(new NpgsqlParameter("patime", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = posix.AccessedUtc.HasValue ? Converters.AsUtc(posix.AccessedUtc.Value) : DBNull.Value });
+                    cmd.Parameters.Add(new NpgsqlParameter("pmtime", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = posix.ModifiedUtc.HasValue ? Converters.AsUtc(posix.ModifiedUtc.Value) : DBNull.Value });
+                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        if (await reader.ReadAsync(token).ConfigureAwait(false)) row = Converters.ReadExtent(reader);
+                    }
+                }
+                if (row == null)
+                {
+                    await tx.RollbackAsync(token).ConfigureAwait(false);
+                    return null;
+                }
+
+                row.Labels = new List<string>();
+                row.Tags = new Dictionary<string, string>();
+                Dictionary<string, Extent> byId = new Dictionary<string, Extent> { { row.Id, row } };
+                await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT label FROM extent_labels WHERE extent_id = @id;", connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("id", row.Id);
+                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        while (await reader.ReadAsync(token).ConfigureAwait(false)) row.Labels.Add(reader.GetString(0));
+                    }
+                }
+                await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT tag_key, tag_value FROM extent_tags WHERE extent_id = @id;", connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("id", row.Id);
+                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        while (await reader.ReadAsync(token).ConfigureAwait(false)) row.Tags[reader.GetString(0)] = reader.GetString(1);
+                    }
+                }
+                await PostgresqlObjectAttributes.HydrateAsync(sql => new NpgsqlCommand(sql, connection, tx), byId, false, token).ConfigureAwait(false);
+
+                List<ContentPiece> pieces = new List<ContentPiece>();
+                if (row.ContentForm == ContentFormEnum.Pieces)
+                {
+                    await using (NpgsqlCommand cmd = new NpgsqlCommand(Queries.ContentPieceQueries.ReadPieces, connection, tx))
+                    {
+                        cmd.Parameters.AddWithValue("id", row.Id);
+                        await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                        {
+                            while (await reader.ReadAsync(token).ConfigureAwait(false)) pieces.Add(Queries.ContentPieceQueries.Read(reader));
+                        }
+                    }
+                }
+                await using (NpgsqlCommand queue = new NpgsqlCommand(Queries.ContentPieceQueries.QueueRecord, connection, tx))
+                {
+                    queue.Parameters.AddWithValue("cid", row.ContainerId);
+                    queue.Parameters.AddWithValue("oid", row.ObjectId);
+                    queue.Parameters.AddWithValue("rec", _Json.SerializeJson(Storage.Manifest.ManifestRecord.ForVersion(row, row.ContentForm == ContentFormEnum.Pieces ? pieces : null), false) ?? "{}");
+                    await queue.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+                await tx.CommitAsync(token).ConfigureAwait(false);
+                return row;
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<IReadOnlyList<long>> ListPiecedObjectsAsync(long afterObjectId, TimeSpan quiet, int limit, CancellationToken token = default)
+        {
+            List<long> ids = new List<long>();
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "SELECT object_id FROM extents WHERE content_form = 2 AND state = 'Active' AND object_id > @after AND last_update_utc < now() - @quiet ORDER BY object_id LIMIT @limit;"))
+            {
+                cmd.Parameters.AddWithValue("after", afterObjectId);
+                cmd.Parameters.AddWithValue("quiet", quiet);
+                cmd.Parameters.AddWithValue("limit", limit);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) ids.Add(reader.GetInt64(0));
+                }
+            }
+            return ids;
+        }
+
+        /// <inheritdoc />
+        public async Task<List<ContentPiece>> ReadPiecesAsync(string versionRowId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(versionRowId)) throw new ArgumentNullException(nameof(versionRowId));
+            List<ContentPiece> pieces = new List<ContentPiece>();
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(Queries.ContentPieceQueries.ReadPieces))
+            {
+                cmd.Parameters.AddWithValue("id", versionRowId);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) pieces.Add(Queries.ContentPieceQueries.Read(reader));
+                }
+            }
+            return pieces;
+        }
+
+        /// <inheritdoc />
+        public async Task<long> AllocateObjectIdAsync(CancellationToken token = default)
+        {
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT nextval('object_id_seq');"))
+            {
+                object? value = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                return Convert.ToInt64(value);
+            }
+        }
+
+        /// <inheritdoc />
         public async Task<bool> RecordPendingAsync(Extent pending, CancellationToken token = default)
         {
             if (pending == null) throw new ArgumentNullException(nameof(pending));
@@ -1091,7 +1452,25 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("vt", (short)pending.ValueType);
                 cmd.Parameters.AddWithValue("ver", pending.Version);
                 cmd.Parameters.Add(new NpgsqlParameter("src", NpgsqlTypes.NpgsqlDbType.Varchar) { Value = (object?)pending.SourceExtentId ?? DBNull.Value });
-                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    // The object ID the intent took (migration 22): the key's prior object, or a new one.
+                    if (await reader.ReadAsync(token).ConfigureAwait(false) && !reader.IsDBNull(1))
+                    {
+                        pending.ObjectId = reader.GetInt64(1);
+                        pending.PriorFound = !reader.IsDBNull(7);
+                        PosixAttributes prior = new PosixAttributes
+                        {
+                            Mode = reader.GetInt32(2),
+                            Uid = reader.GetInt64(3),
+                            Gid = reader.GetInt64(4),
+                            LinkCount = Math.Max(1, reader.GetInt32(5)),
+                            DosAttributes = reader.GetInt32(6)
+                        };
+                        if (!prior.IsDefault()) prior.BirthUtc = reader.IsDBNull(7) ? null : DateTime.SpecifyKind(reader.GetDateTime(7), DateTimeKind.Utc);
+                        pending.Posix = PosixAttributes.NullIfDefault(prior);
+                    }
+                }
             }
             return true;
         }
@@ -1189,7 +1568,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             // and a delete marker is added.
             List<KeyValuePair<string, string>> keys = new List<KeyValuePair<string, string>>();
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "SELECT e.container_id, e.object_key FROM extents e JOIN containers c ON c.id = e.container_id " +
+                "SELECT e.container_id, " + NamespaceSql.CurrentKeyE + " FROM extents e JOIN containers c ON c.id = e.container_id " +
                 "WHERE e.state = 'Active' AND e.expires_utc IS NOT NULL AND e.expires_utc <= now() AND c.versioning_state <> 'Unversioned' " +
                 "ORDER BY e.expires_utc ASC LIMIT @limit;"))
             {
@@ -1260,7 +1639,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 // Re-order the key's versions: the current version newest, the rest by creation time.
                 List<string> ordered = new List<string>();
                 await using (NpgsqlCommand list = new NpgsqlCommand(
-                    "SELECT id FROM extents WHERE container_id = @cid AND object_key = @key AND state IN ('Active', 'Noncurrent', 'DeleteMarker') " +
+                    "SELECT id FROM extents WHERE " + NamespaceSql.HistoryKey + " AND state IN ('Active', 'Noncurrent', 'DeleteMarker') " +
                     "ORDER BY (state = 'Active'), created_utc, version_seq;", connection, tx))
                 {
                     list.Parameters.AddWithValue("cid", containerId);
@@ -1279,6 +1658,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     }
                 }
 
+                await Jobs.JobFence.CheckAsync(connection, tx, token).ConfigureAwait(false);
                 await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
             }
 
@@ -1296,7 +1676,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
                 await using (NpgsqlCommand find = new NpgsqlCommand(
-                    "UPDATE extents SET last_update_utc = now() WHERE id = (SELECT id FROM extents WHERE container_id = @cid AND object_key = @key AND version_id = @vid AND state = 'Noncurrent' LIMIT 1 FOR UPDATE) RETURNING id;",
+                    "UPDATE extents SET last_update_utc = now() WHERE id = (SELECT id FROM extents WHERE " + NamespaceSql.HistoryKey + " AND version_id = @vid AND state = 'Noncurrent' LIMIT 1 FOR UPDATE) RETURNING id;",
                     connection, tx))
                 {
                     find.Parameters.AddWithValue("cid", containerId);
@@ -1359,7 +1739,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         private static async Task<bool> IsCurrentVersionAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, string key, string versionId, CancellationToken token)
         {
             await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                "SELECT 1 FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' AND version_id = @vid AND (expires_utc IS NULL OR expires_utc > now()) LIMIT 1;",
+                "SELECT 1 FROM extents WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' AND version_id = @vid AND (expires_utc IS NULL OR expires_utc > now()) LIMIT 1;",
                 connection, tx))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
@@ -1378,21 +1758,26 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// row satisfies it. The row is read under the lock and <c>FOR UPDATE</c>, so a concurrent change made without
         /// that lock (a data-type command bumping the row's change counter) is waited for and seen.
         /// </para>
+        /// <para>
+        /// FP6.8: with an access, and while the request checks share modes (<see cref="FileState.ShareModeScope"/>), throw
+        /// <see cref="ShareModeConflictException"/> when another client's open of the file does not share it.
+        /// </para>
         /// </summary>
         /// <returns>The versioning state when <paramref name="readVersioning"/>, otherwise
         /// <see cref="ContainerVersioningStateEnum.Unversioned"/>.</returns>
-        private static async Task<ContainerVersioningStateEnum> LockKeyAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, string key, ObjectWriteCondition? condition, bool readVersioning, CancellationToken token)
+        private static async Task<ContainerVersioningStateEnum> LockKeyAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, string key, ObjectWriteCondition? condition, bool readVersioning, CancellationToken token, FileShareAccessEnum? access = null)
         {
             await using (NpgsqlBatch batch = new NpgsqlBatch(connection, tx))
             {
-                NpgsqlBatchCommand advisory = new NpgsqlBatchCommand(Queries.SnapshotQueries.FenceAndKeyLock);
+                NpgsqlBatchCommand advisory = new NpgsqlBatchCommand(Queries.SnapshotQueries.FenceKeyAndFolderLock);
                 advisory.Parameters.AddWithValue("fence", containerId);
                 advisory.Parameters.AddWithValue("id", PepperX.Core.DataTypes.KeyLockOrder.LockId(containerId, key));
+                advisory.Parameters.Add(PostgresqlKeys.Param("key", key));
                 batch.BatchCommands.Add(advisory);
                 if (condition != null)
                 {
                     NpgsqlBatchCommand current = new NpgsqlBatchCommand(
-                        "SELECT id, version FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' AND " + _Live + " LIMIT 1 FOR UPDATE;");
+                        "SELECT id, version FROM extents WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' AND " + _Live + " LIMIT 1 FOR UPDATE;");
                     current.Parameters.AddWithValue("cid", containerId);
                     current.Parameters.Add(PostgresqlKeys.Param("key", key));
                     batch.BatchCommands.Add(current);
@@ -1404,6 +1789,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     state.Parameters.AddWithValue("cid", containerId);
                     batch.BatchCommands.Add(state);
                 }
+
+                string? shareClient = access.HasValue ? FileState.ShareModeScope.Client : null;
+                if (shareClient != null) batch.BatchCommands.Add(PostgresqlShareModes.ByKey(containerId, key, access!.Value, shareClient));
 
                 string? currentId = null;
                 long currentVersion = 0;
@@ -1425,6 +1813,12 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         await reader.NextResultAsync(token).ConfigureAwait(false);
                         if (await reader.ReadAsync(token).ConfigureAwait(false)) versioning = reader.GetValue(0);
                     }
+
+                    if (shareClient != null)
+                    {
+                        await reader.NextResultAsync(token).ConfigureAwait(false);
+                        await PostgresqlShareModes.RequireNoneAsync(reader, key, access!.Value, token).ConfigureAwait(false);
+                    }
                 }
 
                 if (condition != null && !condition.IsSatisfiedBy(currentId, currentVersion)) throw new ConditionalWriteConflictException(key);
@@ -1436,26 +1830,21 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// S13.3: tombstone a key's live current row in an unversioned container only when it satisfies the condition,
         /// under the key lock, and release its counters, in one transaction.
         /// </summary>
-        private async Task<Extent?> MarkDeletingConditionalAsync(string containerId, string key, bool liveOnly, ObjectWriteCondition condition, CancellationToken token)
+        private async Task<Extent?> MarkDeletingConditionalAsync(string containerId, string key, bool liveOnly, ObjectWriteCondition condition, ExtentCurrentDeleteResult oneName, CancellationToken token)
         {
             await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
-                await LockKeyAsync(connection, tx, containerId, key, condition, false, token).ConfigureAwait(false);
+                await LockKeyAsync(connection, tx, containerId, key, condition, false, token, FileShareAccessEnum.Delete).ConfigureAwait(false);
 
-                Extent? extent = null;
-                await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                    "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND object_key = @key AND state = 'Active'" +
-                    (liveOnly ? " AND " + _Live : "") + " RETURNING " + Columns + ";",
-                    connection, tx))
+                if (await UnlinkLinkedNameAsync(connection, tx, containerId, key, token).ConfigureAwait(false) == true)
                 {
-                    cmd.Parameters.AddWithValue("cid", containerId);
-                    cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
-                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-                    {
-                        if (await reader.ReadAsync(token).ConfigureAwait(false)) extent = Converters.ReadExtent(reader);
-                    }
+                    await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+                    oneName.Found = true;
+                    return null;
                 }
+
+                Extent? extent = await TombstoneAsync(connection, tx, containerId, key, liveOnly, token).ConfigureAwait(false);
 
                 if (extent == null)
                 {
@@ -1476,10 +1865,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// </summary>
         internal static async Task LockKeyAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, string key, CancellationToken token)
         {
-            await using (NpgsqlCommand advisory = new NpgsqlCommand(Queries.SnapshotQueries.FenceAndKeyLock, connection, tx))
+            await using (NpgsqlCommand advisory = new NpgsqlCommand(Queries.SnapshotQueries.FenceKeyAndFolderLock, connection, tx))
             {
                 advisory.Parameters.AddWithValue("fence", containerId);
                 advisory.Parameters.AddWithValue("id", PepperX.Core.DataTypes.KeyLockOrder.LockId(containerId, key));
+                advisory.Parameters.Add(PostgresqlKeys.Param("key", key));
                 await advisory.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
         }
@@ -1487,7 +1877,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         private async Task<long> ReadVersionSequenceAsync(string containerId, string key, string versionId, CancellationToken token)
         {
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "SELECT version_seq FROM extents WHERE container_id = @cid AND object_key = @key AND version_id = @vid AND state IN ('Active', 'Noncurrent', 'DeleteMarker') ORDER BY version_seq DESC LIMIT 1;"))
+                "SELECT version_seq FROM extents WHERE " + NamespaceSql.HistoryKey + " AND version_id = @vid AND state IN ('Active', 'Noncurrent', 'DeleteMarker') ORDER BY version_seq DESC LIMIT 1;"))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
@@ -1498,8 +1888,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
         }
 
-        private async Task<List<Extent>> ReadVersionPageAsync(string containerId, string prefix, string? afterKey, long afterSeq, byte[]? fromBytes, int limit, CancellationToken token)
+        private async Task<List<Extent>> ReadVersionPageAsync(string containerId, string prefix, string? afterKey, long afterSeq, byte[]? fromBytes, bool linked, int limit, CancellationToken token)
         {
+            await CatchUpAsync(containerId, prefix, token).ConfigureAwait(false);
             List<NpgsqlParameter> parameters = new List<NpgsqlParameter>();
             StringBuilder where = new StringBuilder("e.container_id = @cid AND ((e.state = 'Active' AND (e.expires_utc IS NULL OR e.expires_utc > now())) OR e.state IN ('Noncurrent', 'DeleteMarker'))");
             parameters.Add(new NpgsqlParameter("cid", containerId));
@@ -1530,7 +1921,15 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
 
             string sql = "SELECT " + PrefixColumns() + ", " + _IsLatest + " AS is_latest FROM extents e WHERE " + where.ToString() +
-                " ORDER BY e.object_key ASC, e.version_seq DESC LIMIT @limit;";
+                " ORDER BY e.object_key ASC, e.version_seq DESC LIMIT @limit";
+            // FP4.9: every name of a hard-linked file lists the file's versions.
+            if (linked)
+            {
+                sql = "SELECT * FROM ((" + sql + ") UNION ALL (SELECT " + PrefixColumns().Replace("e.object_key,", "nm.k AS object_key,", StringComparison.Ordinal) + ", " + _IsLatest + " AS is_latest" +
+                    _OtherNames + " WHERE " + where.ToString().Replace("e.object_key", "nm.k", StringComparison.Ordinal) +
+                    " AND e.object_id IN (SELECT x.object_id FROM extents x WHERE x.container_id = @cid AND x.nlink > 1 AND x.state = 'Active'))) v ORDER BY v.object_key ASC, v.version_seq DESC LIMIT @limit";
+            }
+            sql += ";";
             parameters.Add(new NpgsqlParameter("limit", limit));
 
             List<Extent> rows = new List<Extent>();
@@ -1579,7 +1978,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             long size = -1;
             long version = -1;
             await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND object_key = @key AND state = 'Active' " +
+                "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' " +
                 "AND expires_utc IS NOT NULL AND expires_utc <= now() RETURNING size_bytes, version;", connection, tx))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
@@ -1607,10 +2006,74 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             return Math.Max(requested, next);
         }
 
+        private static async Task<long> NextObjectIdAsync(NpgsqlConnection connection, NpgsqlTransaction tx, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT nextval('object_id_seq');", connection, tx))
+            {
+                return Convert.ToInt64(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false));
+            }
+        }
+
+        /// <summary>
+        /// The rest of a content commit (archive/FILE_PROTOCOLS_PLAN.md FP1.3), in the transaction that inserts the version row: the
+        /// data extents written for it become state Piece, its pieces are inserted, and its manifest record is queued. One
+        /// round trip; nothing for a whole-object write.
+        /// </summary>
+        private static async Task CommitContentAsync(NpgsqlConnection connection, NpgsqlTransaction tx, Extent extent, ExtentStateEnum state, CancellationToken token)
+        {
+            bool data = extent.CommitDataExtents != null && extent.CommitDataExtents.Count > 0;
+            bool pieces = extent.CommitPieces != null && extent.CommitPieces.Count > 0;
+            bool record = extent.Manifested && state == ExtentStateEnum.Active;
+            if (!data && !pieces && !record) return;
+
+            await using (NpgsqlBatch batch = new NpgsqlBatch(connection, tx))
+            {
+                NpgsqlBatchCommand? promote = null;
+                if (data)
+                {
+                    promote = new NpgsqlBatchCommand(Queries.ContentPieceQueries.PromoteData);
+                    Queries.ContentPieceQueries.AddDataParameters(promote, extent.CommitDataExtents!);
+                    batch.BatchCommands.Add(promote);
+                }
+                if (pieces)
+                {
+                    NpgsqlBatchCommand insert = new NpgsqlBatchCommand(Queries.ContentPieceQueries.InsertPieces);
+                    Queries.ContentPieceQueries.AddPieceParameters(insert, extent.Id, extent.CommitPieces!);
+                    batch.BatchCommands.Add(insert);
+                }
+                if (record)
+                {
+                    NpgsqlBatchCommand queue = new NpgsqlBatchCommand(Queries.ContentPieceQueries.QueueRecord);
+                    queue.Parameters.AddWithValue("cid", extent.ContainerId);
+                    queue.Parameters.AddWithValue("oid", extent.ObjectId);
+                    queue.Parameters.AddWithValue("rec", _Json.SerializeJson(Storage.Manifest.ManifestRecord.ForVersion(extent, extent.CommitPieces), false) ?? "{}");
+                    batch.BatchCommands.Add(queue);
+                    if (extent.CommitReplaced != null && extent.CommitReplaced.Count > 0)
+                    {
+                        NpgsqlBatchCommand wait = new NpgsqlBatchCommand(Queries.ExtentReferenceQueries.WaitForContent);
+                        wait.Parameters.AddWithValue("ids", extent.CommitReplaced.ToArray());
+                        wait.Parameters.AddWithValue("oid", extent.ObjectId);
+                        batch.BatchCommands.Add(wait);
+                    }
+                }
+                await batch.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+
+                // A data extent's intent the janitor reclaimed (with its file) cannot be committed.
+                if (promote != null && promote.RecordsAffected != extent.CommitDataExtents!.Count)
+                    throw new ConcurrentModificationException("A data extent of key '" + PepperX.Core.DataTypes.RedisKeyCodec.Display(extent.Key) + "' was reclaimed before the write committed; retry the operation.");
+            }
+        }
+
+        private static string PrefixKeyedColumns()
+        {
+            return PrefixColumns().Replace("e.object_key,", "@key AS object_key,", StringComparison.Ordinal);
+        }
+
         private static string PrefixColumns()
         {
             return "e.id, e.container_id, e.object_key, e.state, e.size_bytes, e.sha256, e.md5, e.etag, e.content_type, e.storage_driver, e.storage_location, e.has_metadata_object, e.created_utc, e.last_update_utc, e.expires_utc, e.value_type, e.version, e.member_count, e.member_bytes, e.snapshot_utc, e.encoding_hint, e.source_extent_id, e.file_extent_id, e.version_id, e.version_seq, e.is_delete_marker, e.noncurrent_since_utc, " +
-                "e.content_disposition, e.content_encoding, e.content_language, e.cache_control, e.expires_header, e.checksum_algorithm, e.checksum_value, e.checksum_type";
+                "e.content_disposition, e.content_encoding, e.content_language, e.cache_control, e.expires_header, e.checksum_algorithm, e.checksum_value, e.checksum_type, " +
+                PostgresqlContentColumns.PrefixedColumns;
         }
 
         internal static async Task InsertExtentAsync(NpgsqlConnection connection, NpgsqlTransaction tx, Extent extent, CancellationToken token)
@@ -1626,6 +2089,15 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 // consume above rolled back with it) consumes the intent again; the caller marks it Active once
                 // the write commits.
                 state = ExtentStateEnum.Active;
+            }
+
+            // A piece list has no whole-object digest: its entity tag is its object ID and change counter, so a new object
+            // takes its object ID first.
+            if (extent.ContentForm == ContentFormEnum.Pieces)
+            {
+                if (extent.ObjectId == 0) extent.ObjectId = await NextObjectIdAsync(connection, tx, token).ConfigureAwait(false);
+                // Unless its writer set one to keep (FP2.5, FP2.6, FP2.7).
+                if (!extent.ExplicitEtag) extent.Etag = Helpers.ContentEtag.For(extent.ObjectId, extent.Version);
             }
 
             // One round trip: the intent row becomes the live row, or (a structured value) is consumed and a row inserted.
@@ -1668,7 +2140,20 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("dm", extent.IsDeleteMarker);
                 cmd.Parameters.Add(new NpgsqlParameter("ncs", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = extent.NoncurrentSinceUtc.HasValue ? Converters.AsUtc(extent.NoncurrentSinceUtc.Value) : DBNull.Value });
                 PostgresqlObjectAttributes.AddParameters(cmd.Parameters, extent.Attributes);
-                object? sequence = await batch.ExecuteScalarAsync(token).ConfigureAwait(false);
+                PostgresqlContentColumns.AddParameters(cmd.Parameters, extent);
+                object? sequence = null;
+                await using (NpgsqlDataReader reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    do
+                    {
+                        if (sequence == null && await reader.ReadAsync(token).ConfigureAwait(false))
+                        {
+                            sequence = reader.GetValue(0);
+                            if (reader.FieldCount > 1 && !reader.IsDBNull(1)) extent.ObjectId = reader.GetInt64(1);
+                        }
+                    }
+                    while (await reader.NextResultAsync(token).ConfigureAwait(false));
+                }
                 if (promote && sequence == null)
                 {
                     bool exists;
@@ -1689,6 +2174,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 // The version order (migration v8): the database sequence assigns it when the row is inserted.
                 extent.VersionSequence = Convert.ToInt64(sequence);
             }
+
+            await CommitContentAsync(connection, tx, extent, state, token).ConfigureAwait(false);
 
             foreach (string label in extent.Labels)
             {
@@ -1775,9 +2262,51 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             parameters.Add(new NpgsqlParameter("tagcount", (long)query.Tags.Count));
         }
 
-        private async Task<long> CountAsync(string where, List<NpgsqlParameter> parameters, CancellationToken token)
+        /// <summary>
+        /// Whether a container (or, without one, any container) has a file with more than one name. Reads an index that holds only
+        /// such files.
+        /// </summary>
+        private async Task<bool> HasLinksAsync(string? containerId, CancellationToken token)
         {
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT COUNT(*) FROM extents e" + where + ";"))
+            bool one = !String.IsNullOrEmpty(containerId);
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT EXISTS (SELECT 1 FROM extents WHERE nlink > 1 AND state = 'Active'" + (one ? " AND container_id = @cid" : String.Empty) + ");"))
+            {
+                if (one) cmd.Parameters.AddWithValue("cid", containerId!);
+                return (bool)(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false))!;
+            }
+        }
+
+        // The names a hard-linked file has besides the one its row is stored under, as rows of a listing with that name as the key.
+        private const string _OtherNames = " FROM extents e CROSS JOIN LATERAL (SELECT p.path AS k FROM (SELECT pepperx_entry_path(n.entry_id) AS path FROM entries n " +
+            "WHERE n.object_id = e.object_id AND n.container_id = e.container_id AND NOT n.is_marker) p WHERE p.path IS NOT NULL AND p.path <> e.object_key) nm";
+
+        private static string LinkedNamesSelect(string where)
+        {
+            return "SELECT " + PrefixColumns().Replace("e.object_key,", "nm.k AS object_key,", StringComparison.Ordinal) + _OtherNames + where.Replace("e.object_key", "nm.k", StringComparison.Ordinal) + " AND e.nlink > 1";
+        }
+
+        // A continuation token between two names of one object: its row ID and the last key listed.
+        private static string LinkToken(Extent last)
+        {
+            return last.Id + ":" + PepperX.Core.DataTypes.RedisKeyCodec.ToBase64(last.Key);
+        }
+
+        private static bool TryReadLinkToken(string text, out string id, out string key)
+        {
+            id = text;
+            key = String.Empty;
+            int at = text.IndexOf(':', StringComparison.Ordinal);
+            if (at < 0 || !PepperX.Core.DataTypes.RedisKeyCodec.TryFromBase64(text.Substring(at + 1), out string? decoded) || decoded == null) return false;
+            id = text.Substring(0, at);
+            key = decoded;
+            return true;
+        }
+
+        private async Task<long> CountAsync(string where, List<NpgsqlParameter> parameters, CancellationToken token, bool linked = false)
+        {
+            string sql = "SELECT COUNT(*) FROM extents e" + where;
+            if (linked) sql = "SELECT (" + sql + ") + (SELECT COUNT(*)" + _OtherNames + where.Replace("e.object_key", "nm.k", StringComparison.Ordinal) + " AND e.nlink > 1)";
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(sql + ";"))
             {
                 foreach (NpgsqlParameter p in parameters) cmd.Parameters.Add(p.Clone());
                 object? result = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
@@ -1791,54 +2320,157 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
             string[] ids = new string[extents.Count];
             Dictionary<string, Extent> byId = new Dictionary<string, Extent>();
+            List<Extent>? again = null;
             for (int i = 0; i < extents.Count; i++)
             {
                 ids[i] = extents[i].Id;
                 extents[i].Labels = new List<string>();
                 extents[i].Tags = new Dictionary<string, string>();
-                byId[extents[i].Id] = extents[i];
+                // Two names of one hard-linked file are two entries of one row.
+                if (!byId.TryAdd(extents[i].Id, extents[i])) (again ??= new List<Extent>()).Add(extents[i]);
             }
 
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT extent_id, label FROM extent_labels WHERE extent_id = ANY(@ids);"))
+            // One round trip: file protocols read an object several times for each open, so four of them were most of its cost.
+            await using (NpgsqlBatch batch = _DataSource.CreateBatch())
             {
-                cmd.Parameters.AddWithValue("ids", ids);
-                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                NpgsqlBatchCommand labels = new NpgsqlBatchCommand("SELECT extent_id, label FROM extent_labels WHERE extent_id = ANY(@ids)");
+                labels.Parameters.AddWithValue("ids", ids);
+                batch.BatchCommands.Add(labels);
+                NpgsqlBatchCommand tags = new NpgsqlBatchCommand("SELECT extent_id, tag_key, tag_value FROM extent_tags WHERE extent_id = ANY(@ids)");
+                tags.Parameters.AddWithValue("ids", ids);
+                batch.BatchCommands.Add(tags);
+                PostgresqlObjectAttributes.AddHydrate(batch, byId, includeParts);
+                await using (NpgsqlDataReader reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
                     while (await reader.ReadAsync(token).ConfigureAwait(false))
                     {
                         if (byId.TryGetValue(reader.GetString(0), out Extent? extent)) extent.Labels.Add(reader.GetString(1));
                     }
-                }
-            }
-
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT extent_id, tag_key, tag_value FROM extent_tags WHERE extent_id = ANY(@ids);"))
-            {
-                cmd.Parameters.AddWithValue("ids", ids);
-                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-                {
+                    await reader.NextResultAsync(token).ConfigureAwait(false);
                     while (await reader.ReadAsync(token).ConfigureAwait(false))
                     {
                         if (byId.TryGetValue(reader.GetString(0), out Extent? extent)) extent.Tags[reader.GetString(1)] = reader.GetString(2);
                     }
+                    await reader.NextResultAsync(token).ConfigureAwait(false);
+                    await PostgresqlObjectAttributes.ReadHydratedAsync(reader, byId, token, includeParts).ConfigureAwait(false);
                 }
             }
-
-            await PostgresqlObjectAttributes.HydrateAsync(sql => _DataSource.CreateCommand(sql), byId, includeParts, token).ConfigureAwait(false);
+            if (again == null) return;
+            foreach (Extent extent in again)
+            {
+                Extent first = byId[extent.Id];
+                extent.Labels = new List<string>(first.Labels);
+                extent.Tags = new Dictionary<string, string>(first.Tags);
+                extent.Attributes = ObjectAttributes.CloneOrNull(first.Attributes);
+            }
         }
 
-        private static string OrderByClause(EnumerationOrderEnum ordering)
+        private static string OrderByClause(EnumerationOrderEnum ordering, bool linked)
         {
+            // With hard links a row ID is not unique in a listing, so the key breaks the tie.
             switch (ordering)
             {
                 case EnumerationOrderEnum.CreatedAscending:
-                    return " ORDER BY e.id ASC";
+                    return linked ? " ORDER BY e.id ASC, e.object_key ASC" : " ORDER BY e.id ASC";
                 case EnumerationOrderEnum.KeyAscending:
                     return " ORDER BY e.object_key ASC, e.id ASC";
                 case EnumerationOrderEnum.KeyDescending:
                     return " ORDER BY e.object_key DESC, e.id DESC";
                 default:
-                    return " ORDER BY e.id DESC";
+                    return linked ? " ORDER BY e.id DESC, e.object_key ASC" : " ORDER BY e.id DESC";
             }
+        }
+
+        // FP3.7: a key-ordered listing of one container with no filter but a prefix and a start key reads the entry tree.
+        // Brings the stored keys of a prefix range (the whole container without a prefix; every moving container without one) up to
+        // date while a rename job covers it (F25).
+        private Task CatchUpAsync(string? containerId, string? prefix, CancellationToken token)
+        {
+            byte[]? lo = String.IsNullOrEmpty(prefix) ? null : PostgresqlKeys.PrefixLow(prefix);
+            byte[]? hi = lo == null ? null : PostgresqlKeys.PrefixHigh(lo);
+            return PostgresqlRenameCatchUp.EnsureAsync(_DataSource, String.IsNullOrEmpty(containerId) ? null : containerId, lo, hi, token);
+        }
+
+        private static bool CanWalk(string? containerId, EnumerationQuery query)
+        {
+            return !String.IsNullOrEmpty(containerId)
+                && query.Ordering == EnumerationOrderEnum.KeyAscending
+                && String.IsNullOrEmpty(query.Suffix)
+                && !query.CreatedAfterUtc.HasValue
+                && !query.CreatedBeforeUtc.HasValue
+                && (query.ValueTypes == null || query.ValueTypes.Count == 0)
+                && (query.Labels == null || query.Labels.Count == 0)
+                && (query.Tags == null || query.Tags.Count == 0)
+                && (query.Names == null || query.Names.Count == 0)
+                && query.Skip == 0;
+        }
+
+        // The byte-ordered walk of the entry tree (pepperx_walk) joined to each key's current row, with the keys the tree
+        // gives (layout 4.9 and 7.5). A walked key whose row is expired is passed over, so the walk goes on until the page is full.
+        private async Task<EnumerationResult<Extent>> WalkAsync(string containerId, EnumerationQuery query, bool includeExpired, string where, List<NpgsqlParameter> countParameters, CancellationToken token)
+        {
+            int want = query.MaxResults + 1;
+            // An inclusive start (KeyAtOrAfter) holds for the first query only; later ones resume after the last key walked.
+            bool inclusive = query.KeyAfter == null && query.KeyAtOrAfter != null;
+            string? after = inclusive ? query.KeyAtOrAfter : query.KeyAfter;
+            if (query.KeyAfter != null && query.KeyAtOrAfter != null && PepperX.Core.DataTypes.RedisKeyComparer.Instance.Compare(query.KeyAtOrAfter, query.KeyAfter) > 0)
+            {
+                after = query.KeyAtOrAfter;
+                inclusive = true;
+            }
+            List<Extent> results = new List<Extent>();
+            string sql = "SELECT " + PrefixColumns().Replace("e.object_key,", "w.k AS object_key,", StringComparison.Ordinal) +
+                ", w.k AS walked_key FROM pepperx_walk(@cid, @pfx, @after, @n, @incl) WITH ORDINALITY w(oid, k, ord) " +
+                "LEFT JOIN extents e ON e.object_id = w.oid AND e.container_id = @cid AND e.state = 'Active'" +
+                (includeExpired ? String.Empty : " AND (e.expires_utc IS NULL OR e.expires_utc > now())") +
+                " ORDER BY w.ord;";
+            while (results.Count < want)
+            {
+                int n = want - results.Count;
+                int walked = 0;
+                await using (NpgsqlCommand cmd = _DataSource.CreateCommand(sql))
+                {
+                    cmd.Parameters.AddWithValue("cid", containerId);
+                    cmd.Parameters.Add(PostgresqlKeys.ParamOrNull("pfx", String.IsNullOrEmpty(query.Prefix) ? null : query.Prefix));
+                    cmd.Parameters.Add(PostgresqlKeys.ParamOrNull("after", after));
+                    cmd.Parameters.AddWithValue("n", n);
+                    cmd.Parameters.AddWithValue("incl", inclusive);
+                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        int idOrdinal = reader.GetOrdinal("id");
+                        int walkedOrdinal = reader.GetOrdinal("walked_key");
+                        while (await reader.ReadAsync(token).ConfigureAwait(false))
+                        {
+                            walked++;
+                            after = PostgresqlKeys.Read(reader, walkedOrdinal);
+                            inclusive = false;
+                            if (reader.IsDBNull(idOrdinal)) continue;
+                            results.Add(Converters.ReadExtent(reader));
+                        }
+                    }
+                }
+                if (walked < n) break;
+            }
+
+            bool more = results.Count > query.MaxResults;
+            if (more) results.RemoveAt(results.Count - 1);
+            await HydrateAsync(results, false, token).ConfigureAwait(false);
+            if (query.IncludeTotals)
+            {
+                bool linked = await HasLinksAsync(containerId, token).ConfigureAwait(false);
+                long total = await CountAsync(where, countParameters, token, linked).ConfigureAwait(false);
+                return BuildResult(query, total, total, results);
+            }
+            EnumerationResult<Extent> result = new EnumerationResult<Extent>
+            {
+                MaxResults = query.MaxResults,
+                TotalRecords = results.Count,
+                Objects = results,
+                RecordsRemaining = more ? 1 : 0,
+                EndOfResults = !more
+            };
+            result.EndUtc = DateTime.UtcNow;
+            return result;
         }
 
         private static EnumerationResult<Extent> BuildResult(EnumerationQuery query, long total, long available, List<Extent> results)
@@ -1856,7 +2488,10 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
             bool createdOrdered = query.Ordering == EnumerationOrderEnum.CreatedAscending || query.Ordering == EnumerationOrderEnum.CreatedDescending;
             if (!result.EndOfResults && createdOrdered && results.Count > 0)
-                result.ContinuationToken = results[results.Count - 1].Id;
+            {
+                Extent last = results[results.Count - 1];
+                result.ContinuationToken = last.Posix != null && last.Posix.LinkCount > 1 ? LinkToken(last) : last.Id;
+            }
 
             result.EndUtc = DateTime.UtcNow;
             return result;

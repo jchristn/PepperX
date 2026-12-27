@@ -119,7 +119,11 @@
     "storageVolumes": "Volumes",
     "storagePolicies": "Richtlinien",
     "storageJobs": "Aufträge",
-    "storageRebalance": "Neuverteilung"
+    "storageRebalance": "Neuverteilung",
+    "fileProtocols": "Dateiprotokolle",
+    "jobs": "Aufträge",
+    "shares": "Freigaben",
+    "fileHolds": "Offene Dateien und Sperren"
   },
   "auth": {
     "restoring": "Ihre Sitzung wird wiederhergestellt",
@@ -178,7 +182,11 @@
     "searchPlaceholder": "Nach Name suchen",
     "apply": "Anwenden",
     "noMatches": "Keine Treffer für diese Suche.",
-    "anyValue": "{{field}}: alle"
+    "anyValue": "{{field}}: alle",
+    "groupShow": "{{count}} gleiche, alle zeigen",
+    "groupHide": "{{count}} gleiche, eine Zeile zeigen",
+    "groupTimes": "{{count}}-mal",
+    "groupClosed": "Diese Zeile steht für mehrere Datensätze. Zeigen Sie alle, um sie auszuwählen."
   },
   "form": {
     "required": "Erforderlich",
@@ -221,7 +229,10 @@
     "nukeUser": "Benutzer vollständig löschen",
     "setRespIndex": "RESP-Index festlegen",
     "reconcile": "Jetzt abgleichen",
-    "s3Connect": "S3-Verbindung"
+    "s3Connect": "S3-Verbindung",
+    "clientCertificates": "Client-Zertifikate",
+    "smbPassword": "SMB-Passwort",
+    "connectSmb": "SMB-Anleitung"
   },
   "confirm": {
     "deleteTitle": "{{noun}} löschen?",
@@ -335,7 +346,10 @@
     "container": "Container",
     "s3Endpoint": "S3-Endpunkt",
     "statusDescription": "Statusbeschreibung",
-    "details": "Details"
+    "details": "Details",
+    "posixUid": "POSIX-Benutzer-ID",
+    "posixGid": "POSIX-Gruppen-ID",
+    "smbPassword": "SMB-Passwort gesetzt"
   },
   "help": {
     "accountId": "Das Konto, zu dem dieser Mandant gehört. Leer lassen, um das Standardkonto zu verwenden.",
@@ -352,7 +366,10 @@
     "permissionId": "Die ID der zu erteilenden Berechtigung.",
     "roleIdOrName": "Geben Sie eine Rollen-ID an, oder lassen Sie das Feld leer und geben Sie den Rollennamen an.",
     "resourceId": "Nur für den Geltungsbereich Ressource: die ID des Containers oder einer anderen Ressource.",
-    "s3BaseDomain": "S3-Anfragen im Virtual-Host-Stil an <bucket>.<domain> mit Zugangsdaten dieses Mandanten adressieren den Bucket dieses Mandanten. Benötigt einen Wildcard-DNS-Namen, der auf Warden zeigt."
+    "s3BaseDomain": "S3-Anfragen im Virtual-Host-Stil an <bucket>.<domain> mit Zugangsdaten dieses Mandanten adressieren den Bucket dieses Mandanten. Benötigt einen Wildcard-DNS-Namen, der auf Warden zeigt.",
+    "posixUidUser": "Die Benutzer-ID, die NFS-Clients für diesen Benutzer sehen. Leer lassen, um die aktuelle zu behalten (ein neuer Benutzer erhält eine aus dem Bereich des Systems). 1000 bis 2147483646, nicht 65534, und eindeutig im Mandanten.",
+    "posixUidCredential": "Die Benutzer-ID, die NFS-Clients für diese Anmeldedaten sehen. Leer lassen, um die aktuelle zu behalten (neue Anmeldedaten erhalten eine aus dem Bereich des Systems). 1000 bis 2147483646, nicht 65534, und eindeutig im Mandanten.",
+    "posixGid": "Die Gruppen-ID, die NFS-Clients sehen. Leer lassen, um die aktuelle zu behalten. 1000 bis 2147483646, nicht 65534."
   },
   "enum": {
     "principalType": {
@@ -372,7 +389,11 @@
       "passwordHeaders": "Passwort-Header",
       "accessKeySecret": "Zugriffsschlüssel und Geheimnis",
       "accessKeySignature": "Zugriffsschlüssel-Signatur",
-      "adminApiKey": "Admin-API-Schlüssel"
+      "adminApiKey": "Admin-API-Schlüssel",
+      "clientCertificate": "Client-Zertifikat",
+      "kerberos": "Kerberos",
+      "ntlmAccessKey": "Zugriffsschlüssel über SMB (NTLMv2)",
+      "ntlmSmbPassword": "SMB-Passwort (NTLMv2)"
     },
     "permissionType": {
       "permit": "Erlauben",
@@ -402,6 +423,7 @@
       "script": "Skript",
       "backup": "Backup",
       "snapshot": "Snapshot",
+      "snapshotContent": "Snapshot-Inhalt",
       "analytics": "Analytics",
       "requestHistory": "Anfrageverlauf",
       "node": "Controller",
@@ -425,7 +447,9 @@
       "webSocket": "WebSocket",
       "mcpHttp": "MCP über HTTP",
       "mcpTcp": "MCP über TCP",
-      "resp": "RESP"
+      "resp": "RESP",
+      "nfs": "NFS",
+      "smb": "SMB"
     },
     "authenticationResult": {
       "none": "Keine",
@@ -525,7 +549,52 @@
       "snapshotDeleted": "Snapshot gelöscht",
       "snapshotRolledBack": "Container zurückgesetzt",
       "snapshotRestored": "Snapshot wiederhergestellt",
-      "containerCloned": "Container geklont"
+      "containerCloned": "Container geklont",
+      "fileProtocolsUpdated": "Dateiprotokolle aktualisiert",
+      "clientCertificateRegistered": "Client-Zertifikat registriert",
+      "clientCertificateUpdated": "Client-Zertifikat aktualisiert",
+      "clientCertificateRemoved": "Client-Zertifikat entfernt",
+      "kerberosRealmCreated": "Kerberos-Realm erstellt",
+      "kerberosRealmUpdated": "Kerberos-Realm aktualisiert",
+      "kerberosRealmDeleted": "Kerberos-Realm gelöscht",
+      "kerberosKeytabUploaded": "Keytab hochgeladen",
+      "kerberosKeytabRemoved": "Keytab entfernt",
+      "kerberosPrincipalMapped": "Kerberos-Prinzipal zugeordnet",
+      "kerberosPrincipalUnmapped": "Kerberos-Prinzipal-Zuordnung entfernt",
+      "posixIdsChanged": "POSIX-IDs geändert",
+      "smbPasswordSet": "SMB-Passwort gesetzt",
+      "smbPasswordRemoved": "SMB-Passwort entfernt",
+      "fileHoldsReleased": "Offene Dateien oder Sperren freigegeben",
+      "containerFileAccessUpdated": "Dateizugriff eines Containers geändert"
+    },
+    "fileAuthMode": {
+      "off": "Aus",
+      "allowed": "Erlaubt",
+      "required": "Erforderlich"
+    },
+    "kerberosFlavor": {
+      "krb5": "krb5 (Authentifizierung)",
+      "krb5i": "krb5i (plus Integrität)",
+      "krb5p": "krb5p (plus Vertraulichkeit)"
+    },
+    "kerberosMappingRule": {
+      "explicit": "Nur explizite Zuordnungen",
+      "principalAsEmail": "Prinzipal ist die E-Mail des Benutzers",
+      "nameAtDomain": "Name bei einer Domäne"
+    },
+    "nfsMethod": {
+      "tls": "Gegenseitiges TLS",
+      "kerberos": "Kerberos"
+    },
+    "smbMethod": {
+      "accessKey": "Zugriffsschlüssel",
+      "password": "SMB-Passwort",
+      "kerberos": "Kerberos (SMB)"
+    },
+    "smbEncryption": {
+      "off": "Aus (nur signiert)",
+      "preferred": "Wenn der Client es kann",
+      "required": "Erforderlich"
     }
   },
   "pages": {
@@ -634,7 +703,7 @@
     },
     "audit": {
       "title": "Audit",
-      "summary": "Sicherheitsereignisse: Anmeldungen, Zugriffsentscheidungen und jede Änderung an Benutzern, Anmeldedaten und Rollen.",
+      "summary": "Sicherheitsereignisse: Anmeldungen, Zugriffsentscheidungen und jede Änderung an Benutzern, Anmeldedaten und Rollen. Gleiche Ablehnungen innerhalb von 10 Sekunden teilen sich eine Zeile mit ihrer Anzahl; jeder Datensatz bleibt erhalten, und die Seiten zählen Datensätze.",
       "noun": "Audit-Datensatz",
       "empty": "Keine Audit-Datensätze in diesem Zeitraum.",
       "anyEvent": "Jedes Ereignis"
@@ -726,11 +795,20 @@
       "summary": "Legen Sie Schritt für Schritt einen Mandanten, seinen ersten Benutzer, Zugangsdaten für Anwendungen und einen ersten Container an. Sie können ihn jederzeit erneut ausführen."
     },
     "connect": {
-      "summary": "Die Buckets des Mandanten über S3 durch Warden erreichen: Endpunkte und Beispiele für AWS CLI, boto3, JavaScript v3 und AWSSDK.S3.",
+      "summary": "Die Container des Mandanten durch Warden erreichen: über NFS oder SMB einbinden oder S3 mit AWS CLI, boto3, JavaScript v3 oder AWSSDK.S3 nutzen.",
       "noTenant": "Kein Mandant gewählt, daher wird die eigene S3-Basisdomäne des Mandanten nicht angezeigt. Wählen Sie oben einen Mandanten.",
       "sharedDomainsHidden": "Gemeinsame S3-Basisdomänen legt ein Systemadministrator in den Einstellungen fest; sie werden hier nicht angezeigt. Pfadstil funktioniert immer; fragen Sie den Administrator nach einer Virtual-Host-Domäne.",
       "postUploadsOff": "Browser-POST-Uploads sind ausgeschaltet (dataPlane.s3Protocol.postObjectEnabled), daher wird ein vorsigniertes POST mit 403 AccessDenied abgelehnt.",
       "cardTitle": "S3 für Mandant {{tenant}}"
+    },
+    "fileProtocols": {
+      "summary": "Wie NFS- und SMB-Clients des Mandanten über Warden hineinkommen. NFS nimmt ein Client-Zertifikat über gegenseitiges TLS, Kerberos oder beides, nie AUTH_SYS allein; SMB nimmt Zugriffsschlüssel, SMB-Passwörter oder Kerberos, nie einen Gast."
+    },
+    "kerberosRealms": {
+      "title": "Kerberos-Realms",
+      "summary": "Realms, deren Tickets die NFS- und SMB-Clients des Mandanten vorlegen. Jeder braucht eine Keytab mit dem nfs/- oder cifs/-Dienstprinzipal jedes Hostnamens, mit dem sich Clients verbinden.",
+      "noun": "Kerberos-Realm",
+      "empty": "Noch keine Kerberos-Realms in diesem Mandanten."
     }
   },
   "home": {
@@ -845,10 +923,14 @@
     "appliedLive": "Sofort angewendet: {{fields}}",
     "sections": {
       "general": "Allgemein",
-      "scripting": "Skripte"
+      "scripting": "Skripte",
+      "files": "Dateien",
+      "dataPlane": "Datenebene"
     },
     "sectionHelp": {
-      "scripting": "Lua-Skripte und Funktionen über RESP sowie Skripte und Funktionsaufrufe über REST und WebSockets, für die der Controller außerdem die Einstellung Resp.Scripting.AllowOnCommandInterface braucht. MCP führt keine Skripte aus. Solange enabled ausgeschaltet ist, lehnt Warden jeden Skriptbefehl ab. Alle Felder hier gelten sofort. 0 bei maxConcurrentPerTenant oder maxDurationMs bedeutet das Limit des Controllers."
+      "scripting": "Lua-Skripte und Funktionen über RESP sowie Skripte und Funktionsaufrufe über REST und WebSockets, für die der Controller außerdem die Einstellung Resp.Scripting.AllowOnCommandInterface braucht. MCP führt keine Skripte aus. Solange enabled ausgeschaltet ist, lehnt Warden jeden Skriptbefehl ab. Alle Felder hier gelten sofort. 0 bei maxConcurrentPerTenant oder maxDurationMs bedeutet das Limit des Controllers.",
+      "files": "NFS und SMB für alle Mandanten. allowedNfsMethods nennt die Methoden, die Mandanten einschalten dürfen (tls, kerberos); eine fehlende Methode wird für alle abgelehnt. enforceModeBits prüft zusätzlich zu den Berechtigungen von Warden die POSIX-Modusbits. posixIdFirst und posixIdLast sind der Bereich, aus dem neue Benutzer und Anmeldedaten ihre POSIX-IDs erhalten (1000 bis 2147483646). Jedes Feld hier wirkt sofort. allowedSmbMethods nennt die SMB-Anmeldemethoden, die Mandanten einschalten dürfen (accessKey, password, kerberos).",
+      "dataPlane": "Die Listener von Warden. dataPlane.nfs ist der NFS-Listener: Hostnamen, Ports, NFS-Versionen, Zertifikatsdateien und Grenzen brauchen einen Neustart; serverHostnames wirkt sofort. rpcBindPort 0 schaltet den Portmapper aus. nsmPort ist der Statusmonitor von NFSv3, 0 wählt einen freien Port. enableNsmUdp nimmt ihn auch über UDP an, wo sich eine Nachricht fälschen lässt, die Sperren eines Clients freigibt. dataPlane.smb ist der SMB-Listener: Port, SMB-Versionen und Grenzen brauchen einen Neustart; serverHostnames wirkt sofort."
     },
     "notPersisted": "Auf den laufenden Server angewendet, aber die Einstellungsdatei konnte nicht geschrieben werden; die Änderung geht beim Neustart verloren.",
     "s3": {
@@ -918,7 +1000,8 @@
   "dataPlane": {
     "unavailableTitle": "Datenebene nicht verfügbar",
     "unreachable": "Die REST-Datenebene von Warden unter {{url}} hat nicht geantwortet. Prüfen Sie die Datenebenen-URL auf der Anmeldeseite und ob Warden einen PepperX-Controller erreicht.",
-    "failed": "Die REST-Datenebene von Warden unter {{url}} antwortete mit {{status}}: {{message}}"
+    "failed": "Die REST-Datenebene von Warden unter {{url}} antwortete mit {{status}}: {{message}}",
+    "denied": "Sie dürfen das nicht. Dafür ist die Berechtigung {{permission}} nötig; ein Mandantenadministrator kann sie erteilen."
   },
   "scripts": {
     "notAllowed": "Warden oder der Controller hat das Skript abgelehnt. Skripte brauchen die Berechtigung Script, die Warden-Einstellung scripting.enabled und die Controller-Einstellung Resp.Scripting.AllowOnCommandInterface."
@@ -955,7 +1038,13 @@
     "openContainer": "Container öffnen",
     "goHome": "Zur Startseite",
     "failed": "Der Schritt ist fehlgeschlagen.",
-    "noDataPlane": "Container werden über die Datenebene von Warden angelegt, und es ist keine Datenebenen-URL konfiguriert. Legen Sie sie auf der Anmeldeseite fest oder überspringen Sie diesen Schritt."
+    "noDataPlane": "Container werden über die Datenebene von Warden angelegt, und es ist keine Datenebenen-URL konfiguriert. Legen Sie sie auf der Anmeldeseite fest oder überspringen Sie diesen Schritt.",
+    "role": "Rolle der Anmeldedaten",
+    "roleNone": "Noch keine Rolle",
+    "roleHelp": "Ohne Rolle kann sich der Zugriffsschlüssel anmelden, aber nichts tun. Viewer liest, Editor schreibt und löscht auch. Keine Rolle erlaubt mehr, als der Besitzer darf.",
+    "roleFailed": "Die Anmeldedaten wurden erstellt, aber die Rolle wurde nicht zugewiesen: {{message}} Weisen Sie sie unter Zugriff > Zuweisungen zu.",
+    "userRoleHelp": "Ohne Rolle kann der Benutzer in den Containern des Mandanten nichts tun, und Anmeldedaten, die ihm gehören, auch nicht. Viewer liest, Editor schreibt und löscht auch.",
+    "userRoleFailed": "Der Benutzer wurde erstellt, aber die Rolle wurde nicht zugewiesen: {{message}} Weisen Sie sie unter Zugriff > Zuweisungen zu."
   },
   "tour": {
     "take": "Rundgang starten",
@@ -973,7 +1062,7 @@
     "groups": {
       "start": "Die Startseite fasst den Verkehr und die letzten Ablehnungen zusammen. Der Einrichtungsassistent führt durch einen ersten Mandanten, Benutzer, Zugangsdaten und Container.",
       "data": "Die PepperX-Seiten für den ausgewählten Mandanten, über die Datenebene von Warden. Daten fasst Container, Objekte, Uploads, Suche, Abfragen, das Container-Register, Sicherungen und Snapshots als Registerkarten zusammen; Analytics zeigt den Datenverkehr.",
-      "govern": "Wer existiert und was jeder darf. Mandanten enthält Mandanten und Konten; Zugriff enthält Benutzer, Zugangsdaten, Rollen, Berechtigungen, Zuweisungen und effektive Berechtigungen; Aktivität enthält den Anfrageverlauf, das Audit-Protokoll und die Sitzungen.",
+      "govern": "Wer existiert und was jeder darf. Mandanten enthält Mandanten und Konten; Zugriff enthält Benutzer, Zugangsdaten, Rollen, Berechtigungen, Zuweisungen und effektive Berechtigungen; Aktivität enthält den Anfrageverlauf, das Audit-Protokoll, die Sitzungen sowie offene Dateien und Sperren.",
       "system": "Der Cluster hinter Warden (seine Controller, Speicherknoten und ob die Daten sicher sind), Kapazität, Client-Verbindungen und Einstellungen eines Controllers, Warden selbst und ein Explorer, um die API direkt aufzurufen."
     },
     "finishTitle": "Ende des Rundgangs",
@@ -1053,6 +1142,7 @@
     "deleted": "Snapshot {{name}} gelöscht.",
     "objectsTitle": "Objekte",
     "objectsNotReady": "Objekte lassen sich durchsuchen, sobald der Snapshot bereit ist.",
+    "objectsNotAllowed": "Ihre Rolle zeigt, welche Snapshots es gibt, aber nicht, was darin ist.",
     "prefix": "Präfix",
     "applyPrefix": "Anwenden",
     "includeVersions": "Nicht aktuelle Versionen und Löschmarkierungen einschließen",
@@ -1285,7 +1375,9 @@
     "wardenSettingsLink": "Warden-Einstellungen",
     "clusterNote": "Die Controller und Speicherknoten hinter Warden, über alle Mandanten hinweg. Den Client-Verkehr zu einem Controller halten Sie auf der Proxy-Seite an:",
     "storageNote": "Alle Mandanten teilen sich den Speicher. Änderungen hier betreffen alle.",
-    "proxyLink": "Proxy"
+    "proxyLink": "Proxy",
+    "jobsNote": "Aufträge, Zeitpläne und Schleifen gehören den Controllern und dienen allen Mandanten. Änderungen hier betreffen alle.",
+    "filesBypassWarden": "NFS oder SMB ist auf diesem Controller hinter Warden eingeschaltet. Clients könnten seine Daten ohne Warden erreichen. Schalten Sie Nfs.Enabled und Smb.Enabled aus."
   },
   "capacity": {
     "nodeNote": "Diese Werte gelten für ganz PepperX über alle Mandanten und nennen Container mit ihren Backend-Namen (wx-). Die Ansicht Mandant zeigt, was Warden für den in der oberen Leiste gewählten Mandanten zählt.",
@@ -1375,5 +1467,296 @@
     "notAllowed": "Diese Richtlinie wird Ihrem Mandanten nicht angeboten. Wählen Sie eine andere.",
     "notAvailable": "Der Speicher kann Daten derzeit nicht nach dieser Richtlinie halten. Wählen Sie eine andere oder versuchen Sie es später erneut.",
     "loadFailed": "Die Richtlinien, die Ihrem Mandanten angeboten werden, konnten nicht geladen werden."
+  },
+  "fileProtocols": {
+    "nfsTitle": "NFS",
+    "nfsHelp": "Aus, bis Sie es einschalten. Jede Methode ist aus, erlaubt (ein Client darf sie verwenden) oder erforderlich (jeder Client muss sie verwenden). Sind beide erforderlich, werden Kerberos-Aufrufe nur innerhalb einer Verbindung mit gegenseitigem TLS angenommen.",
+    "enabled": "NFS für diesen Mandanten ein",
+    "enabledHelp": "Clients hängen die Container des Mandanten über den NFS-Listener von Warden ein. Erfordert gegenseitiges TLS oder Kerberos.",
+    "tls": "Gegenseitiges TLS",
+    "tlsHelp": "Der Client legt ein Zertifikat vor, das bei Anmeldedaten des Mandanten registriert ist (Zugriff > Anmeldedaten > Client-Zertifikate), und handelt als diese Anmeldedaten.",
+    "kerberos": "Kerberos",
+    "kerberosHelp": "Der Client legt ein Ticket aus einem der Realms unten vor, das einem Benutzer des Mandanten zugeordnet ist.",
+    "tlsNotAllowed": "Das System erlaubt gegenseitiges TLS für NFS nicht (files.allowedNfsMethods). Ein Systemadministrator kann es unter System > Einstellungen erlauben.",
+    "kerberosNotAllowed": "Das System erlaubt Kerberos für NFS nicht (files.allowedNfsMethods). Ein Systemadministrator kann es unter System > Einstellungen erlauben.",
+    "needsMethod": "Schalten Sie gegenseitiges TLS oder Kerberos ein, um NFS einzuschalten: AUTH_SYS allein wird nie akzeptiert.",
+    "minimumFlavor": "Schwächste akzeptierte Kerberos-Variante",
+    "flavor": "Kerberos-Variante",
+    "flavorHelp": "Clients dürfen verwenden: {{flavors}}.",
+    "flavorOff": "Kerberos ist aus.",
+    "current": "Gespeichert:",
+    "on": "Ein",
+    "off": "Aus",
+    "listenerOff": "Der NFS-Listener von Warden ist aus (dataPlane.nfs.enabled), daher kann noch kein Client einhängen. Ein Systemadministrator schaltet ihn unter System > Einstellungen ein.",
+    "systemTitle": "Was das System erlaubt",
+    "systemHelp": "Von einem Systemadministrator unter System > Einstellungen festgelegt; hier nur lesbar.",
+    "listener": "NFS-Listener",
+    "listening": "Ein",
+    "notListening": "Aus",
+    "allowedMethods": "Methoden, die Mandanten verwenden dürfen",
+    "noMethods": "Keine",
+    "hostnames": "Hostnamen, die Clients einhängen",
+    "port": "Port",
+    "posixInvalid": "Geben Sie eine ganze Zahl ein.",
+    "posixRange": "Muss zwischen 1000 und 2147483646 liegen.",
+    "posixNobody": "65534 ist die ID von nobody und kann nicht verwendet werden."
+  },
+  "certificates": {
+    "title": "Client-Zertifikate von {{name}}",
+    "summary": "Ein NFS-Client, der eines dieser Zertifikate über gegenseitiges TLS vorlegt, handelt als diese Anmeldedaten. Ein Zertifikat ist über seinen SHA-256-Fingerabdruck festgelegt, der im ganzen System eindeutig ist.",
+    "privateKeyWarning": "Fügen Sie nur das Zertifikat ein. Fügen Sie niemals einen privaten Schlüssel ein und laden Sie keinen hoch: Er bleibt auf dem Client.",
+    "empty": "Noch keine Client-Zertifikate bei diesen Anmeldedaten.",
+    "add": "Zertifikat registrieren",
+    "full": "Anmeldedaten haben höchstens {{count}} Zertifikate.",
+    "registerTitle": "Ein Zertifikat registrieren",
+    "nameHelp": "Optional. Leer gelassen wird der allgemeine Name (CN) des Zertifikats verwendet.",
+    "pem": "Zertifikat (PEM)",
+    "pemPlaceholder": "-----BEGIN CERTIFICATE-----",
+    "pemHelp": "Fügen Sie den PEM-Text ein oder wählen Sie unten eine .pem- oder .crt-Datei.",
+    "file": "Zertifikatsdatei",
+    "fileUnreadable": "Die Datei konnte nicht gelesen werden.",
+    "pemRequired": "Fügen Sie ein Zertifikat ein oder wählen Sie eine Datei.",
+    "privateKey": "Dieser Text enthält einen privaten Schlüssel. Entfernen Sie ihn und senden Sie nur das Zertifikat.",
+    "notPem": "Dies ist kein PEM-Zertifikat (BEGIN CERTIFICATE ... END CERTIFICATE).",
+    "register": "Registrieren",
+    "registered": "Zertifikat registriert.",
+    "thumbprint": "Fingerabdruck (SHA-256)",
+    "subject": "Antragsteller",
+    "issuer": "Aussteller",
+    "validity": "Gültig",
+    "validFrom": "Ab {{date}}",
+    "validTo": "Bis {{date}}",
+    "expired": "Abgelaufen",
+    "rename": "Umbenennen",
+    "renameTitle": "Zertifikat umbenennen",
+    "enable": "Aktivieren",
+    "enabled": "Zertifikat aktiviert.",
+    "disable": "Deaktivieren",
+    "disabled": "Zertifikat deaktiviert.",
+    "remove": "Entfernen",
+    "removeTitle": "Zertifikat entfernen?",
+    "removeMessage": "NFS-Clients, die {{name}} vorlegen, werden ab sofort abgelehnt.",
+    "removed": "Zertifikat entfernt."
+  },
+  "kerberos": {
+    "realm": "Realm",
+    "realmHelp": "In Großbuchstaben, etwa CORP.EXAMPLE. Er kann später nicht geändert werden, und ein Realm gehört im ganzen System zu genau einem Mandanten.",
+    "kdcs": "KDCs",
+    "kdcsHelp": "Ein Host oder Host:Port pro Zeile. Leer lassen, um sie über DNS zu finden.",
+    "kdcsDns": "Über DNS",
+    "mappingRule": "Zuordnungsregel",
+    "mappingRuleHelp": "Wie ein Prinzipal ohne explizite Zuordnung seinen Benutzer findet. Maschinenprinzipale (host/..., nfs/...) werden nur explizit zugeordnet.",
+    "mappingDomain": "Zuordnungsdomäne",
+    "mappingDomainHelp": "Für Name bei einer Domäne: Der Prinzipal alice wird dem Benutzer mit der E-Mail alice@ dieser Domäne zugeordnet.",
+    "mappingDomainRequired": "Name bei einer Domäne braucht eine Zuordnungsdomäne.",
+    "deleteDetail": "Seine Keytab und Prinzipal-Zuordnungen werden mitgelöscht, und seine Tickets werden abgelehnt.",
+    "keytab": "Keytab",
+    "keytabEntries_one": "{{count}} Schlüssel",
+    "keytabEntries_other": "{{count}} Schlüssel",
+    "keytabMissing": "Keine Keytab",
+    "keytabAction": "Keytab",
+    "mapsAction": "Prinzipal-Zuordnungen",
+    "keytabTitle": "Keytab von {{realm}}",
+    "keytabHelp": "Die Dienst-Keytab, mit der Warden Tickets von {{realm}} annimmt. Sie muss einen AES-Schlüssel des nfs/-Prinzipals (für NFS) oder des cifs/-Prinzipals (für SMB) jedes Hostnamens enthalten, mit dem sich Clients verbinden. Sie wird verschlüsselt gespeichert und nie wieder angezeigt; nur ihre Einträge werden aufgeführt, nie ein Schlüssel.",
+    "expected": "Prinzipale, nach denen Clients fragen werden:",
+    "keytabStored": "Keytab gespeichert am {{date}}.",
+    "noKeytab": "Keine Keytab gespeichert, daher werden Tickets dieses Realms abgelehnt.",
+    "missingPrincipals": "Kein unterstützter Schlüssel für: {{principals}}. Clients, die diese Hostnamen einhängen, werden abgelehnt.",
+    "noEntries": "Die Keytab enthält keine Einträge.",
+    "principal": "Prinzipal",
+    "keyVersion": "Schlüsselversion",
+    "encryptionType": "Verschlüsselungstyp",
+    "supported": "Unterstützt",
+    "unsupported": "Nicht unterstützt",
+    "uploadKeytab": "Eine Keytab hochladen",
+    "replaceKeytab": "Die Keytab ersetzen",
+    "keytabFile": "Keytab-Datei",
+    "keytabFileHelp": "Eine MIT-Keytab, höchstens 1 MiB. Sie wird im Browser gelesen und nur an Warden gesendet.",
+    "keytab_tooLarge": "Die Keytab ist größer als 1 MiB.",
+    "keytab_empty": "Die Datei ist leer.",
+    "upload": "Hochladen",
+    "keytabUploaded": "Keytab gespeichert.",
+    "removeKeytab": "Keytab entfernen",
+    "removeKeytabTitle": "Keytab von {{realm}} entfernen?",
+    "removeKeytabMessage": "Tickets dieses Realms werden abgelehnt, bis eine neue Keytab hochgeladen ist.",
+    "keytabRemoved": "Keytab entfernt.",
+    "mapsTitle": "Prinzipal-Zuordnungen von {{realm}}",
+    "mapsHelp": "Eine explizite Zuordnung hat Vorrang vor der Regel des Realms ({{rule}}). Ein Prinzipal wird höchstens einmal zugeordnet.",
+    "noMaps": "Noch keine expliziten Zuordnungen.",
+    "addMap": "Einen Prinzipal zuordnen",
+    "principalPlaceholder": "alice oder host/client.example",
+    "principalHelp": "Ohne den Realm: @{{realm}} wird angehängt.",
+    "principalHasRealm": "Lassen Sie den Realm weg (den Teil ab @).",
+    "principalInvalid": "Ein Prinzipal enthält keine Leerzeichen.",
+    "map": "Zuordnen",
+    "mapped": "Prinzipal zugeordnet.",
+    "unmap": "Zuordnung entfernen",
+    "unmapTitle": "Zuordnung entfernen?",
+    "unmapMessage": "{{principal}} ist seinem Benutzer nicht mehr zugeordnet. Ab sofort gilt die Regel des Realms.",
+    "unmapped": "Zuordnung entfernt."
+  },
+  "nfsConnect": {
+    "title": "NFS",
+    "summary": "Hängen Sie die Container des Mandanten von einem Linux-Client mit gegenseitigem TLS oder Kerberos ein. Der Exportpfad ist der Containername; / listet die Container, die Sie lesen dürfen.",
+    "noTenant": "Kein Mandant gewählt, daher werden die NFS-Einstellungen des Mandanten nicht angezeigt. Wählen Sie oben einen Mandanten.",
+    "unknown": "Die NFS-Einstellungen des Mandanten konnten nicht gelesen werden; beide Methoden werden gezeigt.",
+    "off": "NFS ist für diesen Mandanten aus. Ein Mandantenadministrator schaltet es unter Zugriff > Dateiprotokolle ein.",
+    "openSettings": "Dateiprotokolle öffnen",
+    "listenerOff": "Der NFS-Listener von Warden ist aus, daher schlägt ein Einhängen fehl, bis ein Systemadministrator ihn einschaltet.",
+    "container": "Container",
+    "containerPlaceholder": "mein-container",
+    "containerHelp": "Leer lassen, um / einzuhängen und jeden Container zu sehen, den Sie lesen dürfen.",
+    "version": "NFS-Version",
+    "v42": "NFSv4.2",
+    "v3": "NFSv3",
+    "host": "Hostname",
+    "server": "Server {{host}}, Port {{port}}.",
+    "authSys": "AUTH_SYS allein wird immer abgelehnt.",
+    "tlsTitle": "Gegenseitiges TLS",
+    "tlsStep1": "Registrieren Sie das Zertifikat des Clients bei Anmeldedaten: Zugriff > Anmeldedaten, dann Client-Zertifikate in ihrer Zeile. Der Client handelt als diese Anmeldedaten.",
+    "tlsStep2": "Installieren Sie ktls-utils. Lassen Sie sich vom Systemadministrator die Zertifizierungsstelle von Wardens NFS-Zertifikat geben und speichern Sie sie als /etc/pki/nfs/warden-ca.pem. Richten Sie dann tlshd mit dem zweiten Befehl ein.",
+    "tlsStep3": "Hängen Sie mit xprtsec=mtls ein.",
+    "tlshd": "tlshd-Konfiguration",
+    "tlsOff": "Gegenseitiges TLS ist für diesen Mandanten aus.",
+    "kerberosTitle": "Kerberos",
+    "kerberosStep1": "Ein Mandantenadministrator registriert den Realm, lädt eine Keytab mit nfs/<host>@REALM hoch und ordnet Prinzipale zu (oder wählt eine Zuordnungsregel) unter Zugriff > Dateiprotokolle.",
+    "kerberosStep2": "Führen Sie auf dem Client den ersten Befehl unten aus. mount läuft als root, daher braucht root ein eigenes Ticket; alle anderen holen sich ihres mit kinit.",
+    "kerberosStep3": "Hängen Sie mit sec= und einer der Varianten ein, die der Mandant akzeptiert.",
+    "kerberosClient": "Ticket und rpc.gssd",
+    "kerberosOff": "Kerberos ist für diesen Mandanten aus.",
+    "mount": "Einhängen",
+    "bothRequired": "Der Mandant verlangt beide Methoden, daher läuft auch ein Kerberos-Einhängen innerhalb von gegenseitigem TLS.",
+    "openCredentials": "Anmeldedaten öffnen",
+    "makeCertificate": "Zertifikat auf dem Client erstellen",
+    "tlsStepMake": "Erstellen Sie auf dem Client mit dem ersten Befehl unten einen Schlüssel und ein Zertifikat. Er gibt das Zertifikat aus; der Schlüssel bleibt auf dem Client.",
+    "v3Help": "NFSv3 fragt Wardens Port 111 nach den Diensten, und auf dem Client muss rpcbind laufen. Verwenden Sie besser NFSv4.2.",
+    "v3Kerberos": "Linux kann NFSv3 nicht mit Kerberos einbinden: Es fragt ohne das Ticket nach der Einbindung. Wählen Sie NFSv4.2.",
+    "trouble": {
+      "refused": {
+        "means": "Das Zertifikat oder Ticket wurde abgelehnt, der Container existiert nicht oder Sie dürfen ihn nicht lesen.",
+        "action": "Prüfen Sie, ob das Zertifikat registriert, aktiviert und nicht abgelaufen ist. Ein abgelehntes Zertifikat oder Ticket steht unter Aktivität > Audit. Steht dort nichts, haben die Anmeldedaten oder der Benutzer keine Rolle, die den Container liest."
+      },
+      "tls": {
+        "means": "Der Kernel des Clients ist älter als 6.5, oder tlshd läuft nicht.",
+        "action": "Prüfen Sie es mit uname -r und systemctl status tlshd."
+      },
+      "denied": {
+        "means": "Ihre Rolle erlaubt das nicht.",
+        "action": "Bitten Sie einen Mandantenadministrator um die Berechtigung."
+      }
+    },
+    "roleNote": "Die Anmeldedaten und ihr Besitzer brauchen je eine Rolle, die den Container liest: Zugriff > Zuweisungen, unter Geltungsbereiche von Anmeldedaten und Rollenzuweisungen für Benutzer."
+  },
+  "smb": {
+    "title": "SMB",
+    "help": "Aus, bis Sie es einschalten. Windows-, macOS- und Linux-Clients öffnen die Container des Mandanten als Freigaben. Gast- und anonyme Sitzungen werden nie akzeptiert, und jede Sitzung ist signiert.",
+    "enabled": "SMB für diesen Mandanten ein",
+    "discard": "SMB-Änderungen verwerfen",
+    "save": "SMB-Einstellungen speichern",
+    "listenerOff": "Der SMB-Listener von Warden ist aus (dataPlane.smb.enabled), daher kann sich noch kein Client verbinden. Ein Systemadministrator schaltet ihn unter System > Einstellungen ein.",
+    "needsMethod": "Schalten Sie Zugriffsschlüssel, SMB-Passwörter oder Kerberos ein, um SMB einzuschalten.",
+    "accessKeyHelp": "Der Zugriffsschlüssel ist der Benutzername und sein geheimer Schlüssel das Passwort. Die Anmeldedaten müssen Anfragen signieren dürfen.",
+    "accessKeyNotAllowed": "Das System erlaubt Zugriffsschlüssel für SMB nicht (files.allowedSmbMethods). Ein Systemadministrator kann sie unter System > Einstellungen erlauben.",
+    "passwordNotAllowed": "Das System erlaubt keine SMB-Passwörter (files.allowedSmbMethods). Ein Systemadministrator kann sie unter System > Einstellungen erlauben.",
+    "kerberosHelp": "Der Client legt ein Ticket aus einem der Realms unten vor, das einem Benutzer des Mandanten zugeordnet ist.",
+    "kerberosNotAllowed": "Das System erlaubt Kerberos für SMB nicht (files.allowedSmbMethods). Ein Systemadministrator kann es unter System > Einstellungen erlauben.",
+    "kerberosConnectHelp": "Holen Sie zuerst ein Ticket: Melden Sie sich an der Domäne an oder führen Sie kinit aus. Verbinden Sie sich über einen Hostnamen, für den die Keytab des Realms einen cifs/-Prinzipal enthält, nicht über eine IP-Adresse.",
+    "encryption": "Verschlüsselung (SMB 3)",
+    "encryptionHelp": "SMB-2-Clients können nicht verschlüsseln: Ihre Sitzungen sind signiert, aber im Netzwerk für jeden lesbar.",
+    "listener": "SMB-Listener",
+    "allowedMethods": "SMB-Anmeldemethoden, die Mandanten nutzen dürfen",
+    "hostnames": "Hostnamen, mit denen sich SMB-Clients verbinden",
+    "port": "SMB-Port",
+    "minDialect": "Niedrigste SMB-Version",
+    "openSettings": "Dateiprotokolle öffnen",
+    "off": "SMB ist für diesen Mandanten aus. Ein Mandantenadministrator schaltet es unter Zugriff > Dateiprotokolle ein.",
+    "connectHelp": "Einen Container des Mandanten als Freigabe öffnen. Der Freigabename ist der Containername.",
+    "container": "Freigabe (Container)",
+    "containerHelp": "Ein Container, der nach dem Verbinden angelegt wird, erscheint erst nach einer neuen Verbindung.",
+    "signIn": "Anmelden mit",
+    "host": "SMB-Hostname",
+    "otherPort": "Der SMB-Port ist {{port}}, nicht 445. Die meisten Windows-Versionen verbinden sich nur mit Port 445.",
+    "asksPassword": "Jeder Befehl fragt nach dem Passwort.",
+    "client": {
+      "windows": "Windows",
+      "macos": "macOS",
+      "linux": "Linux (cifs-utils)",
+      "smbclient": "smbclient"
+    },
+    "passwordTitle": "SMB-Passwort von {{name}}",
+    "userName": "Benutzername:",
+    "passwordSetOn": "Gesetzt am {{date}}.",
+    "passwordNone": "Dieser Benutzer hat kein SMB-Passwort.",
+    "newPassword": "Neues SMB-Passwort",
+    "passwordLength": "{{min}} bis {{max}} Zeichen und nicht das Anmeldepasswort.",
+    "repeatPassword": "SMB-Passwort wiederholen",
+    "passwordMismatch": "Die beiden Passwörter sind verschieden.",
+    "savePassword": "SMB-Passwort setzen",
+    "removePassword": "SMB-Passwort entfernen",
+    "removePasswordTitle": "SMB-Passwort von {{name}} entfernen?",
+    "removePasswordMessage": "Damit angemeldete SMB-Sitzungen enden. Das Anmeldepasswort und Zugriffsschlüssel funktionieren weiter.",
+    "passwordSaved": "SMB-Passwort gesetzt.",
+    "passwordRemoved": "SMB-Passwort entfernt.",
+    "passwordHelp": "Die Benutzer-ID ist der Benutzername und das SMB-Passwort des Benutzers das Passwort. Ein Administrator setzt es unter Zugriff > Benutzer.",
+    "passwordDialogHelp": "SMB-Clients melden sich mit der Benutzer-ID und diesem Passwort an. Es ist vom Anmeldepasswort getrennt und wird nie wieder angezeigt.",
+    "accessKey": "SMB-Benutzername (Zugriffsschlüssel)",
+    "userId": "SMB-Benutzername (Benutzer-ID)",
+    "userMissing": "Füllen Sie das aus, bevor Sie einen Befehl kopieren. Ein Administrator findet es unter Zugriff.",
+    "trouble": {
+      "signIn": {
+        "means": "Der Benutzername oder das Passwort stimmt nicht, diese Anmeldemethode ist ausgeschaltet, oder der Zugriffsschlüssel oder Benutzer hat keine Rolle, die diesen Container liest.",
+        "action": "Verwenden Sie den Zugriffsschlüssel mit seinem geheimen Schlüssel oder die Benutzer-ID mit dem SMB-Passwort, nicht das Anmeldepasswort."
+      },
+      "ticket": {
+        "means": "Der Client hat kein Kerberos-Ticket für diesen Hostnamen.",
+        "action": "Führen Sie kinit und dann klist aus. Verwenden Sie einen Hostnamen, für den die Keytab des Realms einen cifs/-Prinzipal enthält."
+      },
+      "dialect": {
+        "means": "Der Client hat eine SMB-Version verlangt, die Warden nicht anbietet, oder nicht verschlüsselt, obwohl der Mandant es verlangt.",
+        "action": "Verwenden Sie den Befehl oben: Er verlangt vers=3.1.1 und seal, wo der Mandant Verschlüsselung verlangt."
+      },
+      "share": {
+        "means": "Der Container existiert nicht, oder Sie dürfen ihn nicht lesen.",
+        "action": "Prüfen Sie den Namen unter Daten > Freigaben."
+      },
+      "denied": {
+        "means": "Ihre Rolle erlaubt das nicht.",
+        "action": "Bitten Sie einen Mandantenadministrator um die Berechtigung."
+      }
+    },
+    "roleNote": "Ein Zugriffsschlüssel kann nichts, bis er und sein Besitzer je eine Rolle haben: Zugriff > Zuweisungen, unter Geltungsbereiche von Anmeldedaten und Rollenzuweisungen für Benutzer.",
+    "noTenant": "Kein Mandant gewählt, daher werden die SMB-Einstellungen des Mandanten nicht angezeigt. Wählen Sie oben einen Mandanten.",
+    "unknown": "Die SMB-Einstellungen des Mandanten konnten nicht gelesen werden; beide Methoden werden gezeigt."
+  },
+  "shares": {
+    "summary": "Jeder Container des Mandanten ist ein NFS-Export und eine SMB-Freigabe, solange das Protokoll für den Mandanten eingeschaltet ist, außer er wurde in seinen Details unter Dateien zurückgezogen oder schreibgeschützt. Sie sehen die Container, die Sie lesen dürfen.",
+    "changeSettings": "Dateiprotokoll-Einstellungen",
+    "container": "Container",
+    "nfsExport": "NFS-Export",
+    "smbShare": "SMB-Freigabe",
+    "notOffered": "Aus",
+    "howToConnect": "So verbinden Sie sich",
+    "empty": "Noch keine Container. Erstellen Sie einen unter Container.",
+    "state": {
+      "on": "{{protocol}} ist eingeschaltet.",
+      "off": "{{protocol}} ist für diesen Mandanten ausgeschaltet. Ein Mandantenadministrator schaltet es unter Zugriff > Dateiprotokolle ein.",
+      "listenerOff": "Der Mandant hat {{protocol}} eingeschaltet, aber Wardens {{protocol}}-Listener ist aus. Niemand kann sich verbinden, bis ein Systemadministrator ihn einschaltet.",
+      "unknown": "Ob {{protocol}} eingeschaltet ist, konnte nicht gelesen werden."
+    },
+    "withdrawn": "Zurückgezogen",
+    "readOnly": "Schreibgeschützt"
+  },
+  "fileHolds": {
+    "noNode": "Kein Controller hat geantwortet. Versuchen Sie es erneut."
+  },
+  "fileAccess": {
+    "title": "Dateizugriff",
+    "nfs": "Über NFS anbieten",
+    "smb": "Über SMB anbieten",
+    "readOnly": "Schreibgeschützt für NFS und SMB",
+    "help": "Das gilt für alle, auch für Administratoren und für bereits verbundene Clients. Es erlaubt nie mehr als eine Rolle. REST und S3 sind nicht betroffen.",
+    "unknown": "Der Dateizugriff dieses Containers konnte nicht gelesen werden.",
+    "withdrawnNote": "Der Container {{container}} wird nicht über {{protocol}} angeboten. Ein Administrator kann ihn in seinen Details unter Dateien wieder anbieten.",
+    "readOnlyNote": "Der Container {{container}} ist für NFS und SMB schreibgeschützt: Clients lesen ihn, und jede Änderung wird abgelehnt, unabhängig von der Rolle."
   }
 }

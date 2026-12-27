@@ -267,6 +267,8 @@ namespace Test.Shared
         {
             await using (NpgsqlCommand cmd = Pg(driver).DataSource.CreateCommand(sql))
             {
+                // Seeds of a million rows take 20 to 30 s, the driver's default limit. Cases time their own work, not the seed.
+                cmd.CommandTimeout = 180;
                 for (int i = 0; i < args.Length; i++) cmd.Parameters.AddWithValue("p" + i, args[i]);
                 return await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
@@ -287,7 +289,7 @@ namespace Test.Shared
             // Without triggers nothing cascades.
             foreach (string table in new string[] { "extent_labels", "extent_tags", "extent_user_metadata", "extent_parts" })
                 sql += "DELETE FROM " + table + " WHERE extent_id IN (SELECT id FROM extents WHERE " + rows + "); ";
-            await ExecAsync(driver, sql + "DELETE FROM extents WHERE " + rows + "; COMMIT;", token, containerId).ConfigureAwait(false);
+            await ExecAsync(driver, sql + "DELETE FROM content_pieces WHERE version_row_id IN (SELECT id FROM extents WHERE " + rows + "); DELETE FROM extents WHERE " + rows + "; COMMIT;", token, containerId).ConfigureAwait(false);
         }
 
         /// <summary>

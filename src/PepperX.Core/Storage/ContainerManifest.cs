@@ -112,6 +112,41 @@ namespace PepperX.Core.Storage
             }
         }
 
+        /// <summary>
+        /// The root directory's object ID (OQ2), so a rebuild keeps it. Zero in a manifest written before 0.7.0.
+        /// </summary>
+        public long RootObjectId { get; set; } = 0;
+
+        /// <summary>
+        /// Piece size, fixed at creation (F3). Default 4194304.
+        /// </summary>
+        public int PieceBytes { get; set; } = 4194304;
+
+        /// <summary>
+        /// How names are compared, fixed at creation (F14). Default sensitive.
+        /// </summary>
+        public NameCaseEnum NameCase { get; set; } = NameCaseEnum.Sensitive;
+
+        /// <summary>
+        /// Default owner of objects written without one, or null for the Files settings.
+        /// </summary>
+        public long? DefaultUid { get; set; } = null;
+
+        /// <summary>
+        /// Default group of objects written without one, or null for the Files settings.
+        /// </summary>
+        public long? DefaultGid { get; set; } = null;
+
+        /// <summary>
+        /// Default mode of files written without one, or null for the Files settings.
+        /// </summary>
+        public int? DefaultFileMode { get; set; } = null;
+
+        /// <summary>
+        /// Default mode of directories created without one, or null for the Files settings.
+        /// </summary>
+        public int? DefaultDirectoryMode { get; set; } = null;
+
         #endregion
 
         #region Private-Members
@@ -128,6 +163,41 @@ namespace PepperX.Core.Storage
         /// </summary>
         public ContainerManifest()
         {
+        }
+
+        /// <summary>
+        /// Manifest the unified storage model's settings of a container (FP1): root object ID, piece size, name case, and
+        /// default attributes.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <returns>This manifest.</returns>
+        public ContainerManifest WithFileSettings(Container container)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            RootObjectId = container.RootObjectId;
+            PieceBytes = container.PieceBytes;
+            NameCase = container.NameCase;
+            DefaultUid = container.DefaultUid;
+            DefaultGid = container.DefaultGid;
+            DefaultFileMode = container.DefaultFileMode;
+            DefaultDirectoryMode = container.DefaultDirectoryMode;
+            return this;
+        }
+
+        /// <summary>
+        /// Apply the manifested unified storage model settings to a container being recreated.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        public void ApplyFileSettings(Container container)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            if (RootObjectId > 0) container.RootObjectId = RootObjectId;
+            container.PieceBytes = PieceBytes;
+            container.NameCase = NameCase;
+            container.DefaultUid = DefaultUid;
+            container.DefaultGid = DefaultGid;
+            container.DefaultFileMode = DefaultFileMode;
+            container.DefaultDirectoryMode = DefaultDirectoryMode;
         }
 
         #endregion

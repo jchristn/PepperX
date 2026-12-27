@@ -60,6 +60,9 @@ namespace Test.Shared.Suites
                     Case("WsWriteRead", "WebSocket ObjectWrite stores the fields; ObjectRead and ObjectReadMetadata return them; a structured write with them is 400", WsWriteReadAsync),
                     Case("McpWriteRead", "MCP pepperx_object_write stores the fields; read and read_metadata return them; a structured write with them is an error", McpWriteReadAsync),
                     Case("S3CopyAcrossSurfaces", "Written over REST, copied over S3 (CopyObject), read over REST, WebSockets, and MCP", S3CopyAcrossSurfacesAsync),
+                    Case("S3FileAttributes", "FP1.9: x-pepperx-file-* headers on PutObject, CreateMultipartUpload, and CopyObject; a copy keeps the source's mode", S3FileAttributesAsync),
+                    Case("CloneRestoreFileAttributes", "FP1.9: clones of live data and of a snapshot, and (Durable) backup restores, keep each object's file attributes", CloneRestoreFileAttributesAsync),
+                    Case("RestFileAttributes", "FP1.6: x-pepperx-file-* headers set file attributes on a raw PUT; GET, HEAD, and metadata return them; PUT metadata changes them in place", RestFileAttributesAsync),
                     Case("Schemas", "OpenAPI documents the headers and fields; the MCP write tool declares them", SchemasAsync),
                     Case("DefaultChecksum", "S10.6: REST (raw PUT and JSON POST), WebSocket, and MCP string writes store a full-object CRC64NVME, the value S3 HeadObject returns; structured writes store none (D9); S3.DefaultChecksumAlgorithm None turns it off on REST too", DefaultChecksumAsync)
                 });
@@ -68,6 +71,59 @@ namespace Test.Shared.Suites
         #endregion
 
         #region REST
+
+        private static async Task RestFileAttributesAsync(CancellationToken ct)
+        {
+            HttpClient http = await HttpAsync(ct);
+            string name = await CreateContainerAsync(http, ct);
+            try
+            {
+                string obj = "/v1.0/containers/" + name + "/object?key=f.txt";
+                HttpRequestMessage put = new HttpRequestMessage(HttpMethod.Put, obj) { Content = new ByteArrayContent(Encoding.UTF8.GetBytes("hello")) };
+                put.Headers.TryAddWithoutValidation("x-pepperx-file-mode", "0600");
+                put.Headers.TryAddWithoutValidation("x-pepperx-file-uid", "7");
+                put.Headers.TryAddWithoutValidation("x-pepperx-file-mtime", "2026-01-02T03:04:05Z");
+                HttpResponseMessage written = await http.SendAsync(put, ct);
+                Check.Equal(HttpStatusCode.Created, written.StatusCode, "raw PUT: " + await written.Content.ReadAsStringAsync(ct));
+
+                HttpResponseMessage get = await http.GetAsync(obj, ct);
+                Check.Equal("0600", Header(get, "x-pepperx-file-mode"), "GET mode");
+                Check.Equal("7", Header(get, "x-pepperx-file-uid"), "GET uid");
+                Check.Equal("0", Header(get, "x-pepperx-file-gid"), "GET gid");
+                Check.True((Header(get, "x-pepperx-file-mtime") ?? String.Empty).StartsWith("2026-01-02T03:04:05", StringComparison.Ordinal), "GET mtime");
+                Check.NotNull(Header(get, "x-pepperx-object-id"), "GET object id");
+                Check.NotNull(Header(get, "x-pepperx-change-counter"), "GET change counter");
+                using (HttpRequestMessage head = new HttpRequestMessage(HttpMethod.Head, obj))
+                {
+                    HttpResponseMessage headResponse = await http.SendAsync(head, ct);
+                    Check.Equal("0600", Header(headResponse, "x-pepperx-file-mode"), "HEAD mode");
+                }
+
+                string metaPath = "/v1.0/containers/" + name + "/object/metadata?key=f.txt";
+                JsonElement meta = await JsonAsync(await http.GetAsync(metaPath, ct), ct);
+                Check.Equal("0600", meta.GetProperty("FileAttributes").GetProperty("Mode").GetString(), "metadata FileAttributes");
+
+                HttpResponseMessage chmod = await http.PutAsync(metaPath, Json("{\"FileAttributes\":{\"Mode\":\"0640\",\"Gid\":2000}}"), ct);
+                Check.Equal(HttpStatusCode.OK, chmod.StatusCode, "PUT metadata FileAttributes: " + await chmod.Content.ReadAsStringAsync(ct));
+                HttpResponseMessage after = await http.GetAsync(obj, ct);
+                Check.Equal("0640", Header(after, "x-pepperx-file-mode"), "mode changed");
+                Check.Equal("2000", Header(after, "x-pepperx-file-gid"), "group changed");
+                Check.Equal("hello", await after.Content.ReadAsStringAsync(ct), "content unchanged");
+
+                HttpResponseMessage readOnly = await http.PutAsync(metaPath, Json("{\"FileAttributes\":{\"BirthUtc\":\"2026-01-01T00:00:00Z\"}}"), ct);
+                Check.Equal(HttpStatusCode.BadRequest, readOnly.StatusCode, "a read-only field is 400");
+                Check.True((await readOnly.Content.ReadAsStringAsync(ct)).Contains("BirthUtc", StringComparison.Ordinal), "the refusal names the field");
+
+                HttpRequestMessage bad = new HttpRequestMessage(HttpMethod.Put, "/v1.0/containers/" + name + "/object?key=bad") { Content = new ByteArrayContent(Encoding.UTF8.GetBytes("x")) };
+                bad.Headers.TryAddWithoutValidation("x-pepperx-file-mode", "rwx");
+                Check.Equal(HttpStatusCode.BadRequest, (await http.SendAsync(bad, ct)).StatusCode, "a bad mode header is 400");
+                Check.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/v1.0/containers/" + name + "/object?key=bad", ct)).StatusCode, "and nothing was written");
+            }
+            finally
+            {
+                await DeleteContainerAsync(http, name, ct);
+            }
+        }
 
         private static async Task RestRawWriteAsync(CancellationToken ct)
         {
@@ -350,6 +406,7 @@ namespace Test.Shared.Suites
                         }
                     }, ct);
                     Check.Equal(201, write.GetProperty("StatusCode").GetInt32(), "WebSocket write: " + write.GetRawText());
+                    Check.Equal("0644", write.GetProperty("Result").GetProperty("FileAttributes").GetProperty("Mode").GetString(), "FP4.9: the write's answer has the file attributes");
 
                     JsonElement meta = await WsAsync(ws, new { RequestId = "m", Operation = "ObjectReadMetadata", Container = name, Key = "dir/report.txt" }, ct);
                     CheckJson(meta.GetProperty("Result"), "WebSocket metadata");
@@ -390,7 +447,8 @@ namespace Test.Shared.Suites
                     { "cacheControl", "max-age=60" },
                     { "expiresHeader", "Thu, 01 Dec 2033 16:00:00 GMT" }
                 });
-                await ToolAsync("pepperx_object_write", args, ct);
+                JsonElement written = await ToolAsync("pepperx_object_write", args, ct);
+                Check.Equal("0644", written.GetProperty("FileAttributes").GetProperty("Mode").GetString(), "FP4.9: the write's answer has the file attributes");
                 CheckJson(await ToolAsync("pepperx_object_read_metadata", "{\"container\":\"" + name + "\",\"key\":\"dir/report.txt\"}", ct), "MCP metadata");
                 CheckJson(await ToolAsync("pepperx_object_read", "{\"container\":\"" + name + "\",\"key\":\"dir/report.txt\"}", ct), "MCP read");
 
@@ -493,6 +551,132 @@ namespace Test.Shared.Suites
             {
                 await DeleteContainerAsync(http, name, ct);
             }
+        }
+
+        private static async Task S3FileAttributesAsync(CancellationToken ct)
+        {
+            HttpClient http = await HttpAsync(ct);
+            string name = await CreateContainerAsync(http, ct);
+            try
+            {
+                using (AmazonS3Client s3 = await S3ProtocolSuite.NewClientAsync(ct))
+                {
+                    PutObjectRequest put = new PutObjectRequest { BucketName = name, Key = "put", ContentBody = "hello" };
+                    put.Headers["x-pepperx-file-mode"] = "0600";
+                    put.Headers["x-pepperx-file-uid"] = "7";
+                    await s3.PutObjectAsync(put, ct);
+                    HttpResponseMessage putRead = await http.GetAsync("/v1.0/containers/" + name + "/object?key=put", ct);
+                    Check.Equal("0600", Header(putRead, "x-pepperx-file-mode"), "PutObject mode");
+                    Check.Equal("7", Header(putRead, "x-pepperx-file-uid"), "PutObject uid");
+
+                    InitiateMultipartUploadRequest initiate = new InitiateMultipartUploadRequest { BucketName = name, Key = "multi" };
+                    initiate.Headers["x-pepperx-file-mode"] = "0640";
+                    initiate.Headers["x-pepperx-file-gid"] = "33";
+                    InitiateMultipartUploadResponse started = await s3.InitiateMultipartUploadAsync(initiate, ct);
+                    UploadPartResponse part = await s3.UploadPartAsync(new UploadPartRequest { BucketName = name, Key = "multi", UploadId = started.UploadId, PartNumber = 1, InputStream = new System.IO.MemoryStream(Encoding.UTF8.GetBytes("multipart")) }, ct);
+                    CompleteMultipartUploadRequest complete = new CompleteMultipartUploadRequest { BucketName = name, Key = "multi", UploadId = started.UploadId };
+                    complete.AddPartETags(new PartETag(1, part.ETag));
+                    await s3.CompleteMultipartUploadAsync(complete, ct);
+                    HttpResponseMessage multiRead = await http.GetAsync("/v1.0/containers/" + name + "/object?key=multi", ct);
+                    Check.Equal("0640", Header(multiRead, "x-pepperx-file-mode"), "multipart mode from CreateMultipartUpload");
+                    Check.Equal("33", Header(multiRead, "x-pepperx-file-gid"), "multipart gid from CreateMultipartUpload");
+                    Check.Equal("multipart", await multiRead.Content.ReadAsStringAsync(ct), "multipart content");
+
+                    await s3.CopyObjectAsync(new CopyObjectRequest { SourceBucket = name, SourceKey = "put", DestinationBucket = name, DestinationKey = "copy" }, ct);
+                    HttpResponseMessage copyRead = await http.GetAsync("/v1.0/containers/" + name + "/object?key=copy", ct);
+                    Check.Equal("0600", Header(copyRead, "x-pepperx-file-mode"), "a copy keeps the source's mode");
+                    Check.Equal("0", Header(copyRead, "x-pepperx-file-uid"), "a copy to a new key takes the destination's default owner");
+                    Check.True(Header(copyRead, "x-pepperx-object-id") != Header(putRead, "x-pepperx-object-id"), "a copy is another object");
+
+                    CopyObjectRequest owned = new CopyObjectRequest { SourceBucket = name, SourceKey = "put", DestinationBucket = name, DestinationKey = "owned" };
+                    owned.Headers["x-pepperx-file-uid"] = "9";
+                    owned.Headers["x-pepperx-file-mode"] = "0700";
+                    await s3.CopyObjectAsync(owned, ct);
+                    HttpResponseMessage ownedRead = await http.GetAsync("/v1.0/containers/" + name + "/object?key=owned", ct);
+                    Check.Equal("0700", Header(ownedRead, "x-pepperx-file-mode"), "the request's mode over the source's");
+                    Check.Equal("9", Header(ownedRead, "x-pepperx-file-uid"), "the request's owner");
+                }
+            }
+            finally
+            {
+                await DeleteContainerAsync(http, name, ct);
+            }
+        }
+
+        private static async Task CloneRestoreFileAttributesAsync(CancellationToken ct)
+        {
+            HttpClient http = await HttpAsync(ct);
+            string name = await CreateContainerAsync(http, ct);
+            List<string> made = new List<string>();
+            try
+            {
+                HttpRequestMessage put = new HttpRequestMessage(HttpMethod.Put, "/v1.0/containers/" + name + "/object?key=f") { Content = new ByteArrayContent(Encoding.UTF8.GetBytes("hello")) };
+                put.Headers.TryAddWithoutValidation("x-pepperx-file-mode", "0751");
+                put.Headers.TryAddWithoutValidation("x-pepperx-file-uid", "1001");
+                put.Headers.TryAddWithoutValidation("x-pepperx-file-gid", "2002");
+                put.Headers.TryAddWithoutValidation("x-pepperx-file-mtime", "2025-03-04T05:06:07Z");
+                Check.Equal(HttpStatusCode.Created, (await http.SendAsync(put, ct)).StatusCode, "write");
+                HttpResponseMessage dos = await http.PutAsync("/v1.0/containers/" + name + "/object/metadata?key=f", Json("{\"FileAttributes\":{\"DosAttributes\":[\"ReadOnly\",\"Hidden\"]}}"), ct);
+                Check.Equal(HttpStatusCode.OK, dos.StatusCode, "Windows attributes set");
+
+                string live = await TargetNameAsync(made);
+                HttpResponseMessage cloned = await http.PostAsync("/v1.0/containers/" + name + "/clone", Json("{\"Name\":\"" + live + "\",\"Wait\":true}"), ct);
+                Check.Equal(HttpStatusCode.Created, cloned.StatusCode, "clone of live data: " + await cloned.Content.ReadAsStringAsync(ct));
+                await CheckFileAttributesAsync(http, live, "clone of live data", ct);
+
+                Check.True((await http.PostAsync("/v1.0/containers/" + name + "/snapshots", Json("{\"Name\":\"s\"}"), ct)).IsSuccessStatusCode, "snapshot");
+                string fromSnapshot = await TargetNameAsync(made);
+                HttpResponseMessage snapClone = await http.PostAsync("/v1.0/containers/" + name + "/snapshots/s/clone", Json("{\"Name\":\"" + fromSnapshot + "\",\"Wait\":true}"), ct);
+                Check.Equal(HttpStatusCode.Created, snapClone.StatusCode, "clone of a snapshot: " + await snapClone.Content.ReadAsStringAsync(ct));
+                await CheckFileAttributesAsync(http, fromSnapshot, "clone of a snapshot", ct);
+
+                if (TestTarget.Current == TestTargetEnum.Durable)
+                {
+                    HttpResponseMessage backup = await http.PostAsync("/v1.0/backups", Json("{\"Container\":\"" + name + "\"}"), ct);
+                    Check.Equal(HttpStatusCode.Created, backup.StatusCode, "backup: " + await backup.Content.ReadAsStringAsync(ct));
+                    string backupId = (await JsonAsync(backup, ct)).GetProperty("Id").GetString()!;
+                    string restoredInto = await TargetNameAsync(made);
+                    HttpResponseMessage restore = await http.PostAsync("/v1.0/backups/" + backupId + "/restore", Json("{\"TargetContainer\":\"" + restoredInto + "\"}"), ct);
+                    Check.Equal(HttpStatusCode.OK, restore.StatusCode, "restore: " + await restore.Content.ReadAsStringAsync(ct));
+                    await CheckFileAttributesAsync(http, restoredInto, "restore into another container", ct);
+
+                    // A restore over the same key brings the backup's attributes back, not the key's.
+                    HttpResponseMessage chmod = await http.PutAsync("/v1.0/containers/" + name + "/object/metadata?key=f", Json("{\"FileAttributes\":{\"Mode\":\"0600\",\"Uid\":5}}"), ct);
+                    Check.Equal(HttpStatusCode.OK, chmod.StatusCode, "changed after the backup");
+                    HttpResponseMessage inPlace = await http.PostAsync("/v1.0/backups/" + backupId + "/restore", Json("{}"), ct);
+                    Check.Equal(HttpStatusCode.OK, inPlace.StatusCode, "restore in place: " + await inPlace.Content.ReadAsStringAsync(ct));
+                    await CheckFileAttributesAsync(http, name, "restore in place", ct);
+                    await http.DeleteAsync("/v1.0/backups/" + backupId, ct);
+                }
+            }
+            finally
+            {
+                foreach (string other in made) await DeleteContainerAsync(http, other, ct);
+                await DeleteContainerAsync(http, name, ct);
+            }
+        }
+
+        private static Task<string> TargetNameAsync(List<string> made)
+        {
+            string name = "fa-" + Guid.NewGuid().ToString("N").Substring(0, 12);
+            made.Add(name);
+            return Task.FromResult(name);
+        }
+
+        private static async Task CheckFileAttributesAsync(HttpClient http, string container, string what, CancellationToken ct)
+        {
+            HttpResponseMessage read = await http.GetAsync("/v1.0/containers/" + container + "/object?key=f", ct);
+            Check.Equal(HttpStatusCode.OK, read.StatusCode, what + ": read");
+            Check.Equal("hello", await read.Content.ReadAsStringAsync(ct), what + ": content");
+            Check.Equal("0751", Header(read, "x-pepperx-file-mode"), what + ": mode");
+            Check.Equal("1001", Header(read, "x-pepperx-file-uid"), what + ": owner");
+            Check.Equal("2002", Header(read, "x-pepperx-file-gid"), what + ": group");
+            Check.True((Header(read, "x-pepperx-file-mtime") ?? String.Empty).StartsWith("2025-03-04T05:06:07", StringComparison.Ordinal), what + ": modification time");
+            JsonElement meta = await JsonAsync(await http.GetAsync("/v1.0/containers/" + container + "/object/metadata?key=f", ct), ct);
+            JsonElement dosNames = meta.GetProperty("FileAttributes").GetProperty("DosAttributes");
+            List<string> names = new List<string>();
+            foreach (JsonElement n in dosNames.EnumerateArray()) names.Add(n.GetString()!);
+            Check.True(names.Contains("ReadOnly") && names.Contains("Hidden"), what + ": Windows attributes (" + String.Join(",", names) + ")");
         }
 
         private static async Task SchemasAsync(CancellationToken ct)

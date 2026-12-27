@@ -13,6 +13,9 @@
 #   8002  WebSockets               9000  Warden management API    3002  edge Switchboard dashboard
 #   8003  MCP over HTTP            9001  edge management API
 #
+# NFS (2049, and 20048, 32803, and 111 for v3) and SMB (445) are off and their ports are commented out in the
+# edge service. docs/FILES.md turns them on.
+#
 #                      clients, browsers, operators
 #                                  |
 #                     edge (Switchboard, vanilla image)   L7 pass-through for HTTP,
@@ -58,7 +61,7 @@ x-storage-environment: &storage-environment
   PEPPERX_STORAGE_NODE_TELEMETRY_OTLP_PROTOCOL: "${PEPPERX_OTLP_PROTOCOL:-grpc}"
 
 x-storage-node: &storage-node
-  image: ${WARDEN_STORAGE_IMAGE:-jchristn77/pepperx-storage}:${WARDEN_NODE_VERSION:-v0.6.0}
+  image: ${WARDEN_STORAGE_IMAGE:-jchristn77/pepperx-storage}:${WARDEN_NODE_VERSION:-v0.7.0}
   restart: unless-stopped
   depends_on:
     otel-collector:
@@ -147,7 +150,7 @@ services:
   # <project>-node-<n>. Warden needs a PepperX server with archive/WARDEN_PLAN.md P1 to P6 (0.3.0 or later):
   # container selection by name over RESP, and PROXY v2 and forwarded addresses from Warden.
   node:
-    image: ${WARDEN_NODE_IMAGE:-jchristn77/pepperx-server}:${WARDEN_NODE_VERSION:-v0.6.0}
+    image: ${WARDEN_NODE_IMAGE:-jchristn77/pepperx-server}:${WARDEN_NODE_VERSION:-v0.7.0}
     restart: unless-stopped
     deploy:
       replicas: ${WARDEN_NODES:-2}
@@ -193,7 +196,7 @@ services:
   # reads the same settings file and shares the token and secret keys (from .env), so a token issued
   # by one replica is accepted by the other. Singleton jobs are coordinated with database leases.
   warden:
-    image: ${WARDEN_IMAGE:-jchristn77/pepperx-warden}:${WARDEN_VERSION:-v0.6.0}
+    image: ${WARDEN_IMAGE:-jchristn77/pepperx-warden}:${WARDEN_VERSION:-v0.7.0}
     restart: unless-stopped
     # A stopping replica reports not ready for shutdown.readinessGraceMs (5 s), so the edge moves traffic
     # away, then gives open sessions shutdown.drainTimeoutMs (30 s). Without a grace period of its own the
@@ -218,9 +221,21 @@ services:
       PEPPERX_WARDEN_ADMIN_API_KEY: "${WARDEN_ADMIN_API_KEY:-pepperx-warden-dev-admin-key-not-for-production}"
       # Where Warden sends OTLP metrics and traces. Empty turns export off.
       PEPPERX_WARDEN_OTLP_ENDPOINT: "${WARDEN_OTLP_ENDPOINT-http://otel-collector:4317}"
+      # NFS and SMB, off by default (docs/FILES.md). Set these to true in .env and uncomment the ports of the edge
+      # service; each tenant then turns them on for itself. Empty leaves the choice to warden/warden.json. Needs
+      # Warden and controllers of version 0.7.0 or later; older ones ignore these variables.
+      PEPPERX_WARDEN_NFS_ENABLED: "${WARDEN_NFS_ENABLED:-}"
+      # NFS clients sign in with a certificate over TLS, so NFS needs a server certificate: uncomment the volume
+      # below and put server.pem and server.key in warden/certs, readable by the container's user.
+      PEPPERX_WARDEN_NFS_TLS_CERTIFICATE: "${WARDEN_NFS_TLS_CERTIFICATE:-}"
+      PEPPERX_WARDEN_NFS_TLS_KEY: "${WARDEN_NFS_TLS_KEY:-}"
+      PEPPERX_WARDEN_NFS_SERVER_HOSTNAMES: "${WARDEN_FILES_HOSTNAMES:-}"
+      PEPPERX_WARDEN_SMB_ENABLED: "${WARDEN_SMB_ENABLED:-}"
+      PEPPERX_WARDEN_SMB_SERVER_HOSTNAMES: "${WARDEN_FILES_HOSTNAMES:-}"
     volumes:
       # Read-write, like the nodes' file, so settings saved through the management API persist.
       - ./warden/warden.json:/app/warden.json
+      # - ./warden/certs:/app/certs:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
@@ -236,7 +251,8 @@ services:
 
   # The edge: the vanilla Switchboard image and the only service that publishes ports. HTTP endpoints
   # pass through to "warden" (health-checked at /v1.0/api/ready); RESP and MCP over TCP are TCP
-  # endpoints that send PROXY v2 to Warden. Configuration in warden/edge/sb.json.
+  # endpoints that send PROXY v2 to Warden, and so are NFS, MOUNT, NLM, and SMB. rpcbind is a TCP endpoint
+  # without it. Configuration in warden/edge/sb.json.
   edge:
     image: ${SWITCHBOARD_IMAGE:-jchristn77/switchboard}:${SWITCHBOARD_VERSION:-v7.6.1}
     container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-edge
@@ -256,6 +272,13 @@ services:
       - "${WARDEN_MCP_HTTP_PORT:-8003}:8003"                 # MCP over HTTP
       - "${WARDEN_MCP_TCP_PORT:-8004}:8004"                  # MCP over TCP
       - "${WARDEN_RESP_PORT:-6379}:6379"                     # RESP
+      # File protocols (docs/FILES.md). Uncomment what you use, and set WARDEN_NFS_ENABLED or WARDEN_SMB_ENABLED
+      # in .env. NFS v4 needs only 2049; NFS v3 needs all four NFS ports, on these numbers.
+      # - "${WARDEN_NFS_PORT:-2049}:2049"                    # NFS
+      # - "${WARDEN_NFS_MOUNT_PORT:-20048}:20048"            # NFS v3 MOUNT
+      # - "${WARDEN_NFS_LOCK_PORT:-32803}:32803"             # NFS v3 locks (NLM)
+      # - "${WARDEN_NFS_RPCBIND_PORT:-111}:111"              # NFS v3 port lookup (rpcbind)
+      # - "${WARDEN_SMB_PORT:-445}:445"                      # SMB
       - "${WARDEN_MANAGEMENT_PORT:-9000}:9000"               # Warden management API
       - "${WARDEN_EDGE_MANAGEMENT_PORT:-9001}:9001"          # edge Switchboard management API
       - "${WARDEN_DASHBOARD_PORT:-3000}:3000"                # Warden dashboard
@@ -292,7 +315,7 @@ services:
   # The Warden dashboard, served through the edge on 3000. A static app: the browser calls Warden's
   # management API (9000) and REST data port (8000) through the edge itself.
   warden-dashboard:
-    image: ${WARDEN_DASHBOARD_IMAGE:-jchristn77/pepperx-warden-dashboard}:${WARDEN_VERSION:-v0.6.0}
+    image: ${WARDEN_DASHBOARD_IMAGE:-jchristn77/pepperx-warden-dashboard}:${WARDEN_VERSION:-v0.7.0}
     container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-dashboard
     restart: unless-stopped
     environment:
@@ -301,6 +324,9 @@ services:
       WARDEN_DATA_URL: "${WARDEN_DASHBOARD_DATA_URL:-http://127.0.0.1:8000}"
       # The S3 port clients use, for the Connect page's snippets (S22.4).
       WARDEN_S3_URL: "${WARDEN_DASHBOARD_S3_URL:-http://127.0.0.1:${WARDEN_S3_PORT:-8001}}"
+      # The host ports of NFS and SMB, for the Connect and Shares pages.
+      WARDEN_NFS_PUBLIC_PORT: "${WARDEN_NFS_PORT:-2049}"
+      WARDEN_SMB_PUBLIC_PORT: "${WARDEN_SMB_PORT:-445}"
       WARDEN_GRAFANA_URL: "http://127.0.0.1:${WARDEN_GRAFANA_PORT:-3001}"
       WARDEN_EDGE_UI_URL: "http://127.0.0.1:${WARDEN_EDGE_UI_PORT:-3002}"
       WARDEN_PROMETHEUS_URL: "http://127.0.0.1:${WARDEN_PROMETHEUS_PORT:-9090}"

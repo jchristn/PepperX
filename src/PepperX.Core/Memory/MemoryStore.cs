@@ -7,6 +7,8 @@ namespace PepperX.Core.Memory
     using System.Threading.Tasks;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.FileState;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Memory.Engine;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
@@ -26,7 +28,7 @@ namespace PepperX.Core.Memory
     /// lock-free. This type is thread-safe.
     /// </para>
     /// </summary>
-    public sealed class MemoryStore : IDisposable
+    public sealed partial class MemoryStore : IDisposable
     {
         #region Public-Members
 
@@ -49,6 +51,23 @@ namespace PepperX.Core.Memory
         /// must not wait on key stripes.
         /// </summary>
         public event EventHandler<MemoryFieldsExpiredEventArgs>? SetMembersExpired;
+
+        /// <summary>
+        /// Unlink while open (archive/FILE_PROTOCOLS_PLAN.md F26): open handles by object ID and objects whose last name went while one
+        /// was open.
+        /// </summary>
+        public MemoryUnlinkedObjects Unlinked { get; } = new MemoryUnlinkedObjects();
+
+        /// <summary>
+        /// Share modes of the opens over NFS and SMB, which requests over the object protocols keep to (FP6.8); null while the node has
+        /// no file protocol state.
+        /// </summary>
+        internal MemoryShareModes? ShareModes { get; set; } = null;
+
+        /// <summary>
+        /// Takes back what file protocol clients cache of a value before it changes (FP13); null while the node has no file protocol state.
+        /// </summary>
+        internal CachingGrantService? CachingGrants { get; set; } = null;
 
         /// <summary>
         /// The clock used for expiry, the LRU clock, and the LFU decay.
@@ -184,6 +203,11 @@ namespace PepperX.Core.Memory
                 return (EvictionPolicyEnum)Volatile.Read(ref _EvictionPolicy);
             }
         }
+
+        /// <summary>
+        /// Which objects file clients use now, and what the state of those clients counts.
+        /// </summary>
+        internal MemoryFileUses FileUses { get; }
 
         /// <summary>
         /// Eviction passes a write that does not fit may run before it is refused with OOM, while each pass still
@@ -369,6 +393,8 @@ namespace PepperX.Core.Memory
         private MemoryAllContainersLock? _AllContainersHolder = null;
         private long _VersionCounter = 0;
         private long _VersionSequence = 0;
+        private long _ObjectIdSequence = 0;
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<long, MemoryObjectLocation> _ObjectLocations = new System.Collections.Concurrent.ConcurrentDictionary<long, MemoryObjectLocation>();
         private readonly ConcurrentDictionary<string, MemoryVersion> _VersionsById = new ConcurrentDictionary<string, MemoryVersion>(StringComparer.Ordinal);
         private readonly ConcurrentQueue<MemoryVersion> _EvictableVersions = new ConcurrentQueue<MemoryVersion>();
         private readonly object _EvictableCompactSync = new object();
@@ -385,6 +411,9 @@ namespace PepperX.Core.Memory
         /// <param name="clock">Clock, or null for the system clock.</param>
         public MemoryStore(MemoryStorageSettings? settings = null, IMemoryClock? clock = null)
         {
+            FileUses = new MemoryFileUses(_Accountant);
+            Unlinked.Freed = FreePinned;
+            Unlinked.OpenElsewhere = FileUses.IsOpen;
             MemoryStorageSettings resolved = settings ?? new MemoryStorageSettings();
             _Clock = clock ?? SystemMemoryClock.Instance;
             _Locks = new MemoryLockTable(resolved.LockStripes);
@@ -503,6 +532,34 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// Whether eviction leaves an entry alone (FP19.2): a folder, whose owner and permissions nobody could restore, and an object a
+        /// file client has open, locked, or partly written.
+        /// </summary>
+        /// <param name="entry">Entry.</param>
+        /// <returns>True when it does.</returns>
+        internal bool IsKeptFromEviction(MemoryEntry entry)
+        {
+            ArgumentNullException.ThrowIfNull(entry);
+            if (KeyRules.IsFolderKey(entry.Key)) return true;
+            if (entry.Metadata.ObjectId <= 0) return false;
+            return FileUses.IsUsed(entry.ContainerId, entry.Metadata.ObjectId) || Unlinked.HasHandles(entry.ContainerId, entry.Metadata.ObjectId);
+        }
+
+        /// <summary>
+        /// Make room for bytes a file client wrote that are not committed yet, evicting as a write does. They count as staged bytes until
+        /// <see cref="MemoryFileUses.Charge"/> releases them.
+        /// </summary>
+        /// <param name="bytes">Bytes.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        /// <exception cref="InsufficientStorageException">They do not fit under the limit.</exception>
+        internal async Task ReserveBufferAsync(long bytes, CancellationToken token)
+        {
+            long reserved = await ReserveBytesUnlockedAsync(bytes, token).ConfigureAwait(false);
+            _Accountant.AddStagedBytes(reserved);
+        }
+
+        /// <summary>
         /// Whether growth would fit if every entry were evicted.
         /// </summary>
         /// <param name="growthBytes">Bytes a caller wants to add.</param>
@@ -562,8 +619,9 @@ namespace PepperX.Core.Memory
         public MemoryContainer CreateContainer(Container container)
         {
             if (container == null) throw new ArgumentNullException(nameof(container));
+            if (container.RootObjectId == 0) container.RootObjectId = NextObjectId();
             Container model = CopyContainer(container);
-            MemoryContainer created = new MemoryContainer(model);
+            MemoryContainer created = new MemoryContainer(model) { Store = this };
             lock (_ContainerSync)
             {
                 if (_Containers.ContainsKey(model.Id) || _ContainersByName.ContainsKey(model.Name))
@@ -757,6 +815,7 @@ namespace PepperX.Core.Memory
             }
 
             await DropAllVersionsAsync(container, token).ConfigureAwait(false);
+            container.ClearFolders();
             return true;
         }
 
@@ -944,6 +1003,20 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// The live entry that gives a key its name, for a reader of names that holds the container's gate and not the key's lock: one a
+        /// write is replacing counts, and an expired one is absent but left for the removal that holds its lock.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <returns>The entry, or null.</returns>
+        internal MemoryEntry? GetName(MemoryContainer container, string key)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            MemoryEntry? entry = container.NameEntry(key);
+            return entry == null || entry.IsExpiredAt(_Clock.UtcNow) ? null : entry;
+        }
+
+        /// <summary>
         /// The entry for a key whether or not it has expired, for a caller that holds the key's stripe.
         /// </summary>
         /// <param name="container">Container.</param>
@@ -1035,7 +1108,10 @@ namespace PepperX.Core.Memory
                 }
             }
 
-            long need = entry.BaseBytes + (owns ? 0 : value.ValueBytes);
+            MemoryStringValue? text = value as MemoryStringValue;
+            // Payloads shared with other holders are charged only when nobody is charged for them yet.
+            long uncharged = UnchargedBytes(text?.SharedPayloads);
+            long need = entry.BaseBytes + (owns ? 0 : value.ValueBytes) + uncharged;
             try
             {
                 long extra = need - reservedBytes;
@@ -1050,6 +1126,12 @@ namespace PepperX.Core.Memory
             }
 
             if (owns) _Accountant.AddStagedBytes(-record!.AccountedBytes);
+            if (!owns) AddNative(record == null ? text?.NativePayload : null);
+            if (text?.SharedPayloads != null)
+            {
+                Share(entry, text.SharedPayloads);
+                ReleaseBytes(uncharged);
+            }
             entry.OwnsRecord = owns;
             entry.SetChargedValueBytes(value.ValueBytes);
             entry.SetVersion(NextVersion());
@@ -1098,15 +1180,28 @@ namespace PepperX.Core.Memory
                 entry.Metadata.VersionId = Constants.NullVersionId;
             }
             entry.Metadata.VersionSequence = NextVersionSequence();
+            if (entry.Metadata.ObjectId == 0) entry.Metadata.ObjectId = NextObjectId();
             entry.Metadata.NoncurrentSinceUtc = null;
             entry.Metadata.IsDeleteMarker = false;
 
             bool added;
+            PepperXException? refused = null;
             lock (container.SyncRoot)
             {
-                added = !container.Removed && !entry.Removed && container.AddEntryLocked(entry);
+                // F14, F15: the key must be a path that does not clash with a file or folder the container holds.
+                if (!container.Removed && !entry.Removed) refused = container.CheckNameLocked(entry.Key, entry.ValueType != ValueTypeEnum.String || entry.Metadata.SizeBytes > 0);
+                added = refused == null && !container.Removed && !entry.Removed && container.AddEntryLocked(entry);
             }
 
+            if (!added)
+            {
+                lock (container.SyncRoot) container.DropSupersededLocked(entry.Key);
+            }
+            if (refused != null)
+            {
+                AbandonEntry(entry);
+                throw refused;
+            }
             if (!added)
             {
                 AbandonEntry(entry);
@@ -1115,9 +1210,8 @@ namespace PepperX.Core.Memory
                     : "Key '" + entry.Key + "' already exists in container '" + container.Id + "'.");
             }
 
-            long accounted = entry.AccountedBytes;
-            _Accountant.AddEntryBytes(entry.ValueType, accounted);
-            container.AddAccountedBytes(accounted);
+            if (entry.Metadata.ObjectId > 0) _ObjectLocations[entry.Metadata.ObjectId] = new MemoryObjectLocation(container.Id, entry.Key);
+            Attribute(entry, container, MemoryHolderStateEnum.Entry);
             container.AdjustCounters(1, entry.Metadata.SizeBytes);
             _ActiveById[entry.ExtentId] = entry;
             _Keys.Add(entry);
@@ -1127,6 +1221,34 @@ namespace PepperX.Core.Memory
             MemoryTimeSeriesValue? series = entry.Value as MemoryTimeSeriesValue;
             if (series != null && series.Meta != null) container.TimeSeriesIndex.Set(entry.Key, series.Meta.Labels);
             if (container.HasSearchIndexes) SearchIndexer?.Invoke(container, entry, false);
+        }
+
+        /// <summary>
+        /// Refuse a key the container cannot take (F14, F15) before anything changes, as a rename checks its destination.
+        /// A key in the moved entry's own path (a parent or child of the source) gets only the form check, since the source
+        /// leaves when the entry moves.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key the entry will have.</param>
+        /// <param name="hasContent">True when the entry is not a zero-byte string.</param>
+        /// <param name="leaving">Key that leaves the container in the same step, or null.</param>
+        /// <exception cref="InvalidKeyException">The key cannot be a path, or clashes with a file or folder.</exception>
+        /// <exception cref="NameCaseConflictException">The container folds case and holds the name in another spelling.</exception>
+        public void CheckName(MemoryContainer container, string key, bool hasContent, string? leaving)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            if (leaving != null && key.StartsWith(leaving + "/", StringComparison.Ordinal))
+            {
+                KeyRules.Validate(key, hasContent);
+                return;
+            }
+            PepperXException? refused;
+            lock (container.SyncRoot)
+            {
+                refused = container.Removed ? null : container.CheckNameLocked(key, hasContent, leaving);
+            }
+            if (refused != null) throw refused;
         }
 
         /// <summary>
@@ -1154,15 +1276,36 @@ namespace PepperX.Core.Memory
         /// <returns>True when the entry was removed by this call.</returns>
         public bool RemoveEntry(MemoryContainer container, MemoryEntry entry, MemoryRemovalReasonEnum reason, bool freePayload, bool adjustCounters)
         {
+            return RemoveEntry(container, entry, reason, freePayload, adjustCounters, false, false);
+        }
+
+        /// <summary>
+        /// Remove an entry as <see cref="RemoveEntry(MemoryContainer, MemoryEntry, MemoryRemovalReasonEnum, bool, bool)"/>.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <param name="reason">Reason.</param>
+        /// <param name="freePayload">Also free the payload record the entry owns.</param>
+        /// <param name="adjustCounters">Adjust the container's object count and byte total.</param>
+        /// <param name="replaced">True when the caller commits another entry under the key next: the name never leaves the index.</param>
+        /// <param name="pin">True to keep the entry's bytes charged, as staged bytes, until <see cref="FreePinned"/>.</param>
+        /// <returns>False when the entry was already removed.</returns>
+        internal bool RemoveEntry(MemoryContainer container, MemoryEntry entry, MemoryRemovalReasonEnum reason, bool freePayload, bool adjustCounters, bool replaced, bool pin)
+        {
             if (container == null) throw new ArgumentNullException(nameof(container));
             if (entry == null) throw new ArgumentNullException(nameof(entry));
 
             lock (container.SyncRoot)
             {
-                if (entry.Removed || !container.RemoveEntryLocked(entry)) return false;
+                if (entry.Removed || !container.RemoveEntryLocked(entry, NameAfter(reason, replaced))) return false;
                 entry.MarkRemoved();
             }
 
+            if (!replaced)
+            {
+                ForgetLocation(container, entry);
+                if (reason == MemoryRemovalReasonEnum.Evicted && container.HasLinks) LoseLinkedName(container, entry);
+            }
             DiscardPreImage(container, entry);
             _Keys.Remove(entry);
             _ExpiryIndex.Forget(entry);
@@ -1171,10 +1314,8 @@ namespace PepperX.Core.Memory
             _ActiveById.TryRemove(new KeyValuePair<string, MemoryEntry>(entry.ExtentId, entry));
             if (adjustCounters) container.AdjustCounters(-1, -entry.Metadata.SizeBytes);
 
-            long accounted = entry.AccountedBytes;
-            _Accountant.AddEntryBytes(entry.ValueType, -accounted);
-            container.AddAccountedBytes(-accounted);
-            ReleaseEntryBytes(entry, freePayload);
+            long accounted = Attribute(entry, container, pin ? MemoryHolderStateEnum.Pinned : MemoryHolderStateEnum.Unattributed);
+            if (!pin) ReleaseEntryBytes(entry, freePayload);
 
             if (reason == MemoryRemovalReasonEnum.Expired) _Statistics.RecordExpiredKey();
             else if (reason == MemoryRemovalReasonEnum.Evicted)
@@ -1185,6 +1326,7 @@ namespace PepperX.Core.Memory
 
             if (reason != MemoryRemovalReasonEnum.Deleted)
             {
+                if (reason == MemoryRemovalReasonEnum.Expired) CachingGrants?.ExpiredInMemory(entry.ContainerId, entry.Key, entry.Metadata.ObjectId);
                 EventHandler<MemoryEntryRemovedEventArgs>? handler = EntryRemoved;
                 if (handler != null)
                 {
@@ -1216,9 +1358,22 @@ namespace PepperX.Core.Memory
         /// <returns>The tombstoned extent (a copy), or null when the entry was already gone.</returns>
         public Extent? TombstoneEntry(MemoryContainer container, MemoryEntry entry, MemoryRemovalReasonEnum reason = MemoryRemovalReasonEnum.Deleted)
         {
+            return TombstoneEntry(container, entry, reason, false);
+        }
+
+        /// <summary>
+        /// Remove an entry and keep a tombstone of it.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <param name="reason">Reason.</param>
+        /// <param name="replaced">True when the caller commits another entry under the key next.</param>
+        /// <returns>The tombstone, or null when the entry was already removed.</returns>
+        internal Extent? TombstoneEntry(MemoryContainer container, MemoryEntry entry, MemoryRemovalReasonEnum reason, bool replaced)
+        {
             if (entry == null) throw new ArgumentNullException(nameof(entry));
             Extent tomb = entry.ToExtent();
-            if (!RemoveEntry(container, entry, reason, false, true)) return null;
+            if (!RemoveEntry(container, entry, reason, false, true, replaced, false)) return null;
             tomb.State = ExtentStateEnum.Deleting;
             tomb.LastUpdateUtc = _Clock.UtcNow;
             _Deleting[tomb.Id] = tomb;
@@ -1574,6 +1729,7 @@ namespace PepperX.Core.Memory
 
             _Accountant.Charge(record.AccountedBytes - reservedBytes);
             _Accountant.AddStagedBytes(record.AccountedBytes);
+            AddNative(record.Payload);
 
             MemoryPayloadRecord? prior = null;
             _Payloads.AddOrUpdate(record.Location, record, (location, existing) =>
@@ -1685,7 +1841,7 @@ namespace PepperX.Core.Memory
 
         /// <summary>
         /// Delete a live entry the way a delete without a version ID does (D2): in an unversioned container the entry
-        /// is removed (<see cref="RemoveEntry"/> with its payload freed); in a versioned container a string becomes a
+        /// is removed (<see cref="RemoveEntry(MemoryContainer, MemoryEntry, MemoryRemovalReasonEnum, bool, bool)"/> with its payload freed); in a versioned container a string becomes a
         /// noncurrent version (a suspended container's current <c>null</c> version is removed instead), as does a
         /// structured value (D10; a collection a command emptied is removed), and a delete marker is added. Caller holds
         /// the key's stripe.
@@ -1720,14 +1876,27 @@ namespace PepperX.Core.Memory
         /// <returns>True when the entry was removed by this call.</returns>
         public bool SupersedeEntry(MemoryContainer container, MemoryEntry entry)
         {
+            return SupersedeEntry(container, entry, false);
+        }
+
+        /// <summary>
+        /// Supersede an entry as <see cref="SupersedeEntry(MemoryContainer, MemoryEntry)"/>.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <param name="replaced">True when the caller commits the next entry under the key right after, with nothing that can fail in
+        /// between: the name never leaves the index.</param>
+        /// <returns>False when the entry was already removed.</returns>
+        internal bool SupersedeEntry(MemoryContainer container, MemoryEntry entry, bool replaced)
+        {
             if (container == null) throw new ArgumentNullException(nameof(container));
             if (entry == null) throw new ArgumentNullException(nameof(entry));
             ContainerVersioningStateEnum state = container.GetVersioningState();
             bool expired = entry.IsExpiredAt(_Clock.UtcNow);
             MemoryRemovalReasonEnum reason = expired ? MemoryRemovalReasonEnum.Expired : MemoryRemovalReasonEnum.Deleted;
-            if (state == ContainerVersioningStateEnum.Unversioned) return RemoveEntry(container, entry, reason, true, true);
+            if (state == ContainerVersioningStateEnum.Unversioned) return RemoveEntry(container, entry, reason, true, true, replaced, false);
 
-            if (!RetireOrRemove(container, entry, reason, state, true)) return false;
+            if (!RetireOrRemove(container, entry, reason, state, true, replaced)) return false;
             if (expired && state == ContainerVersioningStateEnum.Enabled) AddDeleteMarker(container, entry.Key);
             return true;
         }
@@ -1745,11 +1914,13 @@ namespace PepperX.Core.Memory
             if (container == null) throw new ArgumentNullException(nameof(container));
             ContainerVersioningStateEnum state = container.GetVersioningState();
             if (state == ContainerVersioningStateEnum.Unversioned) return null;
+            long objectId = ResolveObjectId(container, key);
             if (state == ContainerVersioningStateEnum.Suspended) DropNullVersions(container, key);
 
             DateTime now = _Clock.UtcNow;
             Extent marker = new Extent
             {
+                ObjectId = objectId,
                 Id = Helpers.IdGenerator.GenerateExtentId(),
                 ContainerId = container.Id,
                 Key = key,
@@ -1805,14 +1976,50 @@ namespace PepperX.Core.Memory
             MemoryEntry? live = GetEntryById(extentId);
             if (live != null && !live.Removed) return live;
             MemoryVersion? version = GetVersionById(extentId);
-            return version?.Entry;
+            // F26: the value of an object unlinked while open lives in its removed entry until the object is freed.
+            return version?.Entry ?? (String.IsNullOrEmpty(extentId) ? null : Unlinked.GetEntryByRowId(extentId));
+        }
+
+        /// <summary>
+        /// Remove a key's entry whose object a file client holds open (archive/FILE_PROTOCOLS_PLAN.md F26): the name goes as a delete's
+        /// does, and the object stays, as an <c>Unlinked</c> row in <see cref="Unlinked"/>, with its payload kept. Caller holds
+        /// the key's stripe.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <returns>A copy of the unlinked row, or null when the entry was already gone.</returns>
+        public Extent? UnlinkEntry(MemoryContainer container, MemoryEntry entry)
+        {
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            Extent row = entry.ToExtent();
+            if (!RemoveEntry(container, entry, MemoryRemovalReasonEnum.Deleted, false, true, false, true)) return null;
+            row.State = ExtentStateEnum.Unlinked;
+            row.LastUpdateUtc = _Clock.UtcNow;
+            Unlinked.Add(new MemoryUnlinkedObject(row, entry, entry.Key, new DateTimeOffset(DateTime.SpecifyKind(_Clock.UtcNow, DateTimeKind.Utc))));
+            return CopyExtent(row);
+        }
+
+        /// <summary>
+        /// Tombstone a row of an unlinked object (a replaced version, or a freed object), so the delete service reclaims it as it
+        /// reclaims any tombstone (F26).
+        /// </summary>
+        /// <param name="row">The row.</param>
+        /// <returns>A copy of the tombstone.</returns>
+        public Extent TombstoneUnlinked(Extent row)
+        {
+            if (row == null) throw new ArgumentNullException(nameof(row));
+            Extent tomb = CopyExtent(row);
+            tomb.State = ExtentStateEnum.Deleting;
+            tomb.LastUpdateUtc = _Clock.UtcNow;
+            _Deleting[tomb.Id] = tomb;
+            return CopyExtent(tomb);
         }
 
         /// <summary>
         /// Drop a non-current version from its chain (a permanent delete, retention, the null-version replacement of a
         /// suspended container, eviction, or container deletion), releasing its bytes. With
         /// <paramref name="toTombstone"/>, a noncurrent object moves to the tombstone table (<c>Deleting</c>) with its
-        /// payload record kept for the service to reclaim, as <see cref="TombstoneEntry"/> does; otherwise its payload is
+        /// payload record kept for the service to reclaim, as <see cref="TombstoneEntry(MemoryContainer, MemoryEntry, MemoryRemovalReasonEnum)"/> does; otherwise its payload is
         /// freed now. Caller holds the key's stripe.
         /// </summary>
         /// <param name="container">Container.</param>
@@ -1838,9 +2045,7 @@ namespace PepperX.Core.Memory
             }
 
             MemoryEntry entry = version.Entry;
-            long accounted = entry.AccountedBytes;
-            _Accountant.AddEntryBytes(entry.ValueType, -accounted);
-            container.AddAccountedBytes(-accounted);
+            Attribute(entry, container, MemoryHolderStateEnum.Unattributed);
             ReleaseEntryBytes(entry, !toTombstone);
             Extent copy = CopyExtent(entry.Metadata);
             if (toTombstone)
@@ -1880,11 +2085,13 @@ namespace PepperX.Core.Memory
             entry.Metadata.State = ExtentStateEnum.Active;
             entry.Metadata.NoncurrentSinceUtc = null;
             entry.ClearRemoved();
+            entry.Superseded = false;
             entry.SetVersion(NextVersion());
             lock (container.SyncRoot)
             {
                 container.AddEntryLocked(entry);
             }
+            if (entry.Metadata.ObjectId > 0) _ObjectLocations[entry.Metadata.ObjectId] = new MemoryObjectLocation(container.Id, entry.Key);
 
             container.AdjustCounters(1, entry.Metadata.SizeBytes);
             _ActiveById[entry.ExtentId] = entry;
@@ -1978,25 +2185,67 @@ namespace PepperX.Core.Memory
             return Interlocked.Increment(ref _VersionSequence);
         }
 
-        private bool RetireOrRemove(MemoryContainer container, MemoryEntry entry, MemoryRemovalReasonEnum reason, ContainerVersioningStateEnum state, bool replacingNull)
+        /// <summary>
+        /// Where an object ID was last committed (archive/FILE_PROTOCOLS_PLAN.md FP2.1), or null. A hint: the caller checks the entry.
+        /// </summary>
+        /// <param name="objectId">Object ID.</param>
+        /// <returns>The location, or null.</returns>
+        public MemoryObjectLocation? LocateObject(long objectId)
+        {
+            MemoryObjectLocation? location;
+            return _ObjectLocations.TryGetValue(objectId, out location) ? location : null;
+        }
+
+        /// <summary>
+        /// Allocate an object ID (archive/FILE_PROTOCOLS_PLAN.md, "Identity"): process-wide, never reused while the store lives.
+        /// </summary>
+        /// <returns>A new object ID, 1 or greater.</returns>
+        public long NextObjectId()
+        {
+            return Interlocked.Increment(ref _ObjectIdSequence);
+        }
+
+        /// <summary>
+        /// The object ID a new value of a key takes: that of the key's entry (live or expired, not removed), else of its newest
+        /// noncurrent version or marker, else a new one. Caller holds the key's stripe.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <returns>Object ID.</returns>
+        public long ResolveObjectId(MemoryContainer container, string key)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            MemoryEntry? entry = GetEntryIncludingExpired(container, key);
+            if (entry != null && entry.Metadata.ObjectId > 0) return entry.Metadata.ObjectId;
+            List<MemoryVersion> chain = container.SnapshotVersions(key);
+            for (int i = chain.Count - 1; i >= 0; i--)
+            {
+                long id = chain[i].Metadata.ObjectId;
+                if (id > 0) return id;
+            }
+            return NextObjectId();
+        }
+
+        private bool RetireOrRemove(MemoryContainer container, MemoryEntry entry, MemoryRemovalReasonEnum reason, ContainerVersioningStateEnum state, bool replacingNull, bool replaced = false)
         {
             // Every value is kept as a noncurrent version (D10), except a collection a command emptied (Redis has no
             // empty hash, list, set, sorted set, or vector set: that value was never a version) and a suspended
             // container's current null version, which is replaced.
             bool keep = !IsEmptyCollection(entry)
                 && !(replacingNull && state == ContainerVersioningStateEnum.Suspended && Helpers.VersionIdGenerator.IsNullVersion(entry.Metadata.VersionId));
-            if (!keep) return RemoveEntry(container, entry, reason, true, true);
-            return RetireEntry(container, entry, reason);
+            if (!keep) return RemoveEntry(container, entry, reason, true, true, replaced, false);
+            return RetireEntry(container, entry, reason, replaced);
         }
 
-        private bool RetireEntry(MemoryContainer container, MemoryEntry entry, MemoryRemovalReasonEnum reason)
+        private bool RetireEntry(MemoryContainer container, MemoryEntry entry, MemoryRemovalReasonEnum reason, bool replaced)
         {
             lock (container.SyncRoot)
             {
-                if (entry.Removed || !container.RemoveEntryLocked(entry)) return false;
+                if (entry.Removed || !container.RemoveEntryLocked(entry, NameAfter(reason, replaced))) return false;
                 entry.MarkRemoved();
             }
 
+            if (!replaced) ForgetLocation(container, entry);
             DiscardPreImage(container, entry);
             _Keys.Remove(entry);
             _ExpiryIndex.Forget(entry);
@@ -2024,6 +2273,7 @@ namespace PepperX.Core.Memory
             if (reason == MemoryRemovalReasonEnum.Expired)
             {
                 _Statistics.RecordExpiredKey();
+                if (reason == MemoryRemovalReasonEnum.Expired) CachingGrants?.ExpiredInMemory(entry.ContainerId, entry.Key, entry.Metadata.ObjectId);
                 EventHandler<MemoryEntryRemovedEventArgs>? handler = EntryRemoved;
                 if (handler != null)
                 {
@@ -2132,8 +2382,7 @@ namespace PepperX.Core.Memory
             pre.SetChargedValueBytes(clone.ValueBytes);
             pre.SetVersion(entry.Version);
             pre.MarkRemoved();
-            _Accountant.AddEntryBytes(clone.ValueType, bytes);
-            container.AddAccountedBytes(bytes);
+            Attribute(pre, container, MemoryHolderStateEnum.Entry);
             entry.PreImage = pre;
             entry.PreImageVersion = entry.Version;
             return true;
@@ -2152,9 +2401,7 @@ namespace PepperX.Core.Memory
             MemoryEntry? pre = entry.PreImage;
             if (pre == null) return;
             entry.PreImage = null;
-            long bytes = pre.AccountedBytes;
-            _Accountant.AddEntryBytes(pre.ValueType, -bytes);
-            container.AddAccountedBytes(-bytes);
+            Attribute(pre, container, MemoryHolderStateEnum.Unattributed);
             ReleaseEntryBytes(pre, false);
         }
 
@@ -2257,6 +2504,13 @@ namespace PepperX.Core.Memory
                 IsDeleteMarker = source.IsDeleteMarker,
                 NoncurrentSinceUtc = source.NoncurrentSinceUtc,
                 Attributes = ObjectAttributes.CloneOrNull(source.Attributes),
+                ObjectId = source.ObjectId,
+                ContentForm = source.ContentForm,
+                InlineContent = source.InlineContent,
+                MetadataObjectJson = source.MetadataObjectJson,
+                Posix = PosixAttributes.CloneOrNull(source.Posix),
+                Manifested = source.Manifested,
+                StoredPieces = source.StoredPieces,
                 CreatedUtc = source.CreatedUtc,
                 LastUpdateUtc = source.LastUpdateUtc
             };
@@ -2342,6 +2596,39 @@ namespace PepperX.Core.Memory
             return new MemoryKeyLock(container, this, stripe, true, true);
         }
 
+        // What a removal does to the name: a file protocol's leaves the folder it empties in place (OQ10). An eviction or expiry that
+        // happens during a file operation is not the client's removal.
+        private static MemoryNameEnum NameAfter(MemoryRemovalReasonEnum reason, bool replaced)
+        {
+            if (replaced) return MemoryNameEnum.Replaced;
+            return reason == MemoryRemovalReasonEnum.Deleted && Events.ChangeOrigin.MovesFolderTimes ? MemoryNameEnum.RemovedByFileProtocol : MemoryNameEnum.Removed;
+        }
+
+        // The place of an object goes with the name it was found under; another of its names takes over.
+        private void ForgetLocation(MemoryContainer container, MemoryEntry entry)
+        {
+            long objectId = entry.Metadata.ObjectId;
+            if (objectId <= 0 || !_ObjectLocations.TryGetValue(objectId, out MemoryObjectLocation? location)) return;
+            if (!String.Equals(location.Key, entry.Key, StringComparison.Ordinal) || !String.Equals(location.ContainerId, container.Id, StringComparison.Ordinal)) return;
+            string? other = null;
+            if (container.HasLinks)
+            {
+                lock (container.SyncRoot) other = container.OtherNameLocked(objectId, entry.Key);
+            }
+            if (other != null) _ObjectLocations.TryUpdate(objectId, new MemoryObjectLocation(container.Id, other), location);
+            else _ObjectLocations.TryRemove(new KeyValuePair<long, MemoryObjectLocation>(objectId, location));
+        }
+
+        /// <summary>
+        /// Free what an object unlinked while open was charged: it was freed, or its content was replaced.
+        /// </summary>
+        /// <param name="entry">Its entry, removed with its bytes pinned.</param>
+        private void FreePinned(MemoryEntry entry)
+        {
+            Attribute(entry, null, MemoryHolderStateEnum.Unattributed);
+            ReleaseEntryBytes(entry, false);
+        }
+
         private bool TryDetach(MemoryContainer container)
         {
             lock (_ContainerSync)
@@ -2361,6 +2648,9 @@ namespace PepperX.Core.Memory
             MemoryPayloadRecord? record = entry.OwnsRecord ? (entry.Value as MemoryStringValue)?.Record : null;
             if (record == null)
             {
+                MemoryStringValue? text = entry.Value as MemoryStringValue;
+                RemoveNative(text?.NativePayload);
+                Unshare(entry, text?.SharedPayloads);
                 _Accountant.Release(entry.ChargedValueBytes);
                 return;
             }
@@ -2382,13 +2672,20 @@ namespace PepperX.Core.Memory
             if (bytesMovedToEntry)
             {
                 if (present) _Accountant.AddStagedBytes(record.AccountedBytes);
-                else _Accountant.Release(record.AccountedBytes);
+                else FreeRecordBytes(record);
             }
             else if (!present)
             {
                 _Accountant.AddStagedBytes(-record.AccountedBytes);
-                _Accountant.Release(record.AccountedBytes);
+                FreeRecordBytes(record);
             }
+        }
+
+        // The record's payload is charged to the next of those who share it, if any do.
+        private void FreeRecordBytes(MemoryPayloadRecord record)
+        {
+            RemoveNative(record.Payload);
+            _Accountant.Release(record.AccountedBytes);
         }
 
         private void ReleaseRecord(MemoryPayloadRecord record)
@@ -2401,7 +2698,7 @@ namespace PepperX.Core.Memory
             }
 
             _Accountant.AddStagedBytes(-record.AccountedBytes);
-            _Accountant.Release(record.AccountedBytes);
+            FreeRecordBytes(record);
         }
 
         private static Container CopyContainer(Container source)
@@ -2426,6 +2723,13 @@ namespace PepperX.Core.Memory
                 NoncurrentVersionCount = source.NoncurrentVersionCount,
                 NoncurrentBytes = source.NoncurrentBytes,
                 DeleteMarkerCount = source.DeleteMarkerCount,
+                RootObjectId = source.RootObjectId,
+                PieceBytes = source.PieceBytes,
+                NameCase = source.NameCase,
+                DefaultUid = source.DefaultUid,
+                DefaultGid = source.DefaultGid,
+                DefaultFileMode = source.DefaultFileMode,
+                DefaultDirectoryMode = source.DefaultDirectoryMode,
                 CreatedUtc = source.CreatedUtc,
                 LastUpdateUtc = source.LastUpdateUtc
             };
@@ -2448,7 +2752,14 @@ namespace PepperX.Core.Memory
                 NoncurrentVersionExpirationDays = source.NoncurrentVersionExpirationDays,
                 NewerNoncurrentVersions = source.NewerNoncurrentVersions,
                 ExpiredObjectDeleteMarkerCleanup = source.ExpiredObjectDeleteMarkerCleanup,
-                Cache = source.Cache.Clone()
+                Cache = source.Cache.Clone(),
+                RootObjectId = source.RootObjectId,
+                PieceBytes = source.PieceBytes,
+                NameCase = source.NameCase,
+                DefaultUid = source.DefaultUid,
+                DefaultGid = source.DefaultGid,
+                DefaultFileMode = source.DefaultFileMode,
+                DefaultDirectoryMode = source.DefaultDirectoryMode
             };
         }
 

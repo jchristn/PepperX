@@ -5,7 +5,7 @@ many small operations and would otherwise pay connection setup on each one, and 
 several requests in flight at once without a connection pool. It also carries the data-type command
 interface, backups, snapshot reads, the Memory-mode report, and pushed change notifications.
 
-This document describes PepperX 0.6.0, which is alpha software.
+This document describes PepperX 0.7.0, which is alpha software.
 
 Default port: **8002** (`Websocket.Port`). Endpoint: `ws://127.0.0.1:8002/`.
 
@@ -42,6 +42,8 @@ list is empty by default. See
 - [Memory mode](#memory-mode)
 - [Analytics](#analytics)
 - [Storage administration](#storage-administration)
+- [Jobs](#jobs)
+- [Filesystem](#filesystem)
 - [Notifications](#notifications)
 - [Binary payloads](#binary-payloads)
 - [Examples](#examples)
@@ -172,7 +174,7 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | `ObjectRead` | yes | yes | `{ Offset, Count }` for structured values; the envelope's `VersionId` reads one version | `GET .../object` |
 | `ObjectExists` | yes | yes | | `HEAD .../object` (the result is `{ Exists }`) |
 | `ObjectReadMetadata` | yes | yes | the envelope's `VersionId` describes one version | `GET .../object/metadata` |
-| `ObjectUpdateMetadata` | yes | yes | `{ Labels, Tags, Object, ClearObject }` | `PUT .../object/metadata` |
+| `ObjectUpdateMetadata` | yes | yes | `{ Labels, Tags, Object, ClearObject, FileAttributes }`; the envelope's `VersionId` updates one version (labels and tags only for a noncurrent one; `FileAttributes` are refused with it) | `PUT .../object/metadata` |
 | `ObjectDelete` | yes | yes | the envelope's `VersionId` removes one version permanently | `DELETE .../object` |
 | `ObjectUpdateExpiry` | yes | yes | `{ ExpiresUtc, TtlSeconds, Condition }` | `PUT .../object/expiry` |
 | `ObjectList` | yes | | enumeration query | `GET .../objects` |
@@ -245,6 +247,44 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | `RebalancePlanCancel` | | plan id | | `POST /v1.0/admin/storage/rebalance/plans/{id}/cancel` |
 | `RebalancePlanRetry` | | plan id | | `POST /v1.0/admin/storage/rebalance/plans/{id}/retry` |
 | `RebalanceMoveList` | | plan id | enumeration query; `State` | `POST /v1.0/admin/storage/rebalance/plans/{id}/moves/enumerate` |
+| `JobList` | | | job query, optional; `Kind`, `State`, `Container`, `TenantId`, `ParentJobId`, `ScheduleId` | `POST /v1.0/admin/jobs/enumerate` |
+| `JobRead` | | job id | | `GET /v1.0/admin/jobs/{id}` |
+| `JobCancel` | | job id | | `POST /v1.0/admin/jobs/{id}/cancel` |
+| `JobRetry` | | job id | | `POST /v1.0/admin/jobs/{id}/retry` |
+| `JobSummary` | | | | `GET /v1.0/admin/jobs/summary` |
+| `JobKindList` | | | | `GET /v1.0/admin/jobs/kinds` |
+| `JobScheduleList` | | | | `GET /v1.0/admin/jobs/schedules` |
+| `JobScheduleRead` | | schedule id or name | | `GET /v1.0/admin/jobs/schedules/{idOrName}` |
+| `JobScheduleUpdate` | | schedule id or name | `{ Enabled, IntervalSeconds, Cron, Reset }` | `PUT /v1.0/admin/jobs/schedules/{idOrName}` |
+| `JobScheduleRun` | | schedule id or name | | `POST /v1.0/admin/jobs/schedules/{idOrName}/run` |
+| `LivenessList` | | | | `GET /v1.0/admin/jobs/liveness` |
+| `FileResolve` | yes | | `{ Path, PathBase64, FollowSymlinks }` | `GET .../fs/resolve` |
+| `FileObjectRead` | yes | | `{ ObjectId }` | `GET .../fs/objects/{id}` |
+| `FileAttributesUpdate` | yes | | `{ ObjectId, IfMatch, ...attributes }` | `PATCH .../fs/objects/{id}` |
+| `FileEntryList` | yes | | `{ ObjectId, ...listing query }` | `POST .../fs/objects/{id}/entries/enumerate` |
+| `FileEntryCreate` | yes | | `{ ObjectId, ...create fields }` | `POST .../fs/objects/{id}/entries` |
+| `FileEntryDelete` | yes | | `{ ObjectId, Name, NameBase64, ExpectKind }` | `DELETE .../fs/objects/{id}/entries` |
+| `FileDelete` | yes | | `{ Entries }`; `202` while it goes on | `POST .../fs/delete` |
+| `FileDeleteRead` | yes | | `{ JobId }` | `GET .../fs/delete/{jobId}` |
+| `FileDeleteCancel` | yes | | `{ JobId }` | `DELETE .../fs/delete/{jobId}` |
+| `FileRename` | yes | | the rename body | `POST .../fs/rename` |
+| `FileLink` | yes | | the link body | `POST .../fs/link` |
+| `FileDataRead` | yes | | `{ ObjectId, Offset, Count }`; the bytes come back in `DataBase64` | `GET .../fs/objects/{id}/data` |
+| `FileDataWrite` | yes | | `{ ObjectId, Offset, Stable, IfMatch }`; the bytes in the envelope's `DataBase64` | `PUT .../fs/objects/{id}/data` |
+| `FileCommit` | yes | | `{ ObjectId }` | `POST .../fs/objects/{id}/commit` |
+| `SmbShareList` | | | share query; `Container`, `Prefix` | `POST /v1.0/admin/smb/shares/enumerate` |
+| `SmbShareCreate` | | | the share | `POST /v1.0/admin/smb/shares` |
+| `SmbShareRead` | | share ID | | `GET /v1.0/admin/smb/shares/{id}` |
+| `SmbShareUpdate` | | share ID | the share | `PUT /v1.0/admin/smb/shares/{id}` |
+| `SmbShareDelete` | | share ID | | `DELETE /v1.0/admin/smb/shares/{id}` |
+| `SmbAccountList` | | | account query; `Source`, `Prefix` | `POST /v1.0/admin/smb/accounts/enumerate` |
+| `SmbAccountCreate` | | | the account | `POST /v1.0/admin/smb/accounts` |
+| `SmbAccountRead` | | account name | | `GET /v1.0/admin/smb/accounts/{name}` |
+| `SmbAccountUpdate` | | account name | `{ Uid, Gid, Groups }` | `PUT /v1.0/admin/smb/accounts/{name}` |
+| `SmbAccountDelete` | | account name | | `DELETE /v1.0/admin/smb/accounts/{name}` |
+| `SmbAccountSetPassword` | | account name | `{ Password }` or `{ Generate: true }` | `PUT /v1.0/admin/smb/accounts/{name}/password` |
+| `FileHoldEnumerate` | | | `{ Kind, Protocol, ClientId, NodeId, Containers }` and paging | `POST /v1.0/admin/files/holds/enumerate` |
+| `FileHoldRelease` | | | `{ Id }` or `{ ClientId }`, with `Containers`, `Reason` | `POST /v1.0/admin/files/holds/release` |
 | `Subscribe` | | | event filter | (WebSocket only) |
 | `Unsubscribe` | | | `{ SubscriptionId }` | (WebSocket only) |
 
@@ -283,7 +323,9 @@ The user metadata and content header fields follow the [REST rules](REST_API.md#
 names are stored lowercase, the `pepperx-` prefix is reserved, user metadata is at most
 `Storage.MaxUserMetadataBytes` (default 2048) bytes (`413` over it), and a structured value with any of
 them is `400` with nothing written. `ObjectRead` of a string and `ObjectReadMetadata` return them, each
-version its own; `ObjectReadMetadata` also returns `ChecksumAlgorithm`, `ChecksumValue`,
+version its own; `ObjectRead` of a string also returns `Etag` (the value S3 reports, see
+[S3_API.md, A note on ETags](S3_API.md#a-note-on-etags)) and `FileAttributes` (object ID, mode, owner, group, link
+count, times, change counter), as `ObjectReadMetadata`, `ObjectWrite`, and `ObjectUpdateMetadata` do; `ObjectReadMetadata` also returns `ChecksumAlgorithm`, `ChecksumValue`,
 and `ChecksumType` (a string `ObjectWrite` stores a full-object CRC64NVME of its bytes, as an S3
 `PutObject` does; `S3.DefaultChecksumAlgorithm` `None` turns it off), and `PartCount` for an object
 assembled from a multipart upload. Each is omitted when unset.
@@ -657,6 +699,83 @@ A Memory-mode controller answers the reads and refuses every change with `409 No
 
 ---
 
+## Jobs
+
+The operations from `JobList` to `LivenessList` are the WebSocket form of the REST [jobs](REST_API.md#jobs) routes, with the same JSON in
+`Body` and `Result`. They cover background jobs of every kind: `Rename` (the stored-key rewrite after a folder rename), `DeferredDelete`,
+`ExpirySweep`, and the storage kinds, which keep their own `StorageJob...` operations too. A job's ID travels in `Key`, and a schedule's
+`jsc_` identifier or its name (`expiry-sweep`); without it the answer is `400`. They are for system administrators, and work in Durable
+and Memory mode.
+
+| Operation | Key | Body | Result |
+|---|---|---|---|
+| `JobList` | | job query, optional: `Kind`, `State`, `Container` (name), `TenantId`, `ParentJobId`, `ScheduleId`, and the paging fields `MaxResults`, `Skip`, `ContinuationToken`, `Ordering`, `CreatedAfterUtc`, `CreatedBeforeUtc` | A page of jobs, newest first |
+| `JobRead` | job id | | The job |
+| `JobCancel` | job id | | The job |
+| `JobRetry` | job id | | The job, `Queued` again; `StatusCode` `202` |
+| `JobSummary` | | | Open jobs by kind, `Pending`, `Failed`, and `LagSeconds` |
+| `JobKindList` | | | The registry of kinds, an array |
+| `JobScheduleList` | | | Every schedule, an array |
+| `JobScheduleRead` | schedule id or name | | The schedule |
+| `JobScheduleUpdate` | schedule id or name | `{ Enabled, IntervalSeconds, Cron, Reset }` | The schedule afterwards |
+| `JobScheduleRun` | schedule id or name | | The job the schedule enqueued; `StatusCode` `202` |
+| `LivenessList` | | | This controller's hosted loops that are not jobs, an array |
+
+```json
+{ "RequestId": "j1", "Operation": "JobList", "Body": { "Kind": "Rename", "State": "Failed" } }
+{ "RequestId": "j2", "Operation": "JobRetry", "Key": "job_mxw2b7q1_Hc0uT4mZp2s" }
+{ "RequestId": "j3", "Operation": "JobSummary" }
+{ "RequestId": "j4", "Operation": "JobScheduleUpdate", "Key": "expiry-sweep", "Body": { "Cron": "30 2 * * *" } }
+{ "RequestId": "j5", "Operation": "JobScheduleRun", "Key": "expiry-sweep" }
+```
+
+`JobList` returns one page. Repeat the request with the `ContinuationToken` of the answer until `EndOfResults` is true. A member the
+query does not have, a `Key` ordering, and a malformed filter are `400`.
+
+`JobScheduleUpdate` takes at least one field. `IntervalSeconds` is 1 to 2592000 and replaces a cron expression; `Cron` is a five-field
+expression in UTC and replaces an interval; the two together are `400`, as are an interval out of range and a cron expression that does
+not parse. `Reset: true` alone returns the schedule to the defaults its settings give.
+
+An unknown job or schedule is `404 NotFound`. `JobCancel` on a kind that cannot be cancelled (`Rename`, `DeferredDelete`, `Repair`) or on
+a job that is already `Completed` or `Cancelled` is `409 Conflict`, and so is `JobRetry` on a job that is not `Failed`. A storage job
+follows the [storage job](REST_API.md#storage-jobs) rules. [Jobs](REST_API.md#jobs) describes the fields.
+
+## Filesystem
+
+The operations from `FileResolve` to `FileCommit` are the WebSocket form of the [filesystem API](FILESYSTEM_API.md), with
+the REST body in `Result`. The envelope's `Container` names the container; `ObjectId` (a number, or `"root"`), names, and
+the other fields go in `Body`. Bytes travel as base64: a `FileDataWrite` carries them in the request envelope's
+`DataBase64`, and a `FileDataRead` answers them in the response's `DataBase64` beside `Result.Eof`. A read answers at
+most three quarters of `Websocket.MaxMessageBytes`, so its base64 fits in one message.
+
+```json
+{ "RequestId": "f1", "Operation": "FileEntryCreate", "Container": "shop", "Body": { "ObjectId": "root", "Path": "reports/2026", "Kind": "Directory", "CreateParents": true } }
+{ "RequestId": "f2", "Operation": "FileDataWrite", "Container": "shop", "Body": { "ObjectId": 4182, "Offset": 0, "Stable": false }, "DataBase64": "aWQsc2t1LHF0eQo=" }
+{ "RequestId": "f3", "Operation": "FileCommit", "Container": "shop", "Body": { "ObjectId": 4182 } }
+{ "RequestId": "f4", "Operation": "FileDataRead", "Container": "shop", "Body": { "ObjectId": 4182, "Offset": 0, "Count": 4096 } }
+```
+
+`StatusCode` is the one REST gives: `201` for a created entry and a link (`200` for an existing entry when `Exclusive`
+is false), `204` for `FileEntryDelete`, whose `Result` is `{ "Deleted": true }`. Errors carry the REST codes, such as
+`StaleObject`, `AlreadyExists`, `NotEmpty`, and `RenameCycle`, with their `Context`.
+
+## SMB shares and accounts
+
+The operations from `SmbShareList` to `SmbAccountSetPassword` manage [SMB](SMB.md) shares and accounts, with the REST body
+in `Body` and the REST answer in `Result`. `Key` is the share ID or the account name. A share change reaches this
+controller's SMB listener at once.
+
+```json
+{ "RequestId": "s1", "Operation": "SmbAccountCreate", "Body": { "Name": "alice", "Uid": 1000, "Gid": 1000, "Password": "correct horse battery" } }
+{ "RequestId": "s2", "Operation": "SmbShareCreate", "Body": { "Name": "shop", "ContainerName": "shop", "ClientNetworks": ["10.0.4.0/24"], "Accounts": ["alice"] } }
+{ "RequestId": "s3", "Operation": "SmbAccountSetPassword", "Key": "alice", "Body": { "Generate": true } }
+```
+
+`FileHoldEnumerate` and `FileHoldRelease` list and release what NFS and SMB clients have
+[open and locked](REST_API.md#open-files-and-locks). A release answers after up to 10 seconds.
+
+---
+
 ## Notifications
 
 A connection can subscribe to changes to objects and have them pushed as they happen. In Durable mode
@@ -706,6 +825,7 @@ Matching events arrive as messages with `Type` `Notification` and no `RequestId`
     "ContainerName": "sessions",
     "Key": "user-42",
     "ExtentId": "ext_...",
+    "ObjectId": 4811,
     "SizeBytes": 812,
     "ValueType": "Hash",
     "Command": "hset",
@@ -720,26 +840,34 @@ Matching events arrive as messages with `Type` `Notification` and no `RequestId`
 
 | `EventType` | Raised when |
 |---|---|
-| `Written` | A string is created or replaced on any protocol (including multipart completion), or a structured value is written whole (an envelope write, `RESTORE`). `Created` says whether the key is new, and `Command` is null |
+| `Written` | A string is created or replaced on any protocol (including multipart completion and a commit of bytes written in place through the file data path: a partial write, a truncation, or a new folder), or a structured value is written whole (an envelope write, `RESTORE`). A new hard link raises `Written` for its new name with `Created` true. `Created` says whether the key is new, and `Command` is null unless the writer names the change |
 | `Modified` | A structured value changes in place (`HSET`, `RPUSH`, `ZADD`, `JSON.SET`, `TS.ADD`, ...). `Command` names the change as Redis names it in keyspace notifications |
-| `MetadataUpdated` | Labels, tags, or the metadata object change |
-| `Deleted` | A key is deleted, including by container deletion, `FLUSHDB`, `FLUSHALL`, a command that empties a value, and Memory-mode eviction (`Reason` `Evicted`) |
+| `MetadataUpdated` | Labels, tags, or the metadata object change, or file attributes change (mode, owner, times; `Command` `setattr`) |
+| `Deleted` | A key is deleted, including by container deletion, `FLUSHDB`, `FLUSHALL`, a command that empties a value, Memory-mode eviction (`Reason` `Evicted`), and the removal of one name of a hard-linked file (the object stays under its other names) |
 | `ExpiryChanged` | An expiry is set, changed, or cleared after the write (`ExpiresUtc` is the new value, absent when cleared). Not raised when a condition was not met |
 | `Expired` | An expired key was removed. The key became invisible at its expiry time; this event reports its removal |
 | `BackupCreated`, `BackupDeleted`, `BackupRestored` | A backup was taken, deleted, or restored. `BackupId` and `Key` are the backup id, `ContainerName` the container (empty for a backup of all containers), and `SizeBytes` the bytes captured or restored. Each restored object also raises `Written` |
 | `SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack` | A [container snapshot](SNAPSHOTS.md) became ready, was deleted, or was rolled back to. `SnapshotId` and `Key` are the snapshot's identifier (`snp_...`; `Key` repeats it so older clients that read `Key` still see it), `Reason` its name, `ContainerName` the container, and `SizeBytes` the snapshot's `TotalBytes` on `SnapshotCreated`. Each key a rollback changes also raises `Written` or `Deleted` |
 | `CloneCreated`, `CloneReady`, `CloneFailed` | A clone was created, finished copying, or ended `Failed` (objects that could not be copied, or its node stopped; read `GET /v1.0/containers/{clone}/clone` for the error, then delete the clone). `ContainerName` is the clone, `SnapshotId` and `Key` the identifier of the snapshot it copies, `Reason` that snapshot's name, and `SizeBytes` the bytes copied on `CloneReady` and `CloneFailed`. A client waiting for `CloneReady` should also watch for `CloneFailed` |
+| `Renamed` | A name moved to another path in its container: a file, link, or structured value, or a folder with everything under it. `Key` is the new key and `PreviousKey` the old one; a folder's keys end in `/`. A folder rename raises one event for the folder, not one per name under it. A rename that replaced an existing target also raises `Deleted` for the target |
 
 | Field | Notes |
 |---|---|
 | `ValueType` | The key's data type after the change (before it, for `Deleted` and `Expired`) |
 | `Command` | The keyspace event name of the change (for example `hset`, `lpush`, `json.set`), or null |
-| `Reason` | Why the key changed or went away when it was not the caller's own operation: `Evicted` for a Memory-mode eviction; `overwritten` or `type_changed` on a `RESTORE` over an existing key. On snapshot and clone events, the snapshot's name |
+| `Reason` | Why the key changed or went away when it was not the caller's own operation: `Evicted` for a Memory-mode eviction; `overwritten` or `type_changed` on a `RESTORE` over an existing key; `FolderKept` on the `Written` event of a key `path/` given to a folder that existed only through its files, because a file protocol removed its last file or changed its attributes. On snapshot and clone events, the snapshot's name |
 | `Version` | The key's version after the change, when known |
 | `Created` | `true` on the first event of a new key |
+| `Key` | The key's current name. A change made by object ID (a write or truncation through the file data path, an attribute change) under a folder that was just renamed names the object by its new path, even while the folder's rename job is still rewriting stored keys |
+| `PreviousKey`, `PreviousKeyBase64` | Set on `Renamed` only: the key before the rename. For a key that is not valid UTF-8, `PreviousKey` is null and `PreviousKeyBase64` holds its bytes |
+| `ObjectId` | The object's ID, the one the filesystem API uses. It stays the same when the object is renamed. Absent when it is not known (after a restore, for example) |
 | `BackupId` | Set on backup events only |
 | `SnapshotId` | Set on snapshot and clone events only: the snapshot's identifier (the C#, JavaScript, and Python SDKs expose it as `SnapshotId` / `snapshotId` / `snapshot_id`, and an event type an SDK does not know parses as unknown instead of being dropped) |
 | `NodeId` | The controller that made the change |
+
+Every committed change raises an event whichever protocol made it (REST, S3, WebSockets, MCP, RESP, or the file
+data path), with the full key. Two kinds of work change nothing a reader sees and raise none: compaction of a file's
+pieces (the bytes, ETag, and version stay the same) and bytes buffered by a file write that is not yet committed.
 
 For a key that is not valid UTF-8, `Key` is null and `KeyBase64` holds the key bytes; an event for
 the empty key has `"Key": ""`. The `KeyPrefix` filter is text and matches the key's UTF-8 bytes.
@@ -897,6 +1025,8 @@ A failed operation returns a response envelope, not a closed connection:
 | `InvalidVersioningTransition` | 400 | `ContainerVersioningUpdate` asked a versioned container to return to `Unversioned` |
 | `NoSuchVersion` | 404 | The key has no version with the `VersionId` given |
 | `MethodNotAllowed` | 405 | `VersionId` names a delete marker, which has no content |
+| `InvalidKey` | 400 | The key cannot be a file path; the message says why, and `Error.Context` has `Key`, `Reason`, and `Part`. See [File-path errors](REST_API.md#file-path-errors) |
+| `NameCaseConflict` | 409 | A case-insensitive container already holds a name that differs only in case |
 
 An object operation on the empty key, key sources that name different keys, and invalid `KeyBase64` are
 `400 BadRequest`.
@@ -956,7 +1086,7 @@ it up. Events for any other container are dropped, and when your permissions cha
 subscription to the containers you can still read. `Overflow` messages pass through for your own subscriptions.
 
 **System administrators only.** `AdminStats`, `AdminNodes`, `Memory`, `MemoryTopKeys`, `MemoryUpdate`,
-the [storage operations](#storage-administration) (but not `ContainerProtectionRead`), and the controller-wide
+the [storage operations](#storage-administration) (but not `ContainerProtectionRead`), the [job operations](#jobs), and the controller-wide
 analytics views (`gauges`, `live`, `catalog`) are for Warden's system administrators; their results are
 controller-wide and show backend names. The per-container analytics views (`Series`, `Breakdown`, `Histogram`,
 `SlowRequests`, `TopKeys`) are open to tenants with `Analytics:Read`, and `Container` and `Containers` are narrowed

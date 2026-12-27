@@ -104,6 +104,50 @@ namespace PepperX.Sdk.Models
 
         /// <summary>An older node in the cluster refuses the operation; upgrade every node first (409). Retrying does
         /// not help until the cluster is upgraded.</summary>
-        ClusterUpgradeRequired
+        ClusterUpgradeRequired,
+
+        /// <summary>The key cannot be a file path (400): an empty part, a leading '/', a '.' or '..' part, a NUL byte,
+        /// a part over 255 bytes, a folder that is a file, or content under a key ending in '/'. The error's
+        /// <c>Context</c> holds <c>Key</c>, <c>Reason</c>, and <c>Part</c>; the SDK throws
+        /// <see cref="PepperX.Sdk.InvalidKeyException"/>, which carries them.</summary>
+        InvalidKey,
+
+        /// <summary>The name already exists in its folder (409). Choose another name, or rename with
+        /// <c>Replace</c>.</summary>
+        AlreadyExists,
+
+        /// <summary>A path goes through a file as if it were a folder (409).</summary>
+        NotADirectory,
+
+        /// <summary>The path is a folder where a file was expected (409).</summary>
+        IsADirectory,
+
+        /// <summary>The path is a structured value or a link where a file was expected (409).</summary>
+        NotAFile,
+
+        /// <summary>A folder cannot move into itself or one of its descendants (409).</summary>
+        RenameCycle,
+
+        /// <summary>A case-insensitive container already holds a name that differs only in case (409).</summary>
+        NameCaseConflict,
+
+        /// <summary>A file protocol client holds a byte-range lock that overlaps (409). The error's <c>Context</c> holds
+        /// <c>Holder</c>; the SDK throws <see cref="PepperX.Sdk.LockConflictException"/>, which carries it. Retry after the
+        /// lock is released.</summary>
+        LockConflict,
+
+        /// <summary>A file protocol client has the file open in a way that does not allow this access (409). Retry after it
+        /// is closed.</summary>
+        ShareModeConflict,
+
+        /// <summary>The object already has the most names it may have (<c>Files.MaxLinkCount</c>) (409).</summary>
+        TooManyLinks,
+
+        /// <summary>The object ID no longer names anything in the container (404). Resolve the path again.</summary>
+        StaleObject,
+
+        /// <summary>The controller's write-back buffer is full (503, with <c>Retry-After</c>). Retryable: writes are
+        /// draining to storage.</summary>
+        WriteBufferFull
     }
 }

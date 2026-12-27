@@ -15,11 +15,14 @@ import {
   PepperXError,
   WardenError,
   WardenManagementClient,
+  toFilesSettings,
+  toNfsSettings,
   toS3ProtocolSettings,
   wardenErrorType,
   wardenQueryString,
   wardenRequestBody,
 } from '../src/index.js';
+import type { WardenAuditEventType, WardenClientCertificate, WardenKerberosRealm } from '../src/index.js';
 
 interface Captured {
   method: string;
@@ -145,6 +148,7 @@ describe('Warden collections', () => {
     await t.containers.adopt('backend-1', 'photos');
     await t.containers.release('con_1');
     await t.containers.setRespIndex('con_1', 3);
+    await t.containers.setFileAccess('con_1', { smb: false, readOnly: undefined });
     await client.audit.deleteMatching({ eventTypes: ['authFailure'] });
     await client.audit.prune(new Date('2026-01-01T00:00:00Z'));
     await client.requestHistory.summary(5, new Date('2026-12-09T00:00:00Z'), '2026-12-10T00:00:00Z', { statusCode: 200 });
@@ -181,6 +185,7 @@ describe('Warden collections', () => {
       'POST /v1.0/tenants/ten_1/containers/adopt',
       'POST /v1.0/tenants/ten_1/containers/con_1/release',
       'PUT /v1.0/tenants/ten_1/containers/con_1/resp-index',
+      'PUT /v1.0/tenants/ten_1/containers/con_1/file-access',
       'POST /v1.0/audit/delete',
       'POST /v1.0/audit/prune',
       'GET /v1.0/api/request-history/summary?statusCode=200&bucketMinutes=5&fromUtc=2026-12-09T00%3A00%3A00.000Z&toUtc=2026-12-10T00%3A00%3A00Z',
@@ -196,6 +201,7 @@ describe('Warden collections', () => {
     expect(body('/v1.0/admins/enumerate')).toEqual({ maxResults: 3 });
     expect(body('/v1.0/tenants/ten_1/containers/adopt')).toEqual({ backendName: 'backend-1', name: 'photos' });
     expect(body('/v1.0/tenants/ten_1/containers/con_1/resp-index')).toEqual({ index: 3 });
+    expect(body('/v1.0/tenants/ten_1/containers/con_1/file-access')).toEqual({ smb: false });
     expect(body('/v1.0/audit/delete')).toEqual({ eventTypes: ['authFailure'] });
     expect(body('/v1.0/audit/prune')).toEqual({ olderThanUtc: '2026-01-01T00:00:00.000Z' });
   });
@@ -403,5 +409,282 @@ describe('Warden S3 settings and audit filters (S24.4)', () => {
     await client.audit.enumerate({ protocol: 's3', requestType: 'ObjectWrite', statusCode: 200, maxResults: 10 });
     expect(f.requests[1].url.pathname).toBe('/v1.0/audit/enumerate');
     expect(f.requests[1].body).toEqual({ protocol: 's3', requestType: 'ObjectWrite', statusCode: 200, maxResults: 10 });
+  });
+});
+
+describe('Warden file protocols (FP9)', () => {
+  const routes = (f: { requests: Captured[] }): string[] => f.requests.map((r) => `${r.method} ${r.url.pathname}${r.url.search}`);
+
+  it('reads and updates a tenant\'s file-protocol settings', async () => {
+    const answer = {
+      tenantId: 'ten_1',
+      nfs: { enabled: true, tls: 'allowed', kerberos: 'required', kerberosMinimumFlavor: 'krb5i', kerberosFlavors: ['krb5i', 'krb5p'] },
+      smb: { enabled: true, accessKey: true, password: false, kerberos: false, encryption: 'required' },
+      system: {
+        nfsListening: true, allowedNfsMethods: ['tls', 'kerberos'], nfsHostnames: ['nfs.example'], nfsPort: 2049,
+        smbListening: true, allowedSmbMethods: ['accessKey', 'password', 'kerberos'], smbKerberosAvailable: true, smbHostnames: ['files.example'], smbPort: 445, smbMinDialect: '2.0.2',
+      },
+      createdUtc: '2026-12-01T00:00:00Z',
+      lastUpdateUtc: '2026-12-02T00:00:00Z',
+    };
+    const f = fake(() => json(200, answer));
+    const client = new WardenManagementClient(BASE, { apiKey: 'k', fetch: f.fetch });
+    const scope = client.tenant('ten_1');
+    expect(scope.fileProtocols.path).toBe('/v1.0/tenants/ten_1/file-protocols');
+    const read = await scope.fileProtocols.get();
+    expect(read.nfs.kerberosFlavors).toEqual(['krb5i', 'krb5p']);
+    expect(read.system?.allowedNfsMethods).toEqual(['tls', 'kerberos']);
+    expect(read.lastUpdateUtc).toBeInstanceOf(Date);
+    const updated = await scope.fileProtocols.update({ nfs: { enabled: true, kerberos: 'required', kerberosMinimumFlavor: 'krb5i', tls: undefined } });
+    expect(updated.nfs.kerberos).toBe('required');
+    expect(routes(f)).toEqual(['GET /v1.0/tenants/ten_1/file-protocols', 'PUT /v1.0/tenants/ten_1/file-protocols']);
+    expect(f.requests[1].body).toEqual({ nfs: { enabled: true, kerberos: 'required', kerberosMinimumFlavor: 'krb5i' } });
+    await scope.fileProtocols.update({});
+    expect(f.requests[2].body).toEqual({});
+    expect(read.smb).toEqual({ enabled: true, accessKey: true, password: false, kerberos: false, encryption: 'required' });
+    expect(read.system?.smbMinDialect).toBe('2.0.2');
+    await scope.fileProtocols.update({ smb: { password: true, encryption: 'preferred', kerberos: undefined } });
+    expect(f.requests[3].body).toEqual({ smb: { password: true, encryption: 'preferred' } });
+  });
+
+  it('reads what connecting needs, and a container\'s file access', async () => {
+    const connect = {
+      tenantId: 'ten_1',
+      nfs: { enabled: true, listening: true, tls: 'required', kerberos: 'off', kerberosFlavors: [], hostnames: ['nfs.example'], port: 2049 },
+      smb: { enabled: true, listening: true, accessKey: true, password: false, kerberos: false, encryption: 'preferred', hostnames: [], port: 445, minDialect: '2.0.2' },
+    };
+    const f = fake((r) => json(200, r.url.pathname.endsWith('/connect') ? connect : { id: 'con_1', name: 'media', fileAccess: { nfs: true, smb: false, readOnly: true } }));
+    const scope = new WardenManagementClient(BASE, { apiKey: 'k', fetch: f.fetch }).tenant('ten_1');
+    expect(await scope.fileProtocols.getConnect()).toEqual(connect);
+    expect(routes(f)).toEqual(['GET /v1.0/tenants/ten_1/file-protocols/connect']);
+    expect((await scope.containers.read('con_1'))?.fileAccess).toEqual({ nfs: true, smb: false, readOnly: true });
+  });
+
+  it('sets and removes a user\'s SMB password', async () => {
+    const f = fake((r) => (r.method === 'DELETE' ? new Response(null, { status: 204 }) : json(200, { id: 'usr 1', tenantId: 'ten_1', email: 'a@x.test', smbPasswordSetUtc: '2026-12-02T00:00:00Z' })));
+    const client = new WardenManagementClient(BASE, { apiKey: 'k', fetch: f.fetch });
+    const user = await client.tenant('ten_1').users.setSmbPassword('usr 1', 'an smb password');
+    expect(user.smbPasswordSetUtc).toBeInstanceOf(Date);
+    await client.tenant('ten_1').users.removeSmbPassword('usr 1');
+    expect(routes(f)).toEqual(['PUT /v1.0/tenants/ten_1/users/usr%201/smb-password', 'DELETE /v1.0/tenants/ten_1/users/usr%201/smb-password']);
+    expect(f.requests[0].body).toEqual({ password: 'an smb password' });
+  });
+
+  it('reads and updates the SMB listener settings', async () => {
+    const f = fake((r) => (r.method === 'GET'
+      ? json(200, { files: { allowedSmbMethods: ['password'] }, dataPlane: { smb: { enabled: true, port: 1445, minDialect: '3.0' } } })
+      : json(200, { settings: {}, appliedLive: [], restartRequired: ['DataPlane.Smb.MinDialect'], persisted: true })));
+    const client = new WardenManagementClient(BASE, { apiKey: 'k', fetch: f.fetch });
+    expect((await client.getFilesSettings()).allowedSmbMethods).toEqual(['password']);
+    expect(await client.getSmbSettings()).toEqual({
+      enabled: true, hostname: '*', serverHostnames: [], port: 1445, minDialect: '3.0', maxDialect: '3.1.1', maxConnections: 1024, nodeTimeoutMs: 30000, nodeConnections: 64, previousVersions: true,
+      proxyProtocol: { enabled: false, trustedProxies: [], headerTimeoutMs: 5000 },
+    });
+    const result = await client.updateSmbSettings({ minDialect: '3.1.1', port: undefined, proxyProtocol: { enabled: true, headerTimeoutMs: undefined } });
+    expect(result.restartRequired).toEqual(['DataPlane.Smb.MinDialect']);
+    expect(f.requests[2].body).toEqual({ dataPlane: { smb: { minDialect: '3.1.1', proxyProtocol: { enabled: true } } } });
+  });
+
+  it('manages the client certificates of a credential', async () => {
+    const certificate = {
+      id: 'ccr_1',
+      tenantId: 'ten_1',
+      credentialId: 'cre_1',
+      userId: 'usr_1',
+      name: 'laptop',
+      thumbprint: 'a'.repeat(64),
+      subject: 'CN=laptop',
+      issuer: 'CN=ca',
+      serialNumber: '01',
+      notBeforeUtc: '2026-01-01T00:00:00Z',
+      notAfterUtc: '2027-01-01T00:00:00Z',
+      certificatePem: '-----BEGIN CERTIFICATE-----',
+      active: true,
+      lastUsedUtc: null,
+      createdUtc: '2026-12-01T00:00:00Z',
+      lastUpdateUtc: '2026-12-01T00:00:00Z',
+    };
+    const f = fake((r) => {
+      if (r.method === 'DELETE') return new Response(null, { status: 204 });
+      if (r.url.pathname.endsWith('/certificates') && r.method === 'GET') return json(200, page([certificate], null, true));
+      if (r.url.pathname.endsWith('/enumerate')) return json(200, page([certificate], null, true));
+      if (r.method === 'PUT' && r.url.pathname.endsWith('/certificates')) return json(201, certificate);
+      return json(200, certificate);
+    });
+    const client = new WardenManagementClient(BASE, { apiKey: 'k', fetch: f.fetch });
+    const certificates = client.tenant('ten_1').credentials.certificates('cre_1');
+    expect(certificates.path).toBe('/v1.0/tenants/ten_1/credentials/cre_1/certificates');
+    expect(() => client.tenant('ten_1').credentials.certificates('')).toThrow(TypeError);
+    const listed = await certificates.list({ maxResults: 5 });
+    expect(listed.objects[0].thumbprint).toHaveLength(64);
+    await certificates.enumerate({ maxResults: 5 });
+    const all: WardenClientCertificate[] = [];
+    for await (const c of certificates.all()) all.push(c);
+    expect(all.map((c) => c.id)).toEqual(['ccr_1']);
+    const created = await certificates.create({ certificatePem: certificate.certificatePem, name: 'laptop' });
+    expect(created.notAfterUtc).toBeInstanceOf(Date);
+    expect(created.lastUsedUtc).toBeNull();
+    await certificates.read('ccr_1');
+    await certificates.update('ccr_1', { active: false });
+    await certificates.delete('ccr_1');
+    expect(routes(f)).toEqual([
+      'GET /v1.0/tenants/ten_1/credentials/cre_1/certificates?maxResults=5',
+      'POST /v1.0/tenants/ten_1/credentials/cre_1/certificates/enumerate',
+      'POST /v1.0/tenants/ten_1/credentials/cre_1/certificates/enumerate',
+      'PUT /v1.0/tenants/ten_1/credentials/cre_1/certificates',
+      'GET /v1.0/tenants/ten_1/credentials/cre_1/certificates/ccr_1',
+      'PUT /v1.0/tenants/ten_1/credentials/cre_1/certificates/ccr_1',
+      'DELETE /v1.0/tenants/ten_1/credentials/cre_1/certificates/ccr_1',
+    ]);
+    expect(f.requests[1].body).toEqual({ maxResults: 5 });
+    expect(f.requests[3].body).toEqual({ certificatePem: '-----BEGIN CERTIFICATE-----', name: 'laptop' });
+    expect(f.requests[5].body).toEqual({ active: false });
+  });
+
+  it('manages Kerberos realms, keytabs, and principal mappings', async () => {
+    const realm = {
+      id: 'krb_1',
+      tenantId: 'ten_1',
+      realm: 'CORP.EXAMPLE',
+      kdcs: ['kdc.corp.example'],
+      mappingRule: 'nameAtDomain',
+      mappingDomain: 'corp.example',
+      hasKeytab: true,
+      keytabEntries: [{ principal: 'nfs/host@CORP.EXAMPLE', keyVersion: 2, encryptionType: 18, encryptionTypeName: 'aes256-cts-hmac-sha1-96', supported: true }],
+      keytabUploadedUtc: '2026-12-03T00:00:00Z',
+      active: true,
+      createdUtc: '2026-12-01T00:00:00Z',
+      lastUpdateUtc: '2026-12-03T00:00:00Z',
+    };
+    const map = { id: 'kpm_1', tenantId: 'ten_1', realmId: 'krb_1', principal: 'alice', userId: 'usr_1', createdUtc: '2026-12-01T00:00:00Z', lastUpdateUtc: '2026-12-01T00:00:00Z' };
+    const f = fake((r) => {
+      if (r.method === 'DELETE') return new Response(null, { status: 204 });
+      const isPrincipals = r.url.pathname.includes('/principals');
+      const record = isPrincipals ? map : realm;
+      if (r.method === 'GET' && (r.url.pathname.endsWith('/kerberos-realms') || r.url.pathname.endsWith('/principals'))) return json(200, page([record], null, true));
+      if (r.url.pathname.endsWith('/enumerate')) return json(200, page([record], null, true));
+      return json(r.method === 'PUT' && (r.url.pathname.endsWith('/kerberos-realms') || r.url.pathname.endsWith('/principals')) ? 201 : 200, record);
+    });
+    const client = new WardenManagementClient(BASE, { apiKey: 'k', fetch: f.fetch });
+    const realms = client.tenant('ten_1').kerberosRealms;
+    expect(realms.path).toBe('/v1.0/tenants/ten_1/kerberos-realms');
+    await realms.list();
+    await realms.enumerate({ maxResults: 10 });
+    const all: WardenKerberosRealm[] = [];
+    for await (const r of realms.all()) all.push(r);
+    expect(all).toHaveLength(1);
+    const created = await realms.create({ realm: 'CORP.EXAMPLE', kdcs: ['kdc.corp.example'], mappingRule: 'nameAtDomain', mappingDomain: 'corp.example' });
+    expect(created.keytabEntries[0].supported).toBe(true);
+    expect(created.keytabUploadedUtc).toBeInstanceOf(Date);
+    await realms.read('krb_1');
+    await realms.update('krb_1', { active: false });
+    const keytab = new Uint8Array([0x05, 0x02, 0xff, 0x00]);
+    const uploaded = await realms.uploadKeytab('krb_1', keytab);
+    expect(uploaded.hasKeytab).toBe(true);
+    await realms.uploadKeytab('krb_1', keytab.buffer);
+    await realms.uploadKeytab('krb_1', Buffer.from(keytab));
+    await realms.uploadKeytabBase64('krb_1', 'BQL/AA==');
+    await realms.removeKeytab('krb_1');
+    const principals = realms.principals('krb_1');
+    expect(principals.path).toBe('/v1.0/tenants/ten_1/kerberos-realms/krb_1/principals');
+    expect(() => realms.principals('')).toThrow(TypeError);
+    const mapped = await principals.list();
+    expect(mapped.objects[0].principal).toBe('alice');
+    await principals.enumerate();
+    for await (const m of principals.all()) expect(m.userId).toBe('usr_1');
+    const createdMap = await principals.create({ principal: 'alice', userId: 'usr_1' });
+    expect(createdMap.createdUtc).toBeInstanceOf(Date);
+    await principals.read('kpm_1');
+    await principals.delete('kpm_1');
+    await realms.delete('krb_1');
+    const base = '/v1.0/tenants/ten_1/kerberos-realms';
+    expect(routes(f)).toEqual([
+      `GET ${base}`,
+      `POST ${base}/enumerate`,
+      `POST ${base}/enumerate`,
+      `PUT ${base}`,
+      `GET ${base}/krb_1`,
+      `PUT ${base}/krb_1`,
+      `PUT ${base}/krb_1/keytab`,
+      `PUT ${base}/krb_1/keytab`,
+      `PUT ${base}/krb_1/keytab`,
+      `PUT ${base}/krb_1/keytab`,
+      `DELETE ${base}/krb_1/keytab`,
+      `GET ${base}/krb_1/principals`,
+      `POST ${base}/krb_1/principals/enumerate`,
+      `POST ${base}/krb_1/principals/enumerate`,
+      `PUT ${base}/krb_1/principals`,
+      `GET ${base}/krb_1/principals/kpm_1`,
+      `DELETE ${base}/krb_1/principals/kpm_1`,
+      `DELETE ${base}/krb_1`,
+    ]);
+    expect(f.requests[3].body).toEqual({ realm: 'CORP.EXAMPLE', kdcs: ['kdc.corp.example'], mappingRule: 'nameAtDomain', mappingDomain: 'corp.example' });
+    expect(f.requests[5].body).toEqual({ active: false });
+    for (const i of [6, 7, 8, 9]) expect(f.requests[i].body).toEqual({ keytabBase64: 'BQL/AA==' });
+    expect(f.requests[14].body).toEqual({ principal: 'alice', userId: 'usr_1' });
+  });
+
+  it('carries POSIX ids on users and credentials', async () => {
+    const f = fake((r) => {
+      if (r.url.pathname.includes('/users')) return json(201, { id: 'usr_1', tenantId: 'ten_1', email: 'a@b.c', isAdmin: false, isTenantAdmin: false, posixUid: 100000, posixGid: 100000, isProtected: false, active: true, createdUtc: '2026-12-01T00:00:00Z', lastUpdateUtc: '2026-12-01T00:00:00Z' });
+      return json(201, { credential: { id: 'cre_1', tenantId: 'ten_1', userId: 'usr_1', accessKey: 'ak', authMode: 'hybrid', posixUid: 100001, posixGid: 100000, isProtected: false, active: true, createdUtc: '2026-12-01T00:00:00Z', lastUpdateUtc: '2026-12-01T00:00:00Z' }, secretKey: 'sk' });
+    });
+    const scope = new WardenManagementClient(BASE, { apiKey: 'k', fetch: f.fetch }).tenant('ten_1');
+    const user = await scope.users.create({ email: 'a@b.c', posixUid: 5000, posixGid: 5000 });
+    expect([user.posixUid, user.posixGid]).toEqual([100000, 100000]);
+    const secret = await scope.credentials.create({ userId: 'usr_1', posixUid: 5001 });
+    expect([secret.credential.posixUid, secret.credential.posixGid]).toEqual([100001, 100000]);
+    await scope.credentials.update('cre_1', { posixGid: 6000 });
+    expect(f.requests[0].body).toEqual({ email: 'a@b.c', posixUid: 5000, posixGid: 5000 });
+    expect(f.requests[1].body).toEqual({ userId: 'usr_1', posixUid: 5001 });
+    expect(f.requests[2].body).toEqual({ posixGid: 6000 });
+  });
+
+  it('reads and updates the files and dataPlane.nfs settings', async () => {
+    const f = fake((r) =>
+      r.method === 'GET'
+        ? json(200, {
+            files: { allowedNfsMethods: ['kerberos'], enforceModeBits: true, posixIdFirst: 200000, posixIdLast: 300000 },
+            dataPlane: { nfs: { enabled: true, serverHostnames: ['nfs.example'], port: 3049, rpcBindPort: 0, nsmPort: 662, enableNsmUdp: true, enableV3: false, snapshotDirectory: false, pemCertificateFile: '/etc/cert.pem', proxyProtocol: { enabled: true, trustedProxies: ['10.0.0.1'] } } },
+          })
+        : json(200, { settings: {}, appliedLive: ['Files.EnforceModeBits'], restartRequired: ['DataPlane.Nfs.Port'], warnings: [], persisted: true }),
+    );
+    const client = new WardenManagementClient(BASE, { apiKey: 'k', fetch: f.fetch });
+    expect(await client.getFilesSettings()).toEqual({ allowedNfsMethods: ['kerberos'], allowedSmbMethods: ['accessKey', 'password', 'kerberos'], enforceModeBits: true, posixIdFirst: 200000, posixIdLast: 300000 });
+    const nfs = await client.getNfsSettings();
+    expect(nfs.enabled).toBe(true);
+    expect(nfs.port).toBe(3049);
+    expect(nfs.rpcBindPort).toBe(0);
+    expect([nfs.nsmPort, nfs.enableNsmUdp]).toEqual([662, true]);
+    expect(nfs.enableV3).toBe(false);
+    expect(nfs.snapshotDirectory).toBe(false);
+    expect(nfs.enableV42).toBe(true);
+    expect(nfs.mountPort).toBe(20048);
+    expect(nfs.pemCertificateFile).toBe('/etc/cert.pem');
+    expect(nfs.clientCaPemFile).toBeNull();
+    expect(nfs.proxyProtocol).toEqual({ enabled: true, trustedProxies: ['10.0.0.1'], headerTimeoutMs: 5000 });
+    expect(toFilesSettings({})).toEqual({ allowedNfsMethods: ['tls', 'kerberos'], allowedSmbMethods: ['accessKey', 'password', 'kerberos'], enforceModeBits: false, posixIdFirst: 100000, posixIdLast: 2147483646 });
+    const defaults = toNfsSettings({});
+    expect([defaults.enabled, defaults.hostname, defaults.port, defaults.lockManagerPort, defaults.nsmPort, defaults.enableNsmUdp, defaults.maxConnections, defaults.maxIoBytes, defaults.attributeCacheMs, defaults.nodeTimeoutMs, defaults.nodeConnections, defaults.lockClientTimeoutSeconds, defaults.snapshotDirectory]).toEqual([
+      false, '*', 2049, 32803, 0, false, 1024, 1048576, 1000, 30000, 64, 600, true,
+    ]);
+    await client.updateFilesSettings({ enforceModeBits: true });
+    const result = await client.updateNfsSettings({ port: 3049, serverHostnames: ['nfs.example'], proxyProtocol: { enabled: false } });
+    expect(result.restartRequired).toEqual(['DataPlane.Nfs.Port']);
+    expect(f.requests[2].body).toEqual({ files: { enforceModeBits: true } });
+    expect(f.requests[3].body).toEqual({ dataPlane: { nfs: { port: 3049, serverHostnames: ['nfs.example'], proxyProtocol: { enabled: false } } } });
+  });
+
+  it('types the new audit event, protocol, and auth scheme values', async () => {
+    const events: WardenAuditEventType[] = ['fileProtocolsUpdated', 'fileHoldsReleased', 'clientCertificateRegistered', 'kerberosKeytabUploaded', 'posixIdsChanged'];
+    const f = fake(() => json(200, page([{ id: 'aud_1', eventType: 'kerberosPrincipalMapped', protocol: 'nfs', authScheme: 'clientCertificate', principalType: 'credential', createdUtc: '2026-12-01T00:00:00Z' }], null, true)));
+    const client = new WardenManagementClient(BASE, { apiKey: 'k', fetch: f.fetch });
+    const records = await client.tenant('ten_1').audit.enumerate({ eventTypes: events, protocol: 'nfs' });
+    expect(records.objects[0].protocol).toBe('nfs');
+    expect(records.objects[0].authScheme).toBe('clientCertificate');
+    expect(f.requests[0].body).toEqual({ eventTypes: events, protocol: 'nfs' });
+    const smb: WardenAuditEventType[] = ['smbPasswordSet', 'smbPasswordRemoved', 'containerFileAccessUpdated'];
+    await client.tenant('ten_1').audit.enumerate({ eventTypes: smb, protocol: 'smb' });
+    expect(f.requests[1].body).toEqual({ eventTypes: smb, protocol: 'smb' });
   });
 });

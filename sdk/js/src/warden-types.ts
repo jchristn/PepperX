@@ -7,6 +7,8 @@
  * but any other string is accepted so a newer server never breaks parsing.
  */
 
+import type { FileStateRange } from './file-holds.js';
+
 // ------------------------------------------------------------------------------------- enumerations
 
 /** Sort order of an enumeration. */
@@ -49,6 +51,8 @@ export type WardenResourceType =
   | 'settings'
   | 'objectVersion'
   | 'script'
+  | 'snapshot'
+  | 'snapshotContent'
   | (string & {});
 
 /** Operation types a permission names. */
@@ -61,7 +65,45 @@ export type WardenPublicationScope = 'none' | 'all' | 'tenants' | (string & {});
 export type WardenContainerState = 'provisioning' | 'active' | 'deleting' | (string & {});
 
 /** The protocol a request arrived on. */
-export type WardenProtocol = 'management' | 'rest' | 's3' | 'webSocket' | 'mcpHttp' | 'mcpTcp' | 'resp' | (string & {});
+export type WardenProtocol = 'management' | 'rest' | 's3' | 'webSocket' | 'mcpHttp' | 'mcpTcp' | 'resp' | 'nfs' | 'smb' | (string & {});
+
+/** How a request authenticated, for example `accessKeySignature`, `clientCertificate` and `kerberos` on NFS, or `ntlmAccessKey` and `ntlmSmbPassword` on SMB. */
+export type WardenAuthScheme =
+  | 'bearerToken'
+  | 'xToken'
+  | 'passwordHeaders'
+  | 'accessKeySecret'
+  | 'accessKeySignature'
+  | 'adminApiKey'
+  | 'clientCertificate'
+  | 'kerberos'
+  | 'ntlmAccessKey'
+  | 'ntlmSmbPassword'
+  | (string & {});
+
+/** Whether a tenant accepts an NFS authentication method: not at all, as one choice, or as the only one. */
+export type WardenFileAuthMode = 'off' | 'allowed' | 'required' | (string & {});
+
+/** A Kerberos protection level for NFS: authentication only, with integrity, or with privacy (encryption). */
+export type WardenKerberosFlavor = 'krb5' | 'krb5i' | 'krb5p' | (string & {});
+
+/** An NFS authentication method a system can allow: mutual TLS with a client certificate, or Kerberos. */
+export type WardenNfsAuthMethod = 'tls' | 'kerberos' | (string & {});
+
+/**
+ * An SMB sign-in method a system can allow: a credential's access key and secret key, a user's ID and SMB password, or
+ * Kerberos (not available in this version of Warden).
+ */
+export type WardenSmbAuthMethod = 'accessKey' | 'password' | 'kerberos' | (string & {});
+
+/** A tenant's encryption policy for SMB 3, `preferred` unless the tenant changes it. SMB 2 sessions are signed and never encrypted. */
+export type WardenSmbEncryption = 'off' | 'preferred' | 'required' | (string & {});
+
+/**
+ * How a Kerberos principal without an explicit mapping finds its user: never (`explicit`), by the user whose email is
+ * the whole principal (`principalAsEmail`), or by the user whose email is `name@mappingDomain` (`nameAtDomain`).
+ */
+export type WardenPrincipalMappingRule = 'explicit' | 'principalAsEmail' | 'nameAtDomain' | (string & {});
 
 /** Kind of a reconciliation finding. */
 export type WardenReconcileFindingKind =
@@ -137,6 +179,22 @@ export type WardenAuditEventType =
   | 'containerPolicyChanged'
   | 'protectionPolicyPublished'
   | 'storageNodeStateChanged'
+  | 'fileProtocolsUpdated'
+  | 'fileHoldsReleased'
+  | 'clientCertificateRegistered'
+  | 'clientCertificateUpdated'
+  | 'clientCertificateRemoved'
+  | 'kerberosRealmCreated'
+  | 'kerberosRealmUpdated'
+  | 'kerberosRealmDeleted'
+  | 'kerberosKeytabUploaded'
+  | 'kerberosKeytabRemoved'
+  | 'kerberosPrincipalMapped'
+  | 'kerberosPrincipalUnmapped'
+  | 'posixIdsChanged'
+  | 'smbPasswordSet'
+  | 'smbPasswordRemoved'
+  | 'containerFileAccessUpdated'
   | (string & {});
 
 // ------------------------------------------------------------------------------------- paging
@@ -325,6 +383,12 @@ export interface WardenUser {
   isAdmin: boolean;
   /** Administers its tenant. */
   isTenantAdmin: boolean;
+  /** POSIX uid NFS clients see as the owner of what it creates; null until allocated. */
+  posixUid?: number | null;
+  /** POSIX gid; null until allocated. */
+  posixGid?: number | null;
+  /** When the user's SMB password was last set; null when it has none. The password is never returned. */
+  smbPasswordSetUtc?: Date | null;
   isProtected: boolean;
   active: boolean;
   createdUtc: Date;
@@ -339,6 +403,10 @@ export interface WardenUserRequest {
   password?: string;
   isAdmin?: boolean;
   isTenantAdmin?: boolean;
+  /** POSIX uid, 1000 to 2147483646 and not 65534, unique in the tenant; unset keeps it (allocated on create). */
+  posixUid?: number;
+  /** POSIX gid, 1000 to 2147483646 and not 65534; unset keeps it. */
+  posixGid?: number;
   active?: boolean;
 }
 
@@ -367,6 +435,10 @@ export interface WardenCredential {
   authMode: WardenAuthMode;
   lastUsedUtc?: Date | null;
   expiresUtc?: Date | null;
+  /** POSIX uid NFS clients see as the owner of what it creates; null until allocated. */
+  posixUid?: number | null;
+  /** POSIX gid; null until allocated. */
+  posixGid?: number | null;
   isProtected: boolean;
   active: boolean;
   createdUtc: Date;
@@ -379,6 +451,10 @@ export interface WardenCredentialRequest {
   name?: string;
   authMode?: WardenAuthMode;
   expiresUtc?: Date | string;
+  /** POSIX uid, 1000 to 2147483646 and not 65534, unique in the tenant; unset keeps it (allocated on create). */
+  posixUid?: number;
+  /** POSIX gid, 1000 to 2147483646 and not 65534; unset keeps it. */
+  posixGid?: number;
   active?: boolean;
 }
 
@@ -397,7 +473,7 @@ export interface WardenSession {
   userId?: string | null;
   credentialId?: string | null;
   principalType: WardenPrincipalType;
-  authScheme?: string | null;
+  authScheme?: WardenAuthScheme | null;
   sourceIp?: string | null;
   userAgent?: string | null;
   expiresUtc?: Date | null;
@@ -569,6 +645,16 @@ export interface WardenEffectivePermissions {
   permissions: WardenPermissionSummary[];
 }
 
+/** How NFS and SMB clients may use a container. It only takes away: tenant settings and roles still decide. */
+export interface WardenContainerFileAccess {
+  /** Offered over NFS. Default true. */
+  nfs: boolean;
+  /** Offered over SMB. Default true. */
+  smb: boolean;
+  /** Every NFS and SMB client may only read, administrators included. Default false. */
+  readOnly: boolean;
+}
+
 /** A container in Warden's frontend registry. */
 export interface WardenContainer {
   id: string;
@@ -578,6 +664,8 @@ export interface WardenContainer {
   createdBy?: string | null;
   state: WardenContainerState;
   respIndex?: number | null;
+  /** Absent from a Warden that does not know the setting. */
+  fileAccess?: WardenContainerFileAccess;
   active: boolean;
   createdUtc: Date;
   lastUpdateUtc: Date;
@@ -621,6 +709,342 @@ export interface WardenProtectionPolicyPublicationRequest {
   tenantIds?: string[];
 }
 
+// ------------------------------------------------------------------------------------- file protocols
+
+/** A tenant's NFS settings. */
+export interface WardenNfsTenantSettings {
+  /** Whether the tenant offers NFS. Default false. */
+  enabled: boolean;
+  /** Mutual TLS with a client certificate registered on a credential. */
+  tls: WardenFileAuthMode;
+  /** Kerberos (RPCSEC_GSS) with a principal of one of the tenant's realms. */
+  kerberos: WardenFileAuthMode;
+  /** The weakest Kerberos flavor accepted. */
+  kerberosMinimumFlavor: WardenKerberosFlavor;
+  /** Read-only: the flavors accepted, from the minimum up; empty when Kerberos is off. */
+  kerberosFlavors: WardenKerberosFlavor[];
+}
+
+/** A tenant's SMB settings. Guest and anonymous sessions are never accepted. */
+export interface WardenSmbTenantSettings {
+  /** Whether the tenant offers SMB. Default false. */
+  enabled: boolean;
+  /** Access key as the user name, secret key as the password. */
+  accessKey: boolean;
+  /** User ID as the user name, SMB password as the password. */
+  password: boolean;
+  /** A Kerberos ticket. A Warden whose `system.smbKerberosAvailable` is false refuses to turn it on. */
+  kerberos: boolean;
+  /** Default `preferred`. */
+  encryption: WardenSmbEncryption;
+}
+
+/** What the system allows for file protocols (read-only). */
+export interface WardenFileProtocolLimits {
+  /** Whether Warden's NFS listener is enabled (`dataPlane.nfs.enabled`). */
+  nfsListening: boolean;
+  /** The NFS methods a tenant may turn on (`files.allowedNfsMethods`). */
+  allowedNfsMethods: WardenNfsAuthMethod[];
+  /** The host names clients mount. */
+  nfsHostnames: string[];
+  nfsPort: number;
+  /** Whether Warden's SMB listener is enabled (`dataPlane.smb.enabled`). */
+  smbListening: boolean;
+  /** The SMB sign-in methods a tenant may turn on (`files.allowedSmbMethods`). */
+  allowedSmbMethods: WardenSmbAuthMethod[];
+  /** Whether this version of Warden can accept Kerberos over SMB. */
+  smbKerberosAvailable: boolean;
+  /** The host names SMB clients connect to. */
+  smbHostnames: string[];
+  smbPort: number;
+  /** The lowest SMB dialect accepted, for example `2.0.2`. */
+  smbMinDialect: string;
+}
+
+/** A tenant's file-protocol settings (`GET /v1.0/tenants/{tenantId}/file-protocols`). */
+export interface WardenTenantFileProtocols {
+  tenantId: string;
+  nfs: WardenNfsTenantSettings;
+  smb: WardenSmbTenantSettings;
+  /** What the system allows; read-only. */
+  system?: WardenFileProtocolLimits | null;
+  createdUtc: Date;
+  lastUpdateUtc: Date;
+}
+
+/** How a tenant's clients connect over NFS: the settings in force. */
+export interface WardenNfsConnect {
+  /** Whether the tenant offers NFS with a method the system allows. */
+  enabled: boolean;
+  /** Whether Warden's NFS listener is on. While it is off nobody can connect. */
+  listening: boolean;
+  tls: WardenFileAuthMode;
+  kerberos: WardenFileAuthMode;
+  /** The flavors a client may mount with, weakest first; empty when Kerberos is off. */
+  kerberosFlavors: WardenKerberosFlavor[];
+  /** Empty when none are configured: use Warden's own. */
+  hostnames: string[];
+  port: number;
+}
+
+/** How a tenant's clients connect over SMB: the settings in force. */
+export interface WardenSmbConnect {
+  /** Whether the tenant offers SMB with a method the system allows. */
+  enabled: boolean;
+  /** Whether Warden's SMB listener is on. While it is off nobody can connect. */
+  listening: boolean;
+  accessKey: boolean;
+  password: boolean;
+  kerberos: boolean;
+  encryption: WardenSmbEncryption;
+  /** Empty when none are configured: use Warden's own. */
+  hostnames: string[];
+  port: number;
+  /** The lowest SMB dialect accepted, for example `2.0.2`. */
+  minDialect: string;
+}
+
+/** What anyone of a tenant needs to connect (`GET /v1.0/tenants/{tenantId}/file-protocols/connect`). */
+export interface WardenFileProtocolsConnect {
+  tenantId: string;
+  nfs: WardenNfsConnect;
+  smb: WardenSmbConnect;
+}
+
+/** A change to a tenant's NFS settings: fields left unset keep their values. */
+export interface WardenNfsTenantSettingsRequest {
+  /** Turning NFS on needs `tls` or `kerberos` other than `off`; AUTH_SYS alone is never accepted. */
+  enabled?: boolean;
+  tls?: WardenFileAuthMode;
+  kerberos?: WardenFileAuthMode;
+  kerberosMinimumFlavor?: WardenKerberosFlavor;
+}
+
+/**
+ * A change to a tenant's SMB settings: fields left unset keep their values. Turning SMB on needs `accessKey` or
+ * `password`.
+ */
+export type WardenSmbTenantSettingsRequest = Partial<WardenSmbTenantSettings>;
+
+/** Body of `PUT /v1.0/tenants/{tenantId}/file-protocols`. */
+export interface WardenTenantFileProtocolsRequest {
+  nfs?: WardenNfsTenantSettingsRequest;
+  smb?: WardenSmbTenantSettingsRequest;
+}
+
+/** What an NFS or SMB client holds: a file it has open, or the byte ranges one lock owner of it has locked in one file. */
+export type WardenFileHoldKind = 'open' | 'lock' | (string & {});
+
+/** File protocol that an open file or a lock belongs to. */
+export type WardenFileStateProtocol = 'nfs' | 'smb' | (string & {});
+
+/** What an open does with a file, or does not let others do with it. */
+export type WardenFileShareMode = 'none' | 'read' | 'write' | 'both' | (string & {});
+
+/**
+ * What became of an open file or lock an administrator released: gone, still to be done by the server that serves the
+ * client (which has the order), or still held.
+ */
+export type WardenFileHoldReleaseOutcome = 'released' | 'pending' | 'failed' | (string & {});
+
+/**
+ * An open file, or the locks of one lock owner in one file, that an NFS or SMB client holds in a tenant's container.
+ * Warden leaves out a field that is null.
+ */
+export interface WardenFileHold {
+  /** Identifier, to release it with. It stays the same while the client holds the file. */
+  id: string;
+  kind: WardenFileHoldKind;
+  protocol: WardenFileStateProtocol;
+  /** `nfs3`, `nfs4.0`, `nfs4.1`, `smb`, or the name a client of the state routes gave. */
+  clientProtocol: string;
+  /**
+   * The client, to release everything it holds with. SMB clients before SMB 2.1 send none and share the ID of 32
+   * zeros, which cannot be released by client.
+   */
+  clientId: string;
+  /** Host name, address, or account, as far as the server knows it. */
+  clientName?: string | null;
+  /** Container, by its name in the tenant. */
+  container?: string | null;
+  /** The file's object ID; null for a file in a snapshot. */
+  objectId?: number | null;
+  /** The file's current path. */
+  path?: string | null;
+  /** The lock owner, or the user who opened the file. */
+  owner?: string | null;
+  /** What an open may do; `none` for a lock. */
+  access: WardenFileShareMode;
+  /** What an open keeps others from doing; `none` for a lock. */
+  deny: WardenFileShareMode;
+  /** The locked ranges; empty for an open. */
+  ranges: FileStateRange[];
+  /** The server that serves the client: a node, or a Warden. */
+  instanceId: string;
+  /** The node that recorded it. */
+  nodeId: string;
+  /** Whether that server still reports. */
+  instanceLive: boolean;
+  /** When the client took it. */
+  sinceUtc: Date;
+  /** How long ago that was, in seconds. */
+  ageSeconds: number;
+  /** When the client last renewed, where the protocol does that. */
+  lastSeenUtc?: Date | null;
+  /** When it goes away unless the client renews. */
+  expiresUtc?: Date | null;
+  /** The client lost its connection and may still come back for the file. */
+  detached: boolean;
+}
+
+/** Filters and paging for `GET .../file-protocols/holds`, which lists the oldest first. */
+export interface WardenFileHoldListQuery {
+  maxResults?: number;
+  skip?: number;
+  continuationToken?: string;
+  /** Only opens, or only locks. */
+  kind?: WardenFileHoldKind;
+  /** Only this protocol. */
+  protocol?: WardenFileStateProtocol;
+  /** Only what this client holds. */
+  clientId?: string;
+  /** Only what this node recorded. */
+  nodeId?: string;
+  /** Only files in this container of the tenant. */
+  container?: string;
+}
+
+/** Filters and paging for `POST .../file-protocols/holds/enumerate`, which lists the oldest first. */
+export interface WardenFileHoldQuery extends Omit<WardenFileHoldListQuery, 'container'> {
+  /** Only files in these containers of the tenant. */
+  containers?: string[];
+}
+
+/**
+ * Release one open file or lock (`id`), or everything a client holds in the tenant's containers (`clientId`). Exactly
+ * one of the two. Meant for a client that is known to be gone: nothing checks that it is. A client that is still there
+ * loses its lock or open file without being asked.
+ */
+export interface WardenFileHoldReleaseRequest {
+  /** The `id` of the open or lock to release. */
+  id?: string;
+  /** The `clientId` of the client whose opens and locks to release. The ID of 32 zeros is refused (400). */
+  clientId?: string;
+  /** Only in these containers of the tenant; left out, in all of the tenant's. An empty list is sent as it is. */
+  containers?: string[];
+  /** Why, for the log; up to 256 characters. */
+  reason?: string;
+}
+
+/** What became of one open file or lock. */
+export interface WardenFileHoldReleaseItem {
+  /** The open or lock, as it was before the release. */
+  hold: WardenFileHold;
+  outcome: WardenFileHoldReleaseOutcome;
+  /** Why it is pending or failed. */
+  message?: string | null;
+}
+
+/** The answer to a release: how many opens and locks were released, are pending, or failed, and each of them. */
+export interface WardenFileHoldReleaseResult {
+  released: number;
+  pending: number;
+  failed: number;
+  items: WardenFileHoldReleaseItem[];
+}
+
+/** A TLS client certificate registered on a credential, for NFS over RPC-with-TLS. */
+export interface WardenClientCertificate {
+  id: string;
+  tenantId: string;
+  credentialId: string;
+  userId: string;
+  name: string;
+  /** SHA-256 of the certificate, 64 lowercase hex characters. */
+  thumbprint: string;
+  subject: string;
+  issuer: string;
+  serialNumber: string;
+  notBeforeUtc: Date;
+  notAfterUtc: Date;
+  certificatePem: string;
+  active: boolean;
+  lastUsedUtc?: Date | null;
+  createdUtc: Date;
+  lastUpdateUtc: Date;
+}
+
+/**
+ * Register or update a client certificate. On create `certificatePem` is required (a certificate only, never a private
+ * key); on update only `name` and `active` may change.
+ */
+export interface WardenClientCertificateRequest {
+  /** 1 to 256 characters; defaults to the subject's common name. */
+  name?: string;
+  certificatePem?: string;
+  active?: boolean;
+}
+
+/** One key of a realm's service keytab (the key itself is never returned). */
+export interface WardenKerberosKeytabEntry {
+  /** For example `nfs/host.example@CORP.EXAMPLE`. */
+  principal: string;
+  keyVersion: number;
+  encryptionType: number;
+  encryptionTypeName: string;
+  /** Whether Warden can use this encryption type. */
+  supported: boolean;
+}
+
+/** A Kerberos realm registered by a tenant. */
+export interface WardenKerberosRealm {
+  id: string;
+  tenantId: string;
+  /** Upper case, for example `CORP.EXAMPLE`. */
+  realm: string;
+  kdcs: string[];
+  mappingRule: WardenPrincipalMappingRule;
+  /** The domain for `nameAtDomain`. */
+  mappingDomain?: string | null;
+  hasKeytab: boolean;
+  keytabEntries: WardenKerberosKeytabEntry[];
+  keytabUploadedUtc?: Date | null;
+  active: boolean;
+  createdUtc: Date;
+  lastUpdateUtc: Date;
+}
+
+/** Create or update a Kerberos realm; fields left unset keep their values. */
+export interface WardenKerberosRealmRequest {
+  /** Required on create; cannot change. */
+  realm?: string;
+  /** Up to 16 KDCs. */
+  kdcs?: string[];
+  mappingRule?: WardenPrincipalMappingRule;
+  /** Needed for `nameAtDomain`. */
+  mappingDomain?: string;
+  active?: boolean;
+}
+
+/** A Kerberos principal mapped to a user of the tenant. */
+export interface WardenKerberosPrincipalMap {
+  id: string;
+  tenantId: string;
+  realmId: string;
+  /** The principal without its realm, for example `alice` or `host/client.example`. */
+  principal: string;
+  userId: string;
+  createdUtc: Date;
+  lastUpdateUtc: Date;
+}
+
+/** Map a Kerberos principal to a user. */
+export interface WardenKerberosPrincipalMapRequest {
+  /** The principal without its realm. */
+  principal: string;
+  userId: string;
+}
+
 /** A difference between Warden's registry and the node, found by reconciliation. */
 export interface WardenReconcileFinding {
   kind: WardenReconcileFindingKind;
@@ -641,7 +1065,7 @@ export interface WardenAuditRecord {
   correlationId?: string | null;
   traceId?: string | null;
   protocol?: WardenProtocol | null;
-  authScheme?: string | null;
+  authScheme?: WardenAuthScheme | null;
   principalType?: WardenPrincipalType | null;
   principalId?: string | null;
   sessionId?: string | null;
@@ -828,6 +1252,120 @@ export interface WardenS3ProtocolSettings {
 
 /** A change to the S3 data plane's settings: only the fields set are sent. */
 export type WardenS3ProtocolSettingsUpdate = Partial<WardenS3ProtocolSettings>;
+
+/** File-protocol settings (`files` in `GET /v1.0/settings`). The section applies live. */
+export interface WardenFilesSettings {
+  /** The NFS methods tenants may turn on. Default `["tls", "kerberos"]`. */
+  allowedNfsMethods: WardenNfsAuthMethod[];
+  /** The SMB sign-in methods tenants may turn on. Default `["accessKey", "password"]`. */
+  allowedSmbMethods: WardenSmbAuthMethod[];
+  /** Enforce POSIX mode bits on NFS. Default false. */
+  enforceModeBits: boolean;
+  /** First POSIX id allocated to users and credentials, 1000 to 2147483646. Default 100000. */
+  posixIdFirst: number;
+  /** Last POSIX id allocated. Default 2147483646. */
+  posixIdLast: number;
+}
+
+/** A change to the file-protocol settings: only the fields set are sent. */
+export type WardenFilesSettingsUpdate = Partial<WardenFilesSettings>;
+
+/** PROXY protocol on a listener. */
+export interface WardenProxyProtocolSettings {
+  enabled: boolean;
+  /** The load balancer addresses allowed to send a PROXY header. */
+  trustedProxies: string[];
+  /** How long to wait for the PROXY header, in milliseconds. Default 5000. */
+  headerTimeoutMs: number;
+}
+
+/**
+ * The NFS listener's settings (`dataPlane.nfs` in `GET /v1.0/settings`). Changes need a restart, except
+ * `serverHostnames`, which applies live.
+ */
+export interface WardenNfsSettings {
+  /** Default false. */
+  enabled: boolean;
+  /** Address to bind. Default `*`. */
+  hostname: string;
+  /** The host names clients mount (live). */
+  serverHostnames: string[];
+  /** Default 2049. */
+  port: number;
+  /** Default 20048. */
+  mountPort: number;
+  /** Default 32803. */
+  lockManagerPort: number;
+  /** Default 111; 0 turns it off. */
+  rpcBindPort: number;
+  /** The status monitor (NSM) port, where an NFSv3 client that restarted says so. Default 0, which picks a free port. */
+  nsmPort: number;
+  /** Whether that is heard over UDP too. Default false: such a message can be forged, and releases the client's locks. */
+  enableNsmUdp: boolean;
+  enableV3: boolean;
+  enableV40: boolean;
+  enableV41: boolean;
+  enableV42: boolean;
+  pemCertificateFile: string | null;
+  pemPrivateKeyFile: string | null;
+  clientCaPemFile: string | null;
+  /** Default false. */
+  requireTls: boolean;
+  /** Default 1024. */
+  maxConnections: number;
+  /** Default 1048576. */
+  maxIoBytes: number;
+  /** 0 to 10000 milliseconds. Default 1000. */
+  attributeCacheMs: number;
+  /** Default 30000. */
+  nodeTimeoutMs: number;
+  /** Default 64. */
+  nodeConnections: number;
+  /** Silence after which an NFSv3 client that holds locks is checked: 0 (never) or 30 to 86400 seconds. Default 600. */
+  lockClientTimeoutSeconds: number;
+  /** A hidden `.snapshot` in every folder, for callers with `SnapshotContent:Read`. Default true. */
+  snapshotDirectory: boolean;
+  proxyProtocol: WardenProxyProtocolSettings;
+}
+
+/** A change to the NFS listener's settings: only the fields set are sent. */
+export type WardenNfsSettingsUpdate = Partial<Omit<WardenNfsSettings, 'proxyProtocol'>> & {
+  proxyProtocol?: Partial<WardenProxyProtocolSettings>;
+};
+
+/**
+ * The SMB listener's settings (`dataPlane.smb` in `GET /v1.0/settings`). Changes need a restart, except
+ * `serverHostnames`, which applies live.
+ */
+export interface WardenSmbSettings {
+  /** Default false. */
+  enabled: boolean;
+  /** Address to bind. Default `*`. */
+  hostname: string;
+  /** The host names clients connect to (live). */
+  serverHostnames: string[];
+  /** Default 445, the only port Windows connects to. */
+  port: number;
+  /** `2.0.2` (default), `2.1`, `3.0`, `3.0.2`, or `3.1.1`. */
+  minDialect: string;
+  /** Default `3.1.1`. */
+  maxDialect: string;
+  /** Default 1024. */
+  maxConnections: number;
+  /** Default 30000. */
+  nodeTimeoutMs: number;
+  /** Default 64. */
+  nodeConnections: number;
+  /** Snapshots as previous versions, for callers with `SnapshotContent:Read`. Default true. */
+  previousVersions: boolean;
+  /** PROXY headers of a load balancer, for the client's address. */
+  proxyProtocol: WardenProxyProtocolSettings;
+}
+
+/** A change to the SMB listener's settings: only the fields set are sent. */
+export type WardenSmbSettingsUpdate = Partial<Omit<WardenSmbSettings, 'proxyProtocol'>> & {
+  proxyProtocol?: Partial<WardenProxyProtocolSettings>;
+};
 
 /** One refused field of a `400 InvalidSettings` answer (`details[]`). */
 export interface WardenFieldError {

@@ -44,6 +44,7 @@ import {
 import { PepperXAuthenticator, type PepperXAuthOptions } from './auth.js';
 import { PepperXDataTypeClient } from './datatypes.js';
 import { PepperXError, createPepperXError } from './errors.js';
+import type { FileRequest, FileResponse } from './files.js';
 import { keyToBytes, keyToWire, readKey, type ObjectKey } from './keys.js';
 import {
   pageVersions,
@@ -62,6 +63,7 @@ import {
   toVersioningState,
   versionQueryToWire,
   toExpiryResult,
+  toFileAttributes,
   attributesToWire,
   memoryUpdateToWire,
   toMemoryStatistics,
@@ -76,8 +78,10 @@ import {
   toWireQuery,
   toWireTime,
   toWriteResult,
+  updateMetadataToWire,
 } from './mappers.js';
-import { PepperXStorageClient, type StorageRequest } from './storage.js';
+import { PepperXFileHoldClient } from './file-holds.js';
+import type { StorageRequest } from './storage.js';
 import type {
   Backup,
   BackupCreateRequest,
@@ -113,6 +117,7 @@ import type {
   Statistics,
   TopKeysResponse,
   UpdateExpiryOptions,
+  UpdateMetadataOptions,
   VersionListQuery,
   VersioningState,
   WriteObjectOptions,
@@ -208,7 +213,7 @@ function isEnvelopeLike(value: unknown): value is ValueEnvelope {
 /**
  * Typed client for the PepperX WebSocket surface. Call {@link connect} before issuing operations.
  */
-export class PepperXWebsocketClient extends PepperXStorageClient {
+export class PepperXWebsocketClient extends PepperXFileHoldClient {
   /** WebSocket URL of the target node. */
   readonly url: string;
 
@@ -408,6 +413,8 @@ export class PepperXWebsocketClient extends PepperXStorageClient {
       version: data.Version ?? 0,
       memberCount: data.MemberCount ?? 0,
       versionId: data.VersionId ?? null,
+      etag: data.Etag ? (String(data.Etag).startsWith('"') ? String(data.Etag) : `"${data.Etag}"`) : null,
+      fileAttributes: toFileAttributes(data.FileAttributes),
       notModified: false,
       ...toAttributeFields(data),
     };
@@ -426,6 +433,23 @@ export class PepperXWebsocketClient extends PepperXStorageClient {
     const response = await this.send('ObjectReadMetadata', { container, key, versionId: options.versionId });
     if (this.isMissing(response, options.versionId)) return null;
     return toObjectMetadata(this.require(response));
+  }
+
+  /**
+   * Update an object's metadata, preserving its payload (`ObjectUpdateMetadata`). Omitted fields are left unchanged.
+   * With `versionId`, that version: a noncurrent version takes `labels` and `tags` only, and `fileAttributes` are
+   * refused with a version ID.
+   * @throws {NoSuchVersionError} When the key has no version with `versionId`.
+   * @throws {PepperXError} When the object does not exist (404) or the change is not allowed.
+   */
+  async updateObjectMetadata(
+    container: string,
+    key: ObjectKey,
+    options: UpdateMetadataOptions = {},
+  ): Promise<ObjectWriteResult> {
+    const body = updateMetadataToWire(options);
+    const response = await this.send('ObjectUpdateMetadata', { container, key, versionId: options.versionId, body });
+    return toWriteResult(this.require(response));
   }
 
   /**
@@ -870,7 +894,14 @@ export class PepperXWebsocketClient extends PepperXStorageClient {
 
   private send(
     operation: string,
-    options: { container?: string; snapshot?: string; key?: ObjectKey; versionId?: string | null; body?: unknown } = {},
+    options: {
+      container?: string;
+      snapshot?: string;
+      key?: ObjectKey;
+      versionId?: string | null;
+      body?: unknown;
+      dataBase64?: string;
+    } = {},
   ): Promise<ResponseEnvelope> {
     if (!this.socket) throw new Error('The client is not connected; call connect() first.');
 
@@ -882,6 +913,7 @@ export class PepperXWebsocketClient extends PepperXStorageClient {
     if (options.key !== undefined) Object.assign(envelope, keyToWire(options.key));
     if (options.versionId != null) envelope.VersionId = options.versionId;
     if (options.body !== undefined) envelope.Body = options.body;
+    if (options.dataBase64 !== undefined) envelope.DataBase64 = options.dataBase64;
 
     return new Promise<ResponseEnvelope>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -899,6 +931,21 @@ export class PepperXWebsocketClient extends PepperXStorageClient {
     const response = await this.send(operation, { container, key, body: request.websocketBody ?? request.body });
     if (nullWhenMissing && response.StatusCode === 404) return null;
     return this.require(response);
+  }
+
+  protected async sendFile(request: FileRequest, nullWhenMissing = false): Promise<FileResponse | null> {
+    const response = await this.send(request.operation, {
+      container: request.container,
+      body: request.websocketBody,
+      dataBase64: request.data !== undefined ? bytesToBase64(request.data) : undefined,
+    });
+    if (nullWhenMissing && response.StatusCode === 404) return null;
+    this.throwIfError(response);
+    return {
+      status: response.StatusCode ?? 200,
+      result: response.Result ?? {},
+      data: response.DataBase64 != null ? base64ToBytes(response.DataBase64) : null,
+    };
   }
 
   private onMessage(raw: string): void {

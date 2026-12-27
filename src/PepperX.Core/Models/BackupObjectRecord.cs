@@ -159,12 +159,32 @@ namespace PepperX.Core.Models
         /// <summary>
         /// UTC creation time of the object.
         /// </summary>
-        public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+        public DateTime CreatedUtc
+        {
+            get
+            {
+                return _CreatedUtc;
+            }
+            set
+            {
+                _CreatedUtc = ObjectExpiry.ToUtc(value);
+            }
+        }
 
         /// <summary>
         /// Absolute UTC expiry, or null.
         /// </summary>
-        public DateTime? ExpiresUtc { get; set; } = null;
+        public DateTime? ExpiresUtc
+        {
+            get
+            {
+                return _ExpiresUtc;
+            }
+            set
+            {
+                _ExpiresUtc = value.HasValue ? ObjectExpiry.ToUtc(value.Value) : null;
+            }
+        }
 
         /// <summary>
         /// The key's change counter when the backup was taken.
@@ -211,7 +231,17 @@ namespace PepperX.Core.Models
         /// <summary>
         /// Object versioning (V5): UTC time a noncurrent version became noncurrent, or null.
         /// </summary>
-        public DateTime? NoncurrentSinceUtc { get; set; } = null;
+        public DateTime? NoncurrentSinceUtc
+        {
+            get
+            {
+                return _NoncurrentSinceUtc;
+            }
+            set
+            {
+                _NoncurrentSinceUtc = value.HasValue ? ObjectExpiry.ToUtc(value.Value) : null;
+            }
+        }
 
         /// <summary>
         /// The object's user metadata, content headers, checksum, and part layout (S06) when the backup was taken, or
@@ -221,12 +251,91 @@ namespace PepperX.Core.Models
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public ObjectAttributes? Attributes { get; set; } = null;
 
+        /// <summary>
+        /// The object's ID (archive/FILE_PROTOCOLS_PLAN.md, "Identity"), or 0 (not written) in a record taken before 0.7.0.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public long ObjectId { get; set; } = 0;
+
+        /// <summary>
+        /// How the version's content is stored, or null (not written) for one whole extent, the form of every record taken
+        /// before 0.7.0. A version with another form has no file of its own: its bytes are read through its row.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ContentFormEnum? ContentForm { get; set; } = null;
+
+        /// <summary>
+        /// The object's file attributes when the record was taken (archive/FILE_PROTOCOLS_PLAN.md FP1.9), or null (not written) for
+        /// the defaults and in a record taken before 0.7.0. A restore or clone gives the object these attributes.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public PosixAttributes? Posix { get; set; } = null;
+
+        /// <summary>
+        /// The bytes of an inline version (<see cref="ContentForm"/> Inline), in an export of format version 2 or later, or
+        /// null (not written) otherwise. A restore into a database that has no row for the version reads them from here.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public byte[]? InlineContent { get; set; } = null;
+
+        /// <summary>
+        /// The piece list of a piece-list version (<see cref="ContentForm"/> Pieces), in an export of format version 2 or
+        /// later, or null (not written) otherwise. The backup references every data extent named here, and a restore into a
+        /// database that has no row for the version reads the bytes through this list.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<BackupPieceRecord>? Pieces { get; set; } = null;
+
+        /// <summary>
+        /// The freeform metadata object as UTF-8 JSON of an inline or piece-list version, which has no file whose header could
+        /// hold it (archive/FILE_PROTOCOLS_PLAN.md FP4.9), or null (not written) otherwise.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public byte[]? MetadataObjectJson { get; set; } = null;
+
+        /// <summary>
+        /// The object's other names in its container (hard links, archive/FILE_PROTOCOLS_PLAN.md FP4.6), as full keys, in an export of
+        /// format version 3 or later, or null (not written) for an object with one name. A restore of the record gives the
+        /// restored object these names too, so a hard-linked file comes back as one object with every name.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<string>? Links { get; set; } = null;
+
+        /// <summary>
+        /// The pieces of a piece-list string a Memory-mode snapshot holds, each over the immutable in-memory payload it reads
+        /// (archive/FILE_PROTOCOLS_PLAN.md FP4.5): the snapshot shares the bytes, as it shares a whole string's payload. Never
+        /// serialized; null otherwise.
+        /// </summary>
+        [JsonIgnore]
+        internal IReadOnlyList<ContentPiece>? HeldPieces { get; set; } = null;
+
+        /// <summary>
+        /// True when the record carries what a restore needs without the version's row: always for a whole-extent or
+        /// structured record, and for an inline or piece-list record only with its content in the export.
+        /// </summary>
+        [JsonIgnore]
+        public bool IsSelfContained
+        {
+            get
+            {
+                if (!ContentForm.HasValue || ContentForm.Value == ContentFormEnum.Extent) return true;
+                if (ContentForm.Value == ContentFormEnum.Inline) return InlineContent != null;
+                if (ContentForm.Value == ContentFormEnum.Pieces) return Pieces != null || HeldPieces != null;
+                return true;
+            }
+        }
+
         #endregion
 
         #region Private-Members
 
         private string _Key = String.Empty;
         private string? _KeyBase64 = null;
+
+        // JSON is read with local times. They are kept as UTC, or writing them again would move them by the offset of the zone.
+        private DateTime _CreatedUtc = DateTime.UtcNow;
+        private DateTime? _ExpiresUtc = null;
+        private DateTime? _NoncurrentSinceUtc = null;
         private List<string> _Labels = new List<string>();
         private Dictionary<string, string> _Tags = new Dictionary<string, string>();
 
@@ -281,13 +390,38 @@ namespace PepperX.Core.Models
                 State = extent.State == ExtentStateEnum.Noncurrent || extent.State == ExtentStateEnum.DeleteMarker ? extent.State : ExtentStateEnum.Active,
                 IsDeleteMarker = extent.IsDeleteMarker,
                 NoncurrentSinceUtc = extent.NoncurrentSinceUtc,
-                Attributes = ObjectAttributes.CloneOrNull(extent.Attributes)
+                Attributes = ObjectAttributes.CloneOrNull(extent.Attributes),
+                ObjectId = extent.ObjectId,
+                ContentForm = extent.ContentForm == ContentFormEnum.Extent ? null : extent.ContentForm,
+                Posix = extent.Posix?.Clone(),
+                MetadataObjectJson = extent.MetadataObjectJson
             };
         }
 
         #endregion
 
         #region Public-Methods
+
+        /// <summary>
+        /// The records of an object with several names (hard links), one for each name, each knowing the others.
+        /// </summary>
+        /// <param name="record">The object's record.</param>
+        /// <param name="names">Every name of the object.</param>
+        /// <returns>One record per name; the record itself, unchanged, when there are fewer than two names.</returns>
+        internal static List<BackupObjectRecord> ForNames(BackupObjectRecord record, IReadOnlyCollection<string> names)
+        {
+            if (names.Count < 2) return new List<BackupObjectRecord> { record };
+            List<BackupObjectRecord> records = new List<BackupObjectRecord>(names.Count);
+            foreach (string name in names)
+            {
+                BackupObjectRecord one = (BackupObjectRecord)record.MemberwiseClone();
+                one.Key = name;
+                one.Links = new List<string>(names);
+                one.Links.Remove(name);
+                records.Add(one);
+            }
+            return records;
+        }
 
         /// <summary>
         /// Apply <see cref="KeyBase64"/> in preference to <see cref="Key"/> once a record is read.

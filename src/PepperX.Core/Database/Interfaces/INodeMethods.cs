@@ -40,5 +40,28 @@ namespace PepperX.Core.Database.Interfaces
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
         Task DeleteAsync(string nodeId, CancellationToken token = default);
+
+        /// <summary>
+        /// Whether a cluster feature was turned on (archive/FILE_PROTOCOLS_PLAN.md FP1.7). Added in 0.7.0 with a default that says yes
+        /// (a single-process deployment has no older peers).
+        /// </summary>
+        /// <param name="name">Feature name.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when on.</returns>
+        Task<bool> IsFeatureEnabledAsync(string name, CancellationToken token = default)
+        {
+            return Task.FromResult(true);
+        }
+
+        /// <summary>
+        /// Turn a cluster feature on, for good. Added in 0.7.0 with a default that does nothing.
+        /// </summary>
+        /// <param name="name">Feature name.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        Task EnableFeatureAsync(string name, CancellationToken token = default)
+        {
+            return Task.CompletedTask;
+        }
     }
 }

@@ -32,6 +32,9 @@ export function wardenConfig() {
     managementUrl: loaded.managementUrl || DEFAULTS.managementUrl,
     dataUrl: loaded.dataUrl || loaded.defaultServerUrl || DEFAULTS.dataUrl,
     s3Url: loaded.s3Url || DEFAULTS.s3Url,
+    // The ports clients reach Warden's NFS and SMB on; null shows the listeners' own.
+    nfsPort: Number(loaded.nfsPort) || null,
+    smbPort: Number(loaded.smbPort) || null,
     repositoryUrl: loaded.repositoryUrl || DEFAULTS.repositoryUrl,
     discordUrl: loaded.discordUrl || DEFAULTS.discordUrl,
     developmentCredentials: Array.isArray(loaded.developmentCredentials) ? loaded.developmentCredentials : DEFAULTS.developmentCredentials,

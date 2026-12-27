@@ -6,20 +6,23 @@
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import ActionMenu from '@components/ActionMenu.jsx';
 import ConfirmModal from '@components/ConfirmModal.jsx';
+import ContainerConnect, { ContainerConnectModal } from '@components/ContainerConnect.jsx';
 import DataTable from '@components/DataTable.jsx';
 import Modal from '@components/Modal.jsx';
 import PageHeader, { Metric } from '@components/PageHeader.jsx';
 import TableFrame from '@components/TableFrame.jsx';
+import { Badge } from '@components/Badges.jsx';
 import { CopyableId } from '@components/CopyButton.jsx';
 import { ErrorBanner } from '@components/EmptyState.jsx';
 import { JsonViewerModal } from '@components/JsonViewer.jsx';
+import { ContainerFilesDetails, ContainerFilesFields } from '@components/files/ContainerFiles.jsx';
 import { Field, TagEditor, cleanTags } from '@components/FilterBar.jsx';
 import { PlusIcon } from '@components/Icons.jsx';
 import KeepFocusButton from '@components/KeepFocusButton.jsx';
@@ -34,6 +37,8 @@ import ProtectionFields, {
   useProtectionChoices,
 } from '@components/storage/ContainerProtection.jsx';
 import { CloneModal, CreateSnapshotModal } from '@components/snapshots/SnapshotDialogs.jsx';
+import { filesDraft, filesRequest, isFilesDraftValid } from '@utils/containerFiles.js';
+import { filesPath } from '@utils/files.js';
 import { errorText } from '@utils/storage.js';
 import { CONTAINER_NAME_PATTERN } from '@utils/snapshots.js';
 import {
@@ -353,6 +358,11 @@ export default function ContainersView() {
   const [newMultipartExpiry, setNewMultipartExpiry] = useState('');
   const [newDefaultTtl, setNewDefaultTtl] = useState('');
   const [newProtection, setNewProtection] = useState(NO_PROTECTION);
+  const [newFiles, setNewFiles] = useState(() => filesDraft());
+  const [filesError, setFilesError] = useState(null);
+  const [created, setCreated] = useState(null);
+  const [nodeSettings, setNodeSettings] = useState(null);
+  const [shared, setShared] = useState(null);
   const [policyError, setPolicyError] = useState(null);
   const [nameError, setNameError] = useState(null);
   const [cacheError, setCacheError] = useState(null);
@@ -364,8 +374,10 @@ export default function ContainersView() {
   // One modal renders both View and Edit; `detailMode` decides whether the tags are editable.
   const [detailTarget, setDetailTarget] = useState(null);
   const [detailMode, setDetailMode] = useState('view');
+  const [detailSection, setDetailSection] = useState('connect');
   const choices = useProtectionChoices();
   const [jsonTarget, setJsonTarget] = useState(null);
+  const [connectTarget, setConnectTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [snapshotSource, setSnapshotSource] = useState('');
   const [cloneSource, setCloneSource] = useState('');
@@ -405,6 +417,25 @@ export default function ContainersView() {
     loadStats();
   }, [loadStats]);
 
+  // The controller's defaults for a new container. Without them the dialog says only that they are followed.
+  useEffect(() => {
+    setNodeSettings(null);
+    client?.serverSettings().then(setNodeSettings).catch(() => {});
+  }, [client]);
+
+  // Which containers are exported or shared, for the Shared column: one page of each list, which holds a thousand.
+  useEffect(() => {
+    if (!client) return undefined;
+    let isCurrent = true;
+    const names = (result) => new Set(result.status === 'fulfilled' ? result.value.items.map((item) => item.ContainerName) : []);
+    void Promise.allSettled([client.listNfsExports({ maxResults: 1000 }), client.listSmbShares({ pageSize: 1000 })]).then(([exports, shares]) => {
+      if (isCurrent) setShared({ nfs: names(exports), smb: names(shares) });
+    });
+    return () => {
+      isCurrent = false;
+    };
+  }, [client]);
+
   const openCreate = () => {
     setNewName('');
     setNewTags({});
@@ -413,6 +444,8 @@ export default function ContainersView() {
     setNewMultipartExpiry('');
     setNewDefaultTtl('');
     setNewProtection(NO_PROTECTION);
+    setNewFiles(filesDraft(nodeSettings));
+    setFilesError(null);
     setPolicyError(null);
     setNameError(null);
     setCacheError(null);
@@ -453,6 +486,9 @@ export default function ContainersView() {
       return;
     }
 
+    // The field that is wrong says so itself.
+    if (!isFilesDraftValid(newFiles)) return;
+
     setSaving(true);
     try {
       await client.createContainer(
@@ -463,9 +499,10 @@ export default function ContainersView() {
         expiryToRequest(newMultipartExpiry),
         defaultTtlToRequest(newDefaultTtl),
         newProtection,
+        filesRequest(newFiles),
       );
       setCreateOpen(false);
-      notify(t('containers.create'), 'success');
+      setCreated(name);
       setPageNumber(1);
       await load(1, pageSize);
       loadStats();
@@ -478,6 +515,8 @@ export default function ContainersView() {
         setRespError(caught.message || t('resp.conflict'));
       } else if (caught.status === 409) {
         setNameError(t('containers.nameTaken'));
+      } else if (caught.status === 400 && /PieceBytes|NameCase|Default(Uid|Gid|FileMode|DirectoryMode)/.test(caught.message)) {
+        setFilesError(caught.message);
       } else if (caught.status === 400) {
         setCacheError(caught.message);
       } else {
@@ -488,7 +527,8 @@ export default function ContainersView() {
     }
   };
 
-  const openDetail = (item, mode) => {
+  const openDetail = (item, mode, section = 'connect') => {
+    setDetailSection(section);
     setDetailMode(mode);
     setDetailTarget(item);
   };
@@ -534,6 +574,27 @@ export default function ContainersView() {
       ? [{ key: 'Protection', label: t('containers.protection'), render: (item) => <ProtectionCell container={item} choices={choices} /> }]
       : []),
     {
+      key: 'Shared',
+      label: t('containers.sharedColumn'),
+      render: (item) => {
+        const nfs = shared?.nfs.has(item.Name);
+        const smb = shared?.smb.has(item.Name);
+        if (!nfs && !smb) return <span className="muted">-</span>;
+        return (
+          <span className="badge-row">
+            {nfs ? <Badge tone="info">NFS</Badge> : null}
+            {smb ? <Badge tone="info">SMB</Badge> : null}
+          </span>
+        );
+      },
+    },
+    {
+      key: 'NameCase',
+      label: t('containers.nameCaseColumn'),
+      defaultHidden: true,
+      render: (item) => (item.NameCase ? t(`containers.nameCase${item.NameCase}Short`) : <span className="muted">-</span>),
+    },
+    {
       key: 'Tags',
       label: t('containers.tags'),
       render: (item) => {
@@ -565,9 +626,11 @@ export default function ContainersView() {
           label={t('containers.actionsFor', { name: item.Name })}
           items={[
             { key: 'view', label: t('common.view'), onClick: () => openDetail(item, 'view') },
-            { key: 'edit', label: t('common.edit'), onClick: () => openDetail(item, 'edit') },
+            { key: 'edit', label: t('common.edit'), onClick: () => openDetail(item, 'edit', 'settings') },
             { key: 'json', label: t('common.viewJson'), onClick: () => setJsonTarget(item) },
             { key: 'browse', label: t('containers.browse'), onClick: () => navigate(`/data/containers/${encodeURIComponent(item.Name)}`) },
+            { key: 'browseFiles', label: t('containers.browseFiles'), onClick: () => navigate(filesPath(item.Name)) },
+            { key: 'connect', label: t('clients.howToConnect'), onClick: () => setConnectTarget(item) },
             { key: 'browseUploads', label: t('containers.browseUploads'), onClick: () => navigate(`/data/uploads?container=${encodeURIComponent(item.Name)}`) },
             { key: 'snapshots', label: t('snapshots.tab'), onClick: () => navigate(`/data/containers/${encodeURIComponent(item.Name)}/snapshots`) },
             { key: 'lineage', label: t('snapshots.lineageTab'), onClick: () => navigate(`/data/containers/${encodeURIComponent(item.Name)}/lineage`) },
@@ -580,6 +643,8 @@ export default function ContainersView() {
                 setCloneOpen(true);
               },
             },
+            { key: 'exportNfs', label: t('containers.exportOverNfs'), onClick: () => navigate(`/files/exports?add=${encodeURIComponent(item.Name)}`) },
+            { key: 'shareSmb', label: t('containers.shareOverSmb'), onClick: () => navigate(`/files/shares?add=${encodeURIComponent(item.Name)}`) },
             { key: 'delete', label: t('common.delete'), variant: 'danger', onClick: () => setDeleteTarget(item) },
           ]}
         />
@@ -601,6 +666,24 @@ export default function ContainersView() {
       />
 
       <ErrorBanner error={error} onRetry={() => void load()} />
+
+      {created ? (
+        <div className="banner banner-success" role="status">
+          <span>{t('containers.createdWithActions', { name: created })}</span>
+          <Link className="button-secondary" to={`/files/exports?add=${encodeURIComponent(created)}`}>
+            {t('containers.exportOverNfs')}
+          </Link>
+          <Link className="button-secondary" to={`/files/shares?add=${encodeURIComponent(created)}`}>
+            {t('containers.shareOverSmb')}
+          </Link>
+          <Link className="button-secondary" to={filesPath(created)}>
+            {t('containers.browseFiles')}
+          </Link>
+          <button type="button" className="button-secondary" onClick={() => setCreated(null)}>
+            {t('common.close')}
+          </button>
+        </div>
+      ) : null}
 
       <div className="metric-grid">
         <Metric label={t('home.containers')} value={stats ? formatters.number(stats.ContainerCount) : '—'} />
@@ -662,7 +745,7 @@ export default function ContainersView() {
           </>
         }
       >
-        <Field id="container-name" label={t('common.name')} hint={t('containers.nameHelp')} error={nameError}>
+        <Field id="container-name" label={t('common.name')} hint={`${t('containers.nameHelp')} ${t('containers.filesNote')}`} error={nameError}>
           <input
             id="container-name"
             type="text"
@@ -704,6 +787,16 @@ export default function ContainersView() {
             />
           </>
         ) : null}
+
+        <ContainerFilesFields
+          draft={newFiles}
+          settings={nodeSettings}
+          error={filesError}
+          onChange={(next) => {
+            setNewFiles(next);
+            setFilesError(null);
+          }}
+        />
 
         <h3 className="detail-heading">{t('cache.section')}</h3>
         {mode === 'Memory' ? (
@@ -755,6 +848,7 @@ export default function ContainersView() {
       <ContainerDetailModal
         container={detailTarget}
         mode={detailMode}
+        initialSection={detailSection}
         choices={choices}
         onClose={() => setDetailTarget(null)}
         onSaved={async () => {
@@ -763,6 +857,8 @@ export default function ContainersView() {
         }}
         onChanged={() => load()}
       />
+
+      <ContainerConnectModal container={connectTarget?.Name ?? null} respIndex={connectTarget?.RespDatabaseIndex} onClose={() => setConnectTarget(null)} />
 
       <JsonViewerModal
         open={Boolean(jsonTarget)}
@@ -800,16 +896,18 @@ export default function ContainersView() {
 /**
  * Container details in view or edit mode.
  *
- * View and Edit are the same layout; edit mode makes tags writable and shows a Save button. Name,
+ * Nearly the whole window: the figures on top, a list of sections, and one section at a time at full width. Every section
+ * stays mounted, so an edit survives a look at another one, and Save opens the section of a field it refuses. View and Edit are the same layout; edit mode makes tags writable and shows a Save button. Name,
  * ID, counts, and dates are derived or immutable, so they are read-only in both; the only thing a
  * container has that can change is its tags.
  */
-function ContainerDetailModal({ container, mode, choices, onClose, onSaved, onChanged = null }) {
+function ContainerDetailModal({ container, mode, initialSection = 'connect', choices, onClose, onSaved, onChanged = null }) {
   const { t } = useTranslation();
   const { client, notify, mode: serverMode, mayDelete } = useApp();
   const formatters = useFormatters();
 
   const editable = mode === 'edit';
+  const [section, setSection] = useState('connect');
   const [tags, setTags] = useState({});
   const [busy, setBusy] = useState(false);
 
@@ -884,6 +982,8 @@ function ContainerDetailModal({ container, mode, choices, onClose, onSaved, onCh
 
   useEffect(() => {
     if (!container) return undefined;
+    // Edit in the menu is for the settings; a look at the container starts with how to reach it.
+    setSection(initialSection);
     setTags({ ...(container.Tags ?? {}) });
     setRespIndexDraft(respIndexToDraft(container.RespDatabaseIndex));
     setRespError(null);
@@ -916,7 +1016,7 @@ function ContainerDetailModal({ container, mode, choices, onClose, onSaved, onCh
     return () => {
       active = false;
     };
-  }, [container, client]);
+  }, [container, client, initialSection]);
 
   if (!container) return null;
 
@@ -924,24 +1024,28 @@ function ContainerDetailModal({ container, mode, choices, onClose, onSaved, onCh
     const cacheValidation = validateCacheDraft(cacheDraft, t);
     if (cacheValidation) {
       setCacheError(cacheValidation);
+      setSection('cache');
       return;
     }
 
     const respValidation = validateRespIndexDraft(respIndexDraft, t);
     if (respValidation) {
       setRespError(respValidation);
+      setSection('settings');
       return;
     }
 
     const expiryValidation = validateExpiryDraft(expiryDraft, t);
     if (expiryValidation) {
       setExpiryError(expiryValidation);
+      setSection('settings');
       return;
     }
 
     const ttlValidation = validateDefaultTtlDraft(ttlDraft, t);
     if (ttlValidation) {
       setTtlError(ttlValidation);
+      setSection('settings');
       return;
     }
 
@@ -984,6 +1088,8 @@ function ContainerDetailModal({ container, mode, choices, onClose, onSaved, onCh
       notify(t('cache.saved'), 'success');
       await onSaved();
     } catch (caught) {
+      const isCacheError = stage === 'other' && caught.status === 400;
+      if (stage === 'policy' || caught.status === 409 || caught.status === 400) setSection(isCacheError ? 'cache' : 'settings');
       if (stage === 'policy') setPolicyError(errorText(t, caught, { conflict: t('storage.reason.conflict') }));
       // Of the rest, only the RESP-index update can 409 (its index is unique across containers).
       else if (caught.status === 409) setRespError(caught.message || t('resp.conflict'));
@@ -1005,6 +1111,15 @@ function ContainerDetailModal({ container, mode, choices, onClose, onSaved, onCh
       notify(caught.message, 'danger');
     }
   };
+
+  const sections = [
+    { key: 'connect', label: t('clients.howToConnect') },
+    { key: 'settings', label: t('nav.settings') },
+    { key: 'files', label: t('containers.filesSection') },
+    { key: 'cache', label: t('cache.settings') },
+    ...(container.VersioningState === undefined ? [] : [{ key: 'versioning', label: t('versioning.section') }]),
+    { key: 'uploads', label: t('nav.uploads') },
+  ];
 
   const uploadColumns = [
     {
@@ -1054,8 +1169,12 @@ function ContainerDetailModal({ container, mode, choices, onClose, onSaved, onCh
       open={Boolean(container)}
       onClose={onClose}
       title={t('common.typeDetails', { type: t('common.typeContainer') })}
-      subtitle={<CopyableId value={container.Id} />}
-      size="medium"
+      subtitle={
+        <>
+          <strong>{container.Name}</strong> <CopyableId value={container.Id} />
+        </>
+      }
+      size="full"
       footer={
         editable ? (
           <>
@@ -1073,213 +1192,256 @@ function ContainerDetailModal({ container, mode, choices, onClose, onSaved, onCh
         )
       }
     >
-      <dl className="detail-grid">
-        <dt>{t('common.name')}</dt>
-        <dd>
-          <strong>{container.Name}</strong>
-        </dd>
-        <dt>{t('containers.objects')}</dt>
-        <dd>{formatters.number(container.ObjectCount)}</dd>
-        <dt>{t('containers.size')}</dt>
-        <dd>{formatters.bytes(container.TotalBytes)}</dd>
-        <dt>{t('containers.created')}</dt>
-        <dd title={formatters.dateTime(container.CreatedUtc)}>{formatters.dateTime(container.CreatedUtc)}</dd>
-        <dt>{t('containers.updated')}</dt>
-        <dd title={formatters.dateTime(container.LastUpdateUtc)}>{formatters.dateTime(container.LastUpdateUtc)}</dd>
+      <dl className="detail-facts">
+        <div>
+          <dt>{t('containers.objects')}</dt>
+          <dd>{formatters.number(container.ObjectCount)}</dd>
+        </div>
+        <div>
+          <dt>{t('containers.size')}</dt>
+          <dd>{formatters.bytes(container.TotalBytes)}</dd>
+        </div>
+        <div>
+          <dt>{t('containers.created')}</dt>
+          <dd>{formatters.dateTime(container.CreatedUtc)}</dd>
+        </div>
+        <div>
+          <dt>{t('containers.updated')}</dt>
+          <dd>{formatters.dateTime(container.LastUpdateUtc)}</dd>
+        </div>
       </dl>
 
-      {choices && protection ? (
-        <>
-          <h3 className="detail-heading">{t('containers.protection')}</h3>
-          {editable && hasProtectionChoice(choices, protection) ? (
-            <ProtectionFields
-              idPrefix="edit"
-              choices={choices}
-              protection={protection}
-              draft={protectionDraft}
-              error={policyError}
-              onChange={(next) => {
-                setPolicyError(null);
-                if (next.Volatile && !protectionDraft.Volatile && container.ObjectCount > 0) setConfirmVolatile(true);
-                else setProtectionDraft(next);
+      <div className="detail-layout">
+        <div className="detail-nav" role="tablist" aria-orientation="vertical" aria-label={t('common.typeDetails', { type: t('common.typeContainer') })}>
+          {sections.map(({ key, label }, index) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              id={`container-tab-${key}`}
+              aria-selected={section === key}
+              aria-controls={`container-section-${key}`}
+              tabIndex={section === key ? 0 : -1}
+              className={`detail-nav-item${section === key ? ' is-active' : ''}`}
+              onClick={() => setSection(key)}
+              onKeyDown={(event) => {
+                const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
+                if (!step) return;
+                event.preventDefault();
+                const next = sections[(index + step + sections.length) % sections.length].key;
+                setSection(next);
+                document.getElementById(`container-tab-${next}`)?.focus();
               }}
-            />
-          ) : (
-            <ProtectionDetails protection={protection} choices={choices} />
-          )}
-        </>
-      ) : null}
-
-      <h3 className="detail-heading">{t('containers.tags')}</h3>
-      {editable ? (
-        <TagEditor
-          tags={tags}
-          onChange={setTags}
-          keyLabel={t('containers.tagKey')}
-          valueLabel={t('containers.tagValue')}
-          addLabel={t('containers.addTag')}
-        />
-      ) : Object.keys(container.Tags ?? {}).length ? (
-        <div className="chip-list">
-          {Object.entries(container.Tags).map(([key, value]) => (
-            <span className="chip is-static" key={key}>
-              {key}={value}
-            </span>
+            >
+              {label}
+            </button>
           ))}
         </div>
-      ) : (
-        <p className="muted">{t('common.none')}</p>
-      )}
-
-      <h3 className="detail-heading">{t('cache.settings')}</h3>
-      {serverMode === 'Memory' || cache?.Applicable === false ? (
-        <CacheMemoryNote />
-      ) : editable ? (
-        <>
-          <CacheSettingsFields
-            idPrefix="edit-cache"
-            draft={cacheDraft}
-            onChange={(next) => {
-              setCacheDraft(next);
-              setCacheError(null);
-            }}
-          />
-          {cacheError ? <p className="field-error">{cacheError}</p> : null}
-        </>
-      ) : cacheLoading ? (
-        <p className="muted">{t('common.loading')}</p>
-      ) : (
-        <>
-          <dl className="detail-grid">
-            <dt>{t('cache.enabledLabel')}</dt>
-            <dd>{cache?.Enabled ? t('common.yes') : t('common.no')}</dd>
-            {cache?.Enabled ? (
+        <div className="detail-panel">
+          <section role="tabpanel" id="container-section-connect" aria-labelledby="container-tab-connect" hidden={section !== 'connect'}>
+            <h3 className="detail-heading">{t('clients.howToConnect')}</h3>
+            <ContainerConnect container={container.Name} respIndex={container.RespDatabaseIndex} />
+          </section>
+          <section role="tabpanel" id="container-section-settings" aria-labelledby="container-tab-settings" hidden={section !== 'settings'}>
+            <h3 className="detail-heading">{t('containers.tags')}</h3>
+            {editable ? (
+              <TagEditor
+                tags={tags}
+                onChange={setTags}
+                keyLabel={t('containers.tagKey')}
+                valueLabel={t('containers.tagValue')}
+                addLabel={t('containers.addTag')}
+              />
+            ) : Object.keys(container.Tags ?? {}).length ? (
+              <div className="chip-list">
+                {Object.entries(container.Tags).map(([key, value]) => (
+                  <span className="chip is-static" key={key}>
+                    {key}={value}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="muted">{t('common.none')}</p>
+            )}
+            {choices && protection ? (
               <>
-                <dt>{t('cache.policy')}</dt>
-                <dd>{cache.Policy}</dd>
-                <dt>{t('cache.maxObjects')}</dt>
-                <dd>{formatters.number(cache.MaxObjects)}</dd>
-                <dt>{t('cache.maxMemory')}</dt>
-                <dd>{cache.MaxMemoryBytes > 0 ? formatters.bytes(cache.MaxMemoryBytes) : t('cache.noCap')}</dd>
-                <dt>{t('cache.evictCount')}</dt>
-                <dd>{formatters.number(cache.EvictCount)}</dd>
-                <dt>{t('cache.maxObjectSize')}</dt>
-                <dd>
-                  {cache.MaxCacheableObjectBytes > 0 ? formatters.bytes(cache.MaxCacheableObjectBytes) : t('cache.noCeiling')}
-                </dd>
+                <h3 className="detail-heading">{t('containers.protection')}</h3>
+                {editable && hasProtectionChoice(choices, protection) ? (
+                  <ProtectionFields
+                    idPrefix="edit"
+                    choices={choices}
+                    protection={protection}
+                    draft={protectionDraft}
+                    error={policyError}
+                    onChange={(next) => {
+                      setPolicyError(null);
+                      if (next.Volatile && !protectionDraft.Volatile && container.ObjectCount > 0) setConfirmVolatile(true);
+                      else setProtectionDraft(next);
+                    }}
+                  />
+                ) : (
+                  <ProtectionDetails protection={protection} choices={choices} />
+                )}
               </>
             ) : null}
-          </dl>
-
-          {cache?.Enabled ? (
-            <>
-              <h3 className="detail-heading">{t('cache.statistics')}</h3>
+            <h3 className="detail-heading">{t('resp.section')}</h3>
+            {editable ? (
+              <RespIndexField
+                idPrefix="edit"
+                value={respIndexDraft}
+                error={respError}
+                onChange={(next) => {
+                  setRespIndexDraft(next);
+                  setRespError(null);
+                }}
+              />
+            ) : (
               <dl className="detail-grid">
-                <dt>{t('cache.hitRate')}</dt>
-                <dd>{formatters.percent(cache.HitRate)}</dd>
-                <dt>{t('cache.currentCount')}</dt>
-                <dd>{formatters.number(cache.CurrentCount)}</dd>
-                <dt>{t('cache.currentMemory')}</dt>
-                <dd>{formatters.bytes(cache.CurrentMemoryBytes)}</dd>
-                <dt>{t('cache.hits')}</dt>
-                <dd>{formatters.number(cache.HitCount)}</dd>
-                <dt>{t('cache.misses')}</dt>
-                <dd>{formatters.number(cache.MissCount)}</dd>
-                <dt>{t('cache.evictions')}</dt>
-                <dd>{formatters.number(cache.EvictionCount)}</dd>
+                <dt>{t('resp.label')}</dt>
+                <dd>
+                  {container.RespDatabaseIndex === undefined || container.RespDatabaseIndex === null
+                    ? t('resp.notSet')
+                    : formatters.number(container.RespDatabaseIndex)}
+                </dd>
               </dl>
-            </>
-          ) : (
-            <p className="muted">{t('cache.disabled')}</p>
-          )}
-        </>
-      )}
+            )}
 
-      <h3 className="detail-heading">{t('resp.section')}</h3>
-      {editable ? (
-        <RespIndexField
-          idPrefix="edit"
-          value={respIndexDraft}
-          error={respError}
-          onChange={(next) => {
-            setRespIndexDraft(next);
-            setRespError(null);
-          }}
-        />
-      ) : (
-        <dl className="detail-grid">
-          <dt>{t('resp.label')}</dt>
-          <dd>
-            {container.RespDatabaseIndex === undefined || container.RespDatabaseIndex === null
-              ? t('resp.notSet')
-              : formatters.number(container.RespDatabaseIndex)}
-          </dd>
-        </dl>
-      )}
+            {editable ? (
+              <MultipartExpiryField
+                idPrefix="edit"
+                value={expiryDraft}
+                error={expiryError}
+                onChange={(next) => {
+                  setExpiryDraft(next);
+                  setExpiryError(null);
+                }}
+              />
+            ) : (
+              <dl className="detail-grid">
+                <dt>{t('multipartExpiry.label')}</dt>
+                <dd>
+                  {container.MultipartUploadExpiryDays === undefined || container.MultipartUploadExpiryDays === null
+                    ? t('multipartExpiry.notSet')
+                    : formatters.number(container.MultipartUploadExpiryDays)}
+                </dd>
+              </dl>
+            )}
 
-      {editable ? (
-        <MultipartExpiryField
-          idPrefix="edit"
-          value={expiryDraft}
-          error={expiryError}
-          onChange={(next) => {
-            setExpiryDraft(next);
-            setExpiryError(null);
-          }}
-        />
-      ) : (
-        <dl className="detail-grid">
-          <dt>{t('multipartExpiry.label')}</dt>
-          <dd>
-            {container.MultipartUploadExpiryDays === undefined || container.MultipartUploadExpiryDays === null
-              ? t('multipartExpiry.notSet')
-              : formatters.number(container.MultipartUploadExpiryDays)}
-          </dd>
-        </dl>
-      )}
+            {editable ? (
+              <DefaultTtlField
+                idPrefix="edit"
+                value={ttlDraft}
+                error={ttlError}
+                onChange={(next) => {
+                  setTtlDraft(next);
+                  setTtlError(null);
+                }}
+              />
+            ) : (
+              <dl className="detail-grid">
+                <dt>{t('defaultTtl.label')}</dt>
+                <dd>
+                  <DefaultTtlValue seconds={container.DefaultTtlSeconds} />
+                </dd>
+              </dl>
+            )}
+          </section>
+          <section role="tabpanel" id="container-section-files" aria-labelledby="container-tab-files" hidden={section !== 'files'}>
+            <ContainerFilesDetails key={container.Id} container={container} client={client} />
+          </section>
+          <section role="tabpanel" id="container-section-cache" aria-labelledby="container-tab-cache" hidden={section !== 'cache'}>
+            <h3 className="detail-heading">{t('cache.settings')}</h3>
+            {serverMode === 'Memory' || cache?.Applicable === false ? (
+              <CacheMemoryNote />
+            ) : editable ? (
+              <>
+                <CacheSettingsFields
+                  idPrefix="edit-cache"
+                  draft={cacheDraft}
+                  onChange={(next) => {
+                    setCacheDraft(next);
+                    setCacheError(null);
+                  }}
+                />
+                {cacheError ? <p className="field-error">{cacheError}</p> : null}
+              </>
+            ) : cacheLoading ? (
+              <p className="muted">{t('common.loading')}</p>
+            ) : (
+              <>
+                <dl className="detail-grid">
+                  <dt>{t('cache.enabledLabel')}</dt>
+                  <dd>{cache?.Enabled ? t('common.yes') : t('common.no')}</dd>
+                  {cache?.Enabled ? (
+                    <>
+                      <dt>{t('cache.policy')}</dt>
+                      <dd>{cache.Policy}</dd>
+                      <dt>{t('cache.maxObjects')}</dt>
+                      <dd>{formatters.number(cache.MaxObjects)}</dd>
+                      <dt>{t('cache.maxMemory')}</dt>
+                      <dd>{cache.MaxMemoryBytes > 0 ? formatters.bytes(cache.MaxMemoryBytes) : t('cache.noCap')}</dd>
+                      <dt>{t('cache.evictCount')}</dt>
+                      <dd>{formatters.number(cache.EvictCount)}</dd>
+                      <dt>{t('cache.maxObjectSize')}</dt>
+                      <dd>
+                        {cache.MaxCacheableObjectBytes > 0 ? formatters.bytes(cache.MaxCacheableObjectBytes) : t('cache.noCeiling')}
+                      </dd>
+                    </>
+                  ) : null}
+                </dl>
 
-      {editable ? (
-        <DefaultTtlField
-          idPrefix="edit"
-          value={ttlDraft}
-          error={ttlError}
-          onChange={(next) => {
-            setTtlDraft(next);
-            setTtlError(null);
-          }}
-        />
-      ) : (
-        <dl className="detail-grid">
-          <dt>{t('defaultTtl.label')}</dt>
-          <dd>
-            <DefaultTtlValue seconds={container.DefaultTtlSeconds} />
-          </dd>
-        </dl>
-      )}
-
-      <ContainerVersioningSection container={container} editable={editable} onChanged={onChanged} />
-
-      <h3 className="detail-heading">{t('multipart.section')}</h3>
-      <p className="muted">{t('multipart.hint')}</p>
-      {uploadsLoading ? (
-        <p className="muted">{t('common.loading')}</p>
-      ) : (
-        <DataTable
-          columns={uploadColumns}
-          items={uploads}
-          rowId={(item) => item.UploadId}
-          emptyMessage={t('multipart.empty')}
-          bulkDelete={{
-            enabled: mayDelete ? mayDelete('Object') : true,
-            deleteOne: (item) => client.abortMultipartUpload(container.Name, item.UploadId),
-            rowLabel: (item) => item.Key,
-            actionLabel: t('multipart.abortSelected'),
-            confirmMessage: (count) => t('multipart.bulkAbortConfirm', { count }),
-            successMessage: (count) => t('multipart.bulkAborted', { count }),
-            onDone: () => loadUploads(),
-          }}
-        />
-      )}
+                {cache?.Enabled ? (
+                  <>
+                    <h3 className="detail-heading">{t('cache.statistics')}</h3>
+                    <dl className="detail-grid">
+                      <dt>{t('cache.hitRate')}</dt>
+                      <dd>{formatters.percent(cache.HitRate)}</dd>
+                      <dt>{t('cache.currentCount')}</dt>
+                      <dd>{formatters.number(cache.CurrentCount)}</dd>
+                      <dt>{t('cache.currentMemory')}</dt>
+                      <dd>{formatters.bytes(cache.CurrentMemoryBytes)}</dd>
+                      <dt>{t('cache.hits')}</dt>
+                      <dd>{formatters.number(cache.HitCount)}</dd>
+                      <dt>{t('cache.misses')}</dt>
+                      <dd>{formatters.number(cache.MissCount)}</dd>
+                      <dt>{t('cache.evictions')}</dt>
+                      <dd>{formatters.number(cache.EvictionCount)}</dd>
+                    </dl>
+                  </>
+                ) : (
+                  <p className="muted">{t('cache.disabled')}</p>
+                )}
+              </>
+            )}
+          </section>
+          <section role="tabpanel" id="container-section-versioning" aria-labelledby="container-tab-versioning" hidden={section !== 'versioning'}>
+            <ContainerVersioningSection container={container} editable={editable} onChanged={onChanged} />
+          </section>
+          <section role="tabpanel" id="container-section-uploads" aria-labelledby="container-tab-uploads" hidden={section !== 'uploads'}>
+            <h3 className="detail-heading">{t('multipart.section')}</h3>
+            <p className="muted">{t('multipart.hint')}</p>
+            {uploadsLoading ? (
+              <p className="muted">{t('common.loading')}</p>
+            ) : (
+              <DataTable
+                columns={uploadColumns}
+                items={uploads}
+                rowId={(item) => item.UploadId}
+                emptyMessage={t('multipart.empty')}
+                bulkDelete={{
+                  enabled: mayDelete ? mayDelete('Object') : true,
+                  deleteOne: (item) => client.abortMultipartUpload(container.Name, item.UploadId),
+                  rowLabel: (item) => item.Key,
+                  actionLabel: t('multipart.abortSelected'),
+                  confirmMessage: (count) => t('multipart.bulkAbortConfirm', { count }),
+                  successMessage: (count) => t('multipart.bulkAborted', { count }),
+                  onDone: () => loadUploads(),
+                }}
+              />
+            )}
+          </section>
+        </div>
+      </div>
     </Modal>
 
     <ConfirmModal

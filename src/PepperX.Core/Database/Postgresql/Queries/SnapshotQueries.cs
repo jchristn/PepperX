@@ -27,7 +27,25 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// A writer's share of the capture fence and then its key lock, in one statement. Parameters <c>@fence</c> (the container
         /// id) and <c>@id</c> (the key lock).
         /// </summary>
-        internal const string FenceAndKeyLock = "SELECT pg_advisory_xact_lock_shared(1349084998, hashtext(@fence)), pg_advisory_xact_lock(@id);";
+        internal static string FenceAndKeyLock
+        {
+            get
+            {
+                return "SELECT pg_advisory_xact_lock_shared(1349084998, hashtext(@fence)), pg_advisory_xact_lock(@id)" + NamespaceSql.OriginColumn + ";";
+            }
+        }
+
+        /// <summary>
+        /// <see cref="FenceAndKeyLock"/>, and a share lock on each folder of the key <c>@key</c> until the transaction ends, so a
+        /// folder rename cannot move the key while a write to it is in progress (archive/FILE_PROTOCOLS_PLAN.md FP3.6).
+        /// </summary>
+        internal static string FenceKeyAndFolderLock
+        {
+            get
+            {
+                return "SELECT pg_advisory_xact_lock_shared(1349084998, hashtext(@fence)), pg_advisory_xact_lock(@id), pepperx_resolve(@fence, @key, 2::smallint, true)" + NamespaceSql.OriginColumn + ";";
+            }
+        }
 
         /// <summary>
         /// A capture's exclusive hold on the fence (session level, released as soon as its snapshot is fixed). Parameter <c>@cid</c>.
@@ -58,6 +76,15 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// Whether nobody holds a snapshot; if so, keeps it from being held until the transaction ends. Parameter <c>@id</c>.
         /// </summary>
         internal const string HoldNone = "SELECT pg_try_advisory_xact_lock(1349084999, hashtext(@id));";
+
+        /// <summary>
+        /// Whether an open clone, rollback, or restore job other than <c>@self</c> still reads the snapshot <c>@id</c>, whichever
+        /// controller has it.
+        /// </summary>
+        internal const string ReadByJob =
+            "SELECT EXISTS (SELECT 1 FROM clones c JOIN storage_jobs j ON j.kind = 'Clone' AND j.purpose_key = c.container_id AND j.state IN ('Queued', 'Running') " +
+            "WHERE c.source_snapshot_id = @id AND c.state = 'Copying' AND j.id <> @self) " +
+            "OR EXISTS (SELECT 1 FROM storage_jobs j WHERE j.kind IN ('SnapshotRollback', 'SnapshotRestore') AND j.state IN ('Queued', 'Running') AND j.payload->>'SnapshotId' = @id AND j.id <> @self);";
 
         /// <summary>
         /// The columns of a snapshot row.
@@ -177,7 +204,47 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// </summary>
         internal const string Complete =
             "UPDATE snapshots SET state = 'Ready', as_of_utc = @asof, completed_utc = now(), object_count = @oc, version_count = @vc, total_bytes = @tb, capture_stall_ms = @stall, " +
-            "manifest_location = @loc, last_update_utc = now() WHERE id = @id AND state = 'Capturing' RETURNING " + Columns + ";";
+            "manifest_location = @loc, manifest_format = CASE WHEN @loc::text IS NULL THEN 0 ELSE 2 END, last_update_utc = now() WHERE id = @id AND state = 'Capturing' RETURNING " + Columns + ";";
+
+        /// <summary>
+        /// Ready snapshots whose manifest is missing or of the first format (migration 46). Parameters <c>@after</c> (nullable),
+        /// <c>@limit</c>.
+        /// </summary>
+        internal const string OldManifests =
+            "SELECT id FROM snapshots WHERE state = 'Ready' AND manifest_format < 2 AND (@after::varchar IS NULL OR id > @after) ORDER BY id LIMIT @limit;";
+
+        /// <summary>
+        /// Whether a manifest of the first format says all there is to say about a snapshot. Parameter <c>@id</c>.
+        /// </summary>
+        internal const string OldManifestComplete =
+            "SELECT EXISTS (SELECT 1 FROM snapshots WHERE id = @id AND manifest_location IS NOT NULL) " +
+            "AND NOT EXISTS (SELECT 1 FROM snapshot_entries WHERE snapshot_id = @id AND record->>'ContentForm' IN ('Pieces', 'Inline'));";
+
+        /// <summary>
+        /// Record a manifest of the current format. Parameters <c>@id</c>, <c>@loc</c> (nullable: keep).
+        /// </summary>
+        internal const string MarkManifest =
+            "UPDATE snapshots SET manifest_format = 2, manifest_location = COALESCE(@loc, manifest_location) WHERE id = @id;";
+
+        /// <summary>
+        /// Keep a snapshot's row until the transaction ends; no row when the snapshot is gone. Parameter <c>@id</c>.
+        /// </summary>
+        internal const string LockRegistered = "SELECT 1 FROM snapshots WHERE id = @id AND state = 'Ready' FOR KEY SHARE;";
+
+        /// <summary>
+        /// Keep new objects from taking an object ID that a registered entry has. Parameter <c>@n</c>.
+        /// </summary>
+        internal const string AdvanceObjectIds = "SELECT setval('object_id_seq', @n) FROM object_id_seq s WHERE s.last_value < @n;";
+
+        /// <summary>
+        /// The content of versions that is not a file of their own: inline bytes, and piece by piece the lists. Parameter
+        /// <c>@ids</c>.
+        /// </summary>
+        internal const string ContentOfVersions =
+            "SELECT id, content_form, inline_content FROM extents WHERE id = ANY(@ids) AND content_form IN (1, 2); " +
+            "SELECT p.object_offset, p.length, p.extent_id, p.extent_offset, p.crc32c, x.storage_driver, COALESCE(f.storage_location, x.storage_location), p.version_row_id " +
+            "FROM content_pieces p JOIN extents x ON x.id = p.extent_id LEFT JOIN extents f ON f.id = x.file_extent_id " +
+            "WHERE p.version_row_id = ANY(@ids) ORDER BY p.version_row_id, p.piece_index;";
 
         /// <summary>
         /// Mark failed, unless the capture has completed.
@@ -388,7 +455,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// </summary>
         internal const string UpdateClone =
             "UPDATE clones SET state = @state, total_objects = @total, copied_objects = @copied, copied_bytes = @bytes, failed_objects = @failed, error = @err, " +
-            "completed_utc = @done, last_update_utc = now() WHERE container_id = @cid;";
+            "completed_utc = @done, last_update_utc = now() WHERE container_id = @cid AND state = 'Copying';";
 
         /// <summary>
         /// Clones of a source; the column list is prepended by the caller.
@@ -398,11 +465,13 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// <summary>
         /// Copying clones unchanged for <c>@age</c>; the column list is prepended by the caller.
         /// </summary>
-        internal const string StaleClonesWhere = " FROM clones WHERE state = 'Copying' AND last_update_utc < now() - @age ORDER BY last_update_utc;";
+        internal const string StaleClonesWhere = " FROM clones WHERE state = 'Copying' AND last_update_utc < now() - @age " +
+            "AND NOT EXISTS (SELECT 1 FROM storage_jobs j WHERE j.kind = 'Clone' AND j.purpose_key = clones.container_id AND j.state IN ('Queued', 'Running', 'Failed')) ORDER BY last_update_utc;";
 
         /// <summary>
         /// Forget a deleted container's clone record and schedules.
         /// </summary>
-        internal const string ForgetContainer = "DELETE FROM clones WHERE container_id = @cid; DELETE FROM snapshot_schedules WHERE container_id = @cid;";
+        internal const string ForgetContainer = "DELETE FROM clones WHERE container_id = @cid; DELETE FROM snapshot_schedules WHERE container_id = @cid; " +
+            "UPDATE storage_jobs SET state = 'Cancelled', completed_utc = now(), last_update_utc = now() WHERE kind = 'Clone' AND purpose_key = @cid AND state = 'Failed';";
     }
 }
