@@ -5,6 +5,7 @@ namespace PepperX.Core.FileState
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Database;
+    using PepperX.Core.Enums;
     using PepperX.Core.Models;
 
     /// <summary>
@@ -15,6 +16,7 @@ namespace PepperX.Core.FileState
         #region Private-Members
 
         private readonly MemoryCifsSharedStateStore _Smb;
+        private readonly MemoryNfsStateStore _Nfs;
         private readonly INamespaceMethods _Names;
 
         #endregion
@@ -25,11 +27,13 @@ namespace PepperX.Core.FileState
         /// Instantiate.
         /// </summary>
         /// <param name="smb">SMB state.</param>
+        /// <param name="nfs">NFS state.</param>
         /// <param name="names">Namespace.</param>
         /// <exception cref="ArgumentNullException">An argument is null.</exception>
-        public MemoryCachingGrantIndex(MemoryCifsSharedStateStore smb, INamespaceMethods names)
+        public MemoryCachingGrantIndex(MemoryCifsSharedStateStore smb, MemoryNfsStateStore nfs, INamespaceMethods names)
         {
             _Smb = smb ?? throw new ArgumentNullException(nameof(smb));
+            _Nfs = nfs ?? throw new ArgumentNullException(nameof(nfs));
             _Names = names ?? throw new ArgumentNullException(nameof(names));
         }
 
@@ -38,9 +42,9 @@ namespace PepperX.Core.FileState
         #region Public-Methods
 
         /// <inheritdoc/>
-        public ValueTask<bool> MayHoldAsync(string containerId, CancellationToken token)
+        public ValueTask<bool> MayHoldAsync(string containerId, FileStateProtocolEnum? except, CancellationToken token)
         {
-            return new ValueTask<bool>(_Smb.IsServing);
+            return new ValueTask<bool>((except != FileStateProtocolEnum.Smb && _Smb.IsServing) || (except != FileStateProtocolEnum.Nfs && _Nfs.IsServing));
         }
 
         /// <inheritdoc/>
@@ -50,7 +54,7 @@ namespace PepperX.Core.FileState
             ArgumentNullException.ThrowIfNull(objectIds);
             List<CachingTarget> found = new List<CachingTarget>();
             HashSet<long> ids = new HashSet<long>(objectIds);
-            bool some = _Smb.MayHaveOpens;
+            bool some = _Smb.MayHaveOpens || _Nfs.HasDelegations;
             foreach (string key in keys)
             {
                 FsEntry? entry = await _Names.LookupAsync(containerId, key.TrimEnd('/'), token).ConfigureAwait(false);
@@ -69,7 +73,9 @@ namespace PepperX.Core.FileState
         /// <inheritdoc/>
         public Task<List<long>> ListAsync(string containerId, CancellationToken token)
         {
-            return Task.FromResult(_Smb.OpenObjects(containerId));
+            List<long> ids = _Smb.OpenObjects(containerId);
+            ids.AddRange(_Nfs.DelegatedObjects(containerId));
+            return Task.FromResult(ids);
         }
 
         #endregion

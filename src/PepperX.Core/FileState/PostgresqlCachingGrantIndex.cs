@@ -7,13 +7,14 @@ namespace PepperX.Core.FileState
     using Npgsql;
     using NpgsqlTypes;
     using PepperX.Core.Database.Postgresql;
+    using PepperX.Core.Enums;
 
     /// <summary>
     /// Finds caching grants of the whole cluster in <c>fs_caching_grants</c>.
     /// <para>
-    /// Which containers can have grants (those with an SMB share or with a grant) is remembered for at most
-    /// <see cref="KnownFor"/>, and read again only when a write asks. A share grants nothing until every controller has had
-    /// twice that long to learn of it (<see cref="NewShareWait"/>), so no controller misses a grant.
+    /// Which containers can have grants (those with an SMB share, an NFS export, or a grant), and of which protocols, is remembered for
+    /// at most <see cref="KnownFor"/>, and read again only when a write asks. A share or export grants nothing until every controller
+    /// has had twice that long to learn of it (<see cref="NewShareWait"/>), so no controller misses a grant.
     /// </para>
     /// </summary>
     public sealed class PostgresqlCachingGrantIndex : ICachingGrantIndex
@@ -26,7 +27,7 @@ namespace PepperX.Core.FileState
         public static readonly TimeSpan KnownFor = TimeSpan.FromSeconds(1);
 
         /// <summary>
-        /// How long after a controller learned of a share it begins to grant caching in it.
+        /// How long after a controller learned of a share or export it begins to grant caching in it.
         /// </summary>
         public static readonly TimeSpan NewShareWait = TimeSpan.FromSeconds(2);
 
@@ -34,11 +35,13 @@ namespace PepperX.Core.FileState
 
         #region Private-Members
 
-        // Distinct containers by one index probe each, however many grants there are.
+        private const int _Nfs = 1;
+        private const int _Smb = 2;
+        // Distinct containers by one index probe each, however many grants there are. The second column says of which protocols.
         private const string _Containers =
-            "WITH RECURSIVE g(c) AS (SELECT min(container_id) FROM fs_caching_grants WHERE object_id IS NOT NULL " +
-            "UNION ALL SELECT (SELECT min(n.container_id) FROM fs_caching_grants n WHERE n.object_id IS NOT NULL AND n.container_id > g.c) FROM g WHERE g.c IS NOT NULL) " +
-            "SELECT container_id FROM smb_shares UNION SELECT c FROM g WHERE c IS NOT NULL;";
+            "WITH RECURSIVE g(p, c) AS (SELECT v.p, (SELECT min(f.container_id) FROM fs_caching_grants f WHERE f.protocol = v.p AND f.object_id IS NOT NULL) FROM (VALUES ('Nfs'), ('Smb')) AS v(p) " +
+            "UNION ALL SELECT g.p, (SELECT min(n.container_id) FROM fs_caching_grants n WHERE n.protocol = g.p AND n.object_id IS NOT NULL AND n.container_id > g.c) FROM g WHERE g.c IS NOT NULL) " +
+            "SELECT container_id, 2 FROM smb_shares UNION SELECT container_id, 1 FROM nfs_exports UNION SELECT c, CASE p WHEN 'Nfs' THEN 1 ELSE 2 END FROM g WHERE c IS NOT NULL;";
         private const string _Held = "EXISTS (SELECT 1 FROM fs_caching_grants g WHERE g.container_id = @c AND g.object_id = ";
         // A key's object is always told, so that it is found again after the change. Folders matter only while something is held.
         private const string _Find =
@@ -51,7 +54,7 @@ namespace PepperX.Core.FileState
             "WHERE " + _Held + "e.parent_id);";
         private readonly NpgsqlDataSource _DataSource;
         private readonly object _Lock = new object();
-        private HashSet<string>? _Known = null;
+        private Dictionary<string, int>? _Known = null;
         private long _KnownAt = 0;
         private Task? _Reading = null;
 
@@ -74,18 +77,18 @@ namespace PepperX.Core.FileState
         #region Public-Methods
 
         /// <inheritdoc/>
-        public ValueTask<bool> MayHoldAsync(string containerId, CancellationToken token)
+        public ValueTask<bool> MayHoldAsync(string containerId, FileStateProtocolEnum? except, CancellationToken token)
         {
-            HashSet<string>? known;
+            Dictionary<string, int>? known;
             long age;
             lock (_Lock)
             {
                 known = _Known;
                 age = Environment.TickCount64 - _KnownAt;
             }
-            if (known == null || age >= KnownFor.TotalMilliseconds) return new ValueTask<bool>(ReadAsync(containerId, token));
+            if (known == null || age >= KnownFor.TotalMilliseconds) return new ValueTask<bool>(ReadAsync(containerId, except, token));
             if (age >= KnownFor.TotalMilliseconds / 2) _ = StartReading();
-            return new ValueTask<bool>(known.Contains(containerId));
+            return new ValueTask<bool>(Holds(known, containerId, except));
         }
 
         /// <inheritdoc/>
@@ -172,10 +175,16 @@ namespace PepperX.Core.FileState
 
         #region Private-Methods
 
-        private async Task<bool> ReadAsync(string containerId, CancellationToken token)
+        private static bool Holds(Dictionary<string, int> known, string containerId, FileStateProtocolEnum? except)
+        {
+            int others = except == null ? _Nfs | _Smb : except == FileStateProtocolEnum.Nfs ? _Smb : _Nfs;
+            return known.TryGetValue(containerId, out int protocols) && (protocols & others) != 0;
+        }
+
+        private async Task<bool> ReadAsync(string containerId, FileStateProtocolEnum? except, CancellationToken token)
         {
             await StartReading().WaitAsync(token).ConfigureAwait(false);
-            lock (_Lock) return _Known!.Contains(containerId);
+            lock (_Lock) return Holds(_Known!, containerId, except);
         }
 
         private Task StartReading()
@@ -190,11 +199,15 @@ namespace PepperX.Core.FileState
         private async Task ReadContainersAsync()
         {
             long started = Environment.TickCount64;
-            HashSet<string> containers = new HashSet<string>(StringComparer.Ordinal);
+            Dictionary<string, int> containers = new Dictionary<string, int>(StringComparer.Ordinal);
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(_Containers))
             await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(CancellationToken.None).ConfigureAwait(false))
             {
-                while (await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false)) containers.Add(reader.GetString(0));
+                while (await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false))
+                {
+                    string id = reader.GetString(0);
+                    containers[id] = containers.GetValueOrDefault(id) | reader.GetInt32(1);
+                }
             }
             lock (_Lock)
             {

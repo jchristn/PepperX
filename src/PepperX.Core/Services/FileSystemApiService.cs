@@ -422,10 +422,7 @@ namespace PepperX.Core.Services
             {
                 return new FsEntry { ObjectId = container.RootObjectId, Kind = FsEntryKindEnum.Directory };
             }
-            string? path = await Names.PathOfAsync(container.Id, objectId, token).ConfigureAwait(false);
-            FsEntry? entry = path != null ? await LookupAsync(container, path, token).ConfigureAwait(false) : null;
-            if (entry == null || entry.ObjectId != objectId) throw Stale(container, objectId);
-            return entry;
+            return await Names.FindAsync(container.Id, objectId, token).ConfigureAwait(false) ?? throw Stale(container, objectId);
         }
 
         // What an object ID names, also a file whose last name went while a client has it open (F26): for reading, writing, locking, and

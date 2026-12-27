@@ -203,6 +203,15 @@ What stays, a tenant's administrator releases: **Open files and locks** in the d
 [the management API](WARDEN_REST_API.md#open-files-and-locks). The Warden that serves the client lets go of the lock too. A client that
 is still there loses it without being asked ([what it sees](REST_API.md#open-files-and-locks)).
 
+### No delegations
+
+Nobody gets an NFSv4 delegation through Warden, so no write waits for a client of Warden to answer. A write through Warden does take back the
+delegations of the nodes' own clients ([NFS.md](NFS.md#delegations)).
+
+They stay off on purpose, as oplocks and leases do [over SMB](WARDEN_SMB.md#locks-and-share-modes). A client with a delegation opens and reads
+the file without asking Warden. That would skip the permission check and the audit log, and withdrawing the container or the caller's permission
+would not take effect at once. A recall would also have to go from a node through Warden to the client, and the nodes have no such channel.
+
 ## Snapshots
 
 Every folder has a hidden `.snapshot` with the container's snapshots, as on a node ([NFS.md](NFS.md#snapshots)). Warden checks the

@@ -29,6 +29,22 @@ namespace PepperX.Core.Events
         }
 
         /// <summary>
+        /// Whether an NFSv4 client asked for the operation: the NFS server of this controller has recalled the delegations of its other
+        /// clients that are in the way.
+        /// </summary>
+        internal static bool IsNfsV4
+        {
+            get
+            {
+                for (ChangeOrigin? origin = _Current.Value; origin != null; origin = origin._Outer)
+                {
+                    if (!Volatile.Read(ref origin._Ended) && origin._IsNfsV4) return true;
+                }
+                return false;
+            }
+        }
+
+        /// <summary>
         /// Whether the operation moves the times of the folders it changes itself.
         /// </summary>
         internal static bool MovesFolderTimes
@@ -68,18 +84,20 @@ namespace PepperX.Core.Events
         private readonly string? _SmbShareId;
         private readonly bool _MovesFolderTimes;
         private readonly bool _KeepsFolder;
+        private readonly bool _IsNfsV4;
         private bool _Ended = false;
 
         #endregion
 
         #region Constructors-and-Factories
 
-        private ChangeOrigin(ChangeOrigin? outer, string? smbShareId, bool movesFolderTimes, bool keepsFolder)
+        private ChangeOrigin(ChangeOrigin? outer, string? smbShareId, bool movesFolderTimes, bool keepsFolder, bool isNfsV4)
         {
             _Outer = outer;
             _SmbShareId = smbShareId;
             _MovesFolderTimes = movesFolderTimes;
             _KeepsFolder = keepsFolder;
+            _IsNfsV4 = isNfsV4;
         }
 
         /// <summary>
@@ -91,7 +109,18 @@ namespace PepperX.Core.Events
         /// <returns>The scope; dispose it at the operation's end.</returns>
         internal static ChangeOrigin Begin(string? smbShareId, bool movesFolderTimes, bool keepsFolder = false)
         {
-            ChangeOrigin origin = new ChangeOrigin(_Current.Value, smbShareId, movesFolderTimes, keepsFolder);
+            ChangeOrigin origin = new ChangeOrigin(_Current.Value, smbShareId, movesFolderTimes, keepsFolder, false);
+            _Current.Value = origin;
+            return origin;
+        }
+
+        /// <summary>
+        /// Begin an operation of an NFSv4 client.
+        /// </summary>
+        /// <returns>The mark, to dispose when the operation ends.</returns>
+        internal static ChangeOrigin BeginNfsV4()
+        {
+            ChangeOrigin origin = new ChangeOrigin(_Current.Value, null, false, false, true);
             _Current.Value = origin;
             return origin;
         }

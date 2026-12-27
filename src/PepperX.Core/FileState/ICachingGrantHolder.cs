@@ -11,9 +11,17 @@ namespace PepperX.Core.FileState
     public interface ICachingGrantHolder
     {
         /// <summary>
-        /// The protocol. Changes its own clients make are not brought to it: its server has dealt with them, on every node.
+        /// The protocol. The server of a protocol deals with the changes its own clients make, on this node or on all
+        /// (<see cref="CoversOtherNodes"/>).
         /// </summary>
         FileStateProtocolEnum Protocol { get; }
+
+        /// <summary>
+        /// Whether the protocol's server takes back the grants of every node for a change that one of its own clients makes, so that
+        /// such a change is not brought to the holder at all. If not, it is, and the grants of this node are spared
+        /// (<see cref="CachingRecall.WrittenBy"/>).
+        /// </summary>
+        bool CoversOtherNodes { get; }
 
         /// <summary>
         /// Whether a client of this node holds a grant on an object that an access conflicts with. It is asked for every read and

@@ -52,8 +52,8 @@ gave the same counts as Durable with 0.3.1 and was not run again.
 | Suite | Passed | Failed as expected | Failed unexpectedly | Not run |
 |---|---:|---:|---:|---:|
 | NFSv4.0 | 410 | 9 | 0 | 270 |
-| NFSv4.1 | 152 | 32 | 0 | 82 |
-| NFSv4.2 | 152 | 46 | 0 | 68 |
+| NFSv4.1 | 160 | 24 | 0 | 82 |
+| NFSv4.2 | 160 | 38 | 0 | 68 |
 
-Most tests that did not run need something the suite does not ask for by default: special files, delegations, pNFS layouts,
+Most tests that did not run need something the suite does not ask for by default: special files, pNFS layouts,
 Kerberos, or a server restart in the middle of the run.

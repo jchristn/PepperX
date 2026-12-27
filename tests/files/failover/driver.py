@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 The failover driver (run.sh and run.bat start it). It runs two nodes on one database, takes one of them away while clients
-hold locks and write, and checks what the clients and the database say afterwards. It controls the containers of the
+hold locks and write (every scenario but coherence), and checks what the clients and the database say afterwards. It controls the containers of the
 compose project PROJECT through the Docker socket.
 
 Scenarios (SCENARIOS, default all):
@@ -13,6 +13,9 @@ Scenarios (SCENARIOS, default all):
                 (pin-a). The client reclaims from the resumed node, and the competitor stays refused.
   long-pause    node-a is paused until the competitor has the lock, then resumed. The first client must not write under
                 its lock any more, and node-a must serve new work again.
+  coherence     No node goes. One client caches a file it reads over NFSv4 from node-a, under a delegation; another changes it
+                over SMB, and over REST, on node-b. Then the other way round: the SMB client caches a file it keeps open, under
+                a lease, and the NFS client changes it. Every open after a change must read what the change wrote.
 
 Each scenario runs every protocol of PROTOCOLS ("3 4.0 4.1 smb") at the same time, on a file of its own. A listed
 exception in expected-failures.txt (scenario.protocol.check) does not fail the run; one that passes does.
@@ -30,12 +33,13 @@ import time
 
 PROJECT = os.environ["PROJECT"]
 PROTOCOLS = os.environ.get("PROTOCOLS", "3 4.0 4.1 smb").split()
-SCENARIOS = os.environ.get("SCENARIOS", "kill client-died short-pause long-pause").split()
+SCENARIOS = os.environ.get("SCENARIOS", "coherence kill client-died short-pause long-pause").split()
 LEASE = int(os.environ.get("LEASE", "90"))
 GRACE = int(os.environ.get("GRACE", "90"))
 RESULTS = "/results"
 JANITOR = 60            # Cluster.JanitorIntervalSeconds, the longest a lapsed lease can wait for its grace period
 SLACK = 45              # reconnects, health checks, and a busy machine
+ROUNDS = 30             # changes of each kind in the coherence scenario
 SETTLE = 8              # seconds the holder writes before the node goes
 RECORD = 64
 REFUSED = ("EAGAIN", "EACCES")      # what fcntl says when another process has the lock; anything else is a fault
@@ -294,6 +298,81 @@ def grant_note(pair, since, what):
     pair.note("the competitor got the lock %.1f s after %s" % (grant["t1"] - since, what) if grant else "the competitor never got the lock")
 
 
+def delegations():
+    return int(sql("SELECT count(*) FROM fs_caching_grants WHERE protocol = 'Nfs' AND recall_requested_utc IS NULL"))
+
+
+def leases(name):
+    """SMB leases that let a client cache reads of a file."""
+    return int(sql("SELECT count(*) FROM fs_caching_grants WHERE protocol = 'Smb' AND lease_state & 1 = 1 AND object_id IN (SELECT object_id FROM entries WHERE name = '%s')" % name))
+
+
+def coherence(export):
+    """A client that caches and a client that writes, on two nodes and over two protocols. The mounts keep attributes for ten minutes, so only a recall makes them ask."""
+    if "smb" not in PROTOCOLS or not [p for p in PROTOCOLS if p.startswith("4")]:
+        log("  coherence needs smb and an NFSv4 version in PROTOCOLS")
+        return
+    directory = "%s/coherence" % RESULTS
+    os.makedirs(directory, exist_ok=True)
+    wait("no grace period", lambda: grace_row() is None, GRACE + JANITOR)
+    go_home()
+    # Without closetimeo=0 the client keeps a file open for a second after its program closed it, and an open to write keeps a file
+    # from being delegated.
+    smb = "/mnt/coherence-smb"
+    run("client-2", "mkdir -p %s; for i in $(seq 30); do mount -t cifs -o username=guest,password=,vers=3.1.1,actimeo=600,closetimeo=0,nosharesock //vip-b/%s %s 2>/tmp/mount.err "
+        "&& exit 0; sleep 2; done; cat /tmp/mount.err; exit 1" % (smb, export, smb))
+    for version in [p for p in PROTOCOLS if p.startswith("4")]:
+        name = "coherence.%s" % version
+        nfs = "/mnt/coherence-%s" % version
+        run("client-1", "mkdir -p %s; for i in $(seq 30); do mount -t nfs -o vers=%s,proto=tcp,hard,actimeo=600 vip-a:/%s %s 2>/tmp/mount.err && exit 0; sleep 2; done; cat /tmp/mount.err; exit 1"
+            % (nfs, version, export, nfs))
+        time.sleep(3)       # nothing is delegated in the first moments of an export
+        shared = "read-by-nfs-%s" % version
+        run("client-2", "echo first > %s/%s" % (smb, shared))
+        run("client-1", "cat %s/%s" % (nfs, shared))
+        writers = {
+            "smb": lambda text: run("client-2", "echo '%s' > %s/%s" % (text, smb, shared)),
+            "rest": lambda text: run("node-b", "echo '%s' | curl -s -f -o /dev/null -X PUT --data-binary @- 'http://127.0.0.1:8000/v1.0/containers/%s/object?key=%s'" % (text, export, shared)),
+        }
+        for writer, write in writers.items():
+            stale, cached, slow = [], 0, 0.0
+            for n in range(ROUNDS):
+                text = "%s %d" % (writer, n)
+                start = time.time()
+                write(text)
+                slow = max(slow, time.time() - start)
+                for look in range(2):
+                    got = run("client-1", "cat %s/%s" % (nfs, shared)).strip()
+                    if got != text:
+                        stale.append("%r instead of %r" % (got, text))
+                cached += delegations()
+            result("%s.%s-write-is-read-over-nfs" % (name, writer), not stale, "%d of %d reads: %s" % (len(stale), 2 * ROUNDS, stale[0]) if stale else "%d changes" % ROUNDS)
+            result("%s.%s-reader-had-delegations" % (name, writer), cached >= ROUNDS / 2, "after %d of %d reads" % (cached, ROUNDS))
+            result("%s.%s-write-does-not-wait-long" % (name, writer), slow < 10, "%.1f s at most" % slow)
+
+        kept = "read-by-smb-%s" % version
+        run("client-1", "echo first > %s/%s" % (nfs, kept))
+        stale, leased = [], 0
+        for n in range(ROUNDS):
+            text = "nfs %d" % n
+            # A program that has read the file and keeps it open keeps the lease, until the change breaks it. An open file does not get
+            # a broken lease back, so each change has a program of its own.
+            docker("exec", "-d", box("client-2"), "sh", "-c", "exec 3<%s/%s; cat <&3 >/dev/null; exec sleep 600" % (smb, kept))
+            leased += wait("the SMB client's lease", lambda: leases(kept) > 0, 5) is not None
+            run("client-1", "echo '%s' > %s/%s" % (text, nfs, kept))
+            for look in range(2):
+                got = run("client-2", "cat %s/%s" % (smb, kept)).strip()
+                if got != text:
+                    stale.append("%r instead of %r" % (got, text))
+            run("client-2", "pkill -f '[s]leep 600'", check=False)
+        result("%s.nfs-write-is-read-over-smb" % name, not stale, "%d of %d reads: %s" % (len(stale), 2 * ROUNDS, stale[0]) if stale else "%d changes" % ROUNDS)
+        result("%s.smb-reader-had-leases" % name, leased >= ROUNDS / 2, "before %d of %d changes" % (leased, ROUNDS))
+        run("client-1", "umount %s" % nfs)
+    run("client-2", "umount %s || umount -l %s" % (smb, smb))
+    for node in ("node-a", "node-b"):
+        docker("cp", box(node) + ":/app/logs/pepperx.log", "%s/%s.log" % (directory, node), check=False)
+
+
 def kill(export):
     pairs = begin("kill", "vip-a", export)
     gone = time.time()
@@ -421,7 +500,7 @@ def main():
     except RuntimeError as failure:
         log("cannot set up: %s" % failure)
         return 3
-    steps = {"kill": kill, "client-died": client_died, "short-pause": lambda e: pause("short-pause", e, False), "long-pause": lambda e: pause("long-pause", e, True)}
+    steps = {"coherence": coherence, "kill": kill, "client-died": client_died, "short-pause": lambda e: pause("short-pause", e, False), "long-pause": lambda e: pause("long-pause", e, True)}
     for scenario in SCENARIOS:
         log("== %s" % scenario)
         try:

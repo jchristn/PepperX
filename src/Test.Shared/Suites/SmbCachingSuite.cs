@@ -62,8 +62,8 @@ namespace Test.Shared.Suites
 
         private const string _SuiteId = "SmbCaching";
         private const string _OneNode = "Two controllers on one database exist only in Durable mode";
-        private const string _User = "alice";
-        private const string _Password = "correct-horse-battery";
+        internal const string User = "alice";
+        internal const string Password = "correct-horse-battery";
         private const string _Json = "application/json";
         private const int _MinimumLeaseSeconds = 15;
         // DELETE, READ_ATTRIBUTES, and SYNCHRONIZE.
@@ -124,7 +124,7 @@ namespace Test.Shared.Suites
             return new TestCaseDescriptor(_SuiteId, caseId, caseId + " " + displayName, body);
         }
 
-        private static int FreePort()
+        internal static int FreePort()
         {
             TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
@@ -133,14 +133,14 @@ namespace Test.Shared.Suites
             return port;
         }
 
-        private static void Enable(PepperXSettings settings)
+        internal static void Enable(PepperXSettings settings)
         {
             settings.Smb.Enabled = true;
             settings.Smb.Hostname = "127.0.0.1";
             settings.Smb.Port = FreePort();
         }
 
-        private static byte[] Bytes(string text)
+        internal static byte[] Bytes(string text)
         {
             return Encoding.UTF8.GetBytes(text);
         }
@@ -152,20 +152,20 @@ namespace Test.Shared.Suites
                 Enable(settings);
                 more?.Invoke(settings);
             }, ct).ConfigureAwait(false);
-            await server.Server.SmbAccounts!.CreateAsync(new SmbAccountRequest { Name = _User, Password = _Password }, ct).ConfigureAwait(false);
+            await server.Server.SmbAccounts!.CreateAsync(new SmbAccountRequest { Name = User, Password = Password }, ct).ConfigureAwait(false);
             return server;
         }
 
-        private static async Task<string> ShareAsync(PepperXServer server, HttpClient http, CancellationToken ct)
+        internal static async Task<string> ShareAsync(PepperXServer server, HttpClient http, CancellationToken ct)
         {
             string container = "cache-" + Guid.NewGuid().ToString("N").Substring(0, 12);
             await SendAsync(http, HttpMethod.Put, "/v1.0/containers", "{\"Name\":\"" + container + "\"}", ct).ConfigureAwait(false);
-            await server.SmbShares!.CreateAsync(new SmbShareRequest { Name = container, ContainerName = container, ClientNetworks = new List<string> { "127.0.0.0/8" }, Accounts = new List<string> { _User } }, ct).ConfigureAwait(false);
+            await server.SmbShares!.CreateAsync(new SmbShareRequest { Name = container, ContainerName = container, ClientNetworks = new List<string> { "127.0.0.0/8" }, Accounts = new List<string> { User } }, ct).ConfigureAwait(false);
             await server.Smb!.RefreshAsync(ct).ConfigureAwait(false);
             return container;
         }
 
-        private static async Task<string> SendAsync(HttpClient http, HttpMethod method, string path, string? json, CancellationToken ct)
+        internal static async Task<string> SendAsync(HttpClient http, HttpMethod method, string path, string? json, CancellationToken ct)
         {
             using (HttpRequestMessage request = new HttpRequestMessage(method, path))
             {
@@ -179,7 +179,7 @@ namespace Test.Shared.Suites
             }
         }
 
-        private static async Task PutAsync(HttpClient http, string container, string key, string text, CancellationToken ct)
+        internal static async Task PutAsync(HttpClient http, string container, string key, string text, CancellationToken ct)
         {
             using (ByteArrayContent content = new ByteArrayContent(Bytes(text)))
             using (HttpResponseMessage response = await http.PutAsync("/v1.0/containers/" + container + "/object?key=" + Uri.EscapeDataString(key), content, ct).ConfigureAwait(false))
@@ -188,29 +188,29 @@ namespace Test.Shared.Suites
             }
         }
 
-        private static Task DeleteAsync(HttpClient http, string container, string key, CancellationToken ct)
+        internal static Task DeleteAsync(HttpClient http, string container, string key, CancellationToken ct)
         {
             return SendAsync(http, HttpMethod.Delete, "/v1.0/containers/" + container + "/object?key=" + Uri.EscapeDataString(key), null, ct);
         }
 
-        private static Task<string> GetAsync(HttpClient http, string container, string key, CancellationToken ct)
+        internal static Task<string> GetAsync(HttpClient http, string container, string key, CancellationToken ct)
         {
             return SendAsync(http, HttpMethod.Get, "/v1.0/containers/" + container + "/object?key=" + Uri.EscapeDataString(key), null, ct);
         }
 
-        private static async Task CommandAsync(HttpClient http, string container, string key, string command, CancellationToken ct, params string[] arguments)
+        internal static async Task CommandAsync(HttpClient http, string container, string key, string command, CancellationToken ct, params string[] arguments)
         {
             await SendAsync(http, HttpMethod.Post, "/v1.0/containers/" + container + "/command?key=" + Uri.EscapeDataString(key), JsonSerializer.Serialize(new { Command = command, Arguments = arguments }), ct).ConfigureAwait(false);
         }
 
-        private static Task MoveAsync(HttpClient http, string container, string from, string to, CancellationToken ct, bool replace = false)
+        internal static Task MoveAsync(HttpClient http, string container, string from, string to, CancellationToken ct, bool replace = false)
         {
             return SendAsync(http, HttpMethod.Post, "/v1.0/containers/" + container + "/fs/rename", JsonSerializer.Serialize(new { SourcePath = from, TargetPath = to, Replace = replace }), ct);
         }
 
-        private static Task<SmbLeaseHolder> HoldAsync(PepperXServer server, PepperXSettings settings, string container, CancellationToken ct)
+        internal static Task<SmbLeaseHolder> HoldAsync(PepperXServer server, PepperXSettings settings, string container, CancellationToken ct)
         {
-            return SmbLeaseHolder.ConnectAsync(server, settings.Smb.Port, container, _User, _Password, ct);
+            return SmbLeaseHolder.ConnectAsync(server, settings.Smb.Port, container, User, Password, ct);
         }
 
         private static async Task<SmbFolderHolder> HoldFolderAsync(PepperXServer server, string container, CancellationToken ct)
@@ -229,7 +229,7 @@ namespace Test.Shared.Suites
             await using RestTestServer server = await StartAsync(ct).ConfigureAwait(false);
             string container = await ShareAsync(server.Server, server.Client, ct).ConfigureAwait(false);
             await using SmbLeaseHolder a = await HoldAsync(server.Server, server.Settings!, container, ct).ConfigureAwait(false);
-            await using SmbTestClient b = await SmbTestClient.ConnectAsync(server.Settings!.Smb.Port, container, _User, _Password, ct).ConfigureAwait(false);
+            await using SmbTestClient b = await SmbTestClient.ConnectAsync(server.Settings!.Smb.Port, container, User, Password, ct).ConfigureAwait(false);
             await PutAsync(server.Client, container, "f.txt", "v1", ct).ConfigureAwait(false);
             await a.BrokenByAsync("another client's open", "f.txt", _Rwh, () => b.Share.Files.ReadAllBytesAsync("f.txt", ct), ct, _Rh).ConfigureAwait(false);
             await a.BrokenByAsync("another client's write", "f.txt", _Rh, () => b.WriteAtAsync("f.txt", 0, Bytes("v2"), ct), ct).ConfigureAwait(false);
@@ -529,7 +529,7 @@ namespace Test.Shared.Suites
             await PutAsync(http, container, "docs/f.txt", "v1", ct).ConfigureAwait(false);
             await PutAsync(http, container, "far/f.txt", "v1", ct).ConfigureAwait(false);
             await using SmbFolderHolder a = await HoldFolderAsync(server.Server, container, ct).ConfigureAwait(false);
-            await using SmbTestClient b = await SmbTestClient.ConnectAsync(server.Settings!.Smb.Port, container, _User, _Password, ct).ConfigureAwait(false);
+            await using SmbTestClient b = await SmbTestClient.ConnectAsync(server.Settings!.Smb.Port, container, User, Password, ct).ConfigureAwait(false);
             List<string> stale = new List<string>();
             async Task TryAsync(string what, string folder, Func<Task> change)
             {
@@ -577,11 +577,11 @@ namespace Test.Shared.Suites
                 settings.Files.LockLeaseSeconds = _MinimumLeaseSeconds;
                 more?.Invoke(settings);
             }, ct).ConfigureAwait(false);
-            await cluster.NodeA.SmbAccounts!.CreateAsync(new SmbAccountRequest { Name = _User, Password = _Password }, ct).ConfigureAwait(false);
+            await cluster.NodeA.SmbAccounts!.CreateAsync(new SmbAccountRequest { Name = User, Password = Password }, ct).ConfigureAwait(false);
             return cluster;
         }
 
-        private static HttpClient Rest(PepperXSettings settings)
+        internal static HttpClient Rest(PepperXSettings settings)
         {
             return new HttpClient { BaseAddress = new Uri("http://127.0.0.1:" + settings.Rest.Port) };
         }
@@ -594,7 +594,7 @@ namespace Test.Shared.Suites
             await cluster.NodeB.Smb!.RefreshAsync(ct).ConfigureAwait(false);
             await PutAsync(http, container, "f.txt", "v1", ct).ConfigureAwait(false);
             await using SmbLeaseHolder a = await HoldAsync(cluster.NodeA, cluster.SettingsA, container, ct).ConfigureAwait(false);
-            await using SmbTestClient b = await SmbTestClient.ConnectAsync(cluster.SettingsB.Smb.Port, container, _User, _Password, ct).ConfigureAwait(false);
+            await using SmbTestClient b = await SmbTestClient.ConnectAsync(cluster.SettingsB.Smb.Port, container, User, Password, ct).ConfigureAwait(false);
             await a.BrokenByAsync("a write on the other node", "f.txt", _Rh, () => b.WriteAtAsync("f.txt", 0, Bytes("v2"), ct), ct).ConfigureAwait(false);
 
             // What the holder wrote, and only then gave its lease up, is there for the client of the other node.
@@ -645,7 +645,7 @@ namespace Test.Shared.Suites
             await cluster.NodeB.Smb!.RefreshAsync(ct).ConfigureAwait(false);
             await PutAsync(http, container, "docs/f.txt", "v1", ct).ConfigureAwait(false);
             await using SmbFolderHolder a = await HoldFolderAsync(cluster.NodeA, container, ct).ConfigureAwait(false);
-            await using SmbTestClient b = await SmbTestClient.ConnectAsync(cluster.SettingsB.Smb.Port, container, _User, _Password, ct).ConfigureAwait(false);
+            await using SmbTestClient b = await SmbTestClient.ConnectAsync(cluster.SettingsB.Smb.Port, container, User, Password, ct).ConfigureAwait(false);
             List<string> stale = new List<string>();
             async Task TryAsync(string what, Func<Task> change)
             {
@@ -667,7 +667,7 @@ namespace Test.Shared.Suites
             string container = await ShareAsync(cluster.NodeA, http, ct).ConfigureAwait(false);
             await cluster.NodeB.Smb!.RefreshAsync(ct).ConfigureAwait(false);
             await PutAsync(http, container, "f.txt", "v1", ct).ConfigureAwait(false);
-            await using SmbTestClient writer = await SmbTestClient.ConnectAsync(cluster.SettingsA.Smb.Port, container, _User, _Password, ct).ConfigureAwait(false);
+            await using SmbTestClient writer = await SmbTestClient.ConnectAsync(cluster.SettingsA.Smb.Port, container, User, Password, ct).ConfigureAwait(false);
             await using SmbLeaseHolder b = await HoldAsync(cluster.NodeB, cluster.SettingsB, container, ct).ConfigureAwait(false);
             OpenCifsClientOpenHandle open = await writer.OpenAsync("f.txt", SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
             await writer.Connection.WriteAsync(open, Bytes("v2"), 0, ct).ConfigureAwait(false);
@@ -697,7 +697,7 @@ namespace Test.Shared.Suites
             Check.True(view.State.Opens.All(open => open.EffectiveCaching == Smb2LeaseState.None), "nothing is cached any more");
         }
 
-        private static void Between(TimeSpan took, double least, double most, string what)
+        internal static void Between(TimeSpan took, double least, double most, string what)
         {
             Check.True(took.TotalSeconds >= least && took.TotalSeconds < most, what + " took " + took.TotalSeconds.ToString("0.00", CultureInfo.InvariantCulture) + " s, not " + least.ToString(CultureInfo.InvariantCulture) + " to " + most.ToString(CultureInfo.InvariantCulture));
         }

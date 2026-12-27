@@ -36,7 +36,8 @@ namespace PepperX.Core.FileState
             string match = FileStateSql.Match(open.FileKey);
             await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
             {
-                return await CheckOpenCoreAsync(connection, null, open, match, scope, now, false, cancellationToken).ConfigureAwait(false);
+                // OpenNFS asks this before an NFS 4.0 open, and refuses the open itself: the recall has to be asked for here.
+                return await CheckOpenCoreAsync(connection, null, open, match, scope, now, cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -88,23 +89,24 @@ namespace PepperX.Core.FileState
                 bool conflict = false;
                 foreach (NfsStateOpen o in opens)
                 {
-                    if (IsForeign(o.InstanceId, o.ClientKey, delegation, dead) && (write || (o.ShareAccess & 2U) != 0U || (o.ShareDeny & 1U) != 0U)) conflict = true;
+                    if (IsForeign(o.ClientKey, delegation, dead) && (write || (o.ShareAccess & 2U) != 0U || (o.ShareDeny & 1U) != 0U)) conflict = true;
                 }
                 foreach (NfsStateLock l in locks)
                 {
-                    if (IsForeign(l.InstanceId, l.ClientKey, delegation, dead) && (write || l.Exclusive)) conflict = true;
+                    if (IsForeign(l.ClientKey, delegation, dead) && (write || l.Exclusive)) conflict = true;
                 }
                 foreach (NfsStateDelegation d in delegations)
                 {
-                    if (IsForeign(d.InstanceId, d.ClientKey, delegation, dead) && (write || d.Kind == NfsDelegationKind.Write)) conflict = true;
+                    if (IsForeign(d.ClientKey, delegation, dead) && (write || d.Kind == NfsDelegationKind.Write)) conflict = true;
                 }
+                FileStateObjectReference? target = Resolve(delegation.FileKey);
+                if (!conflict && target != null) conflict = await FileStateAcrossProtocols.ForbidsDelegationAsync(connection, tx, target, write, now, cancellationToken).ConfigureAwait(false);
                 if (conflict)
                 {
                     await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
                     return false;
                 }
 
-                FileStateObjectReference? target = Resolve(delegation.FileKey);
                 await using (NpgsqlCommand cmd = new NpgsqlCommand(
                     "INSERT INTO fs_caching_grants (protocol, grant_key, kind, file_key, file_match, container_id, object_id, client_key, instance_id, node_id, granted_utc) " +
                     "VALUES (@p, @k, @kind, @f, @m, @cid, @oid, @c, @i, @n, @now) " +
@@ -126,6 +128,7 @@ namespace PepperX.Core.FileState
                     await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 }
                 await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+                if (target != null && NfsCachingGrantHolder.IsRecalled(delegation.InstanceId)) _Here.Add(delegation.DelegationKey, target.ObjectId);
                 return true;
             }
         }
@@ -140,6 +143,63 @@ namespace PepperX.Core.FileState
                 FileStateSql.AddText(cmd, "k", delegationKey);
                 await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
+            _Here.Remove(delegationKey);
+        }
+
+        /// <inheritdoc />
+        public bool HasDelegationHere(long objectId)
+        {
+            return _Here.Holds(objectId);
+        }
+
+        /// <inheritdoc />
+        public async Task<IReadOnlyList<NfsStateDelegation>> RecallDelegationsAsync(string containerId, long objectId, string? sparedInstance, string? sparedClient, CancellationToken token)
+        {
+            DateTimeOffset now = _Clock.GetUtcNow();
+            string[] known = _Here.KeysOf(objectId);
+            List<NfsStateDelegation> stored = new List<NfsStateDelegation>();
+            List<NfsStateDelegation> held = new List<NfsStateDelegation>();
+            List<string> gone = new List<string>();
+            List<string> ask = new List<string>();
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(_SelectForRecall))
+            {
+                FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
+                FileStateSql.AddText(cmd, "cid", containerId);
+                FileStateSql.AddLong(cmd, "oid", objectId);
+                FileStateSql.AddTime(cmd, "now", now);
+                FileStateSql.AddTime(cmd, "stale", StaleBefore(now));
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        NfsStateDelegation delegation = ReadDelegation(reader);
+                        stored.Add(delegation);
+                        if (!NfsCachingGrantHolder.IsRecalled(delegation.InstanceId)) continue;
+                        if (String.Equals(delegation.InstanceId, sparedInstance, StringComparison.Ordinal) || String.Equals(delegation.ClientKey, sparedClient, StringComparison.Ordinal)) continue;
+                        if (reader.GetBoolean(6))
+                        {
+                            gone.Add(delegation.DelegationKey);
+                            continue;
+                        }
+                        held.Add(delegation);
+                        if (!reader.GetBoolean(5)) ask.Add(delegation.DelegationKey);
+                    }
+                }
+            }
+            _Here.Reconcile(known, stored);
+            foreach (string key in gone) await RemoveDelegationAsync(key, token).ConfigureAwait(false);
+            if (ask.Count == 0) return held;
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "WITH asked AS (UPDATE fs_caching_grants SET recall_requested_utc = @now WHERE protocol = @p AND open_id IS NULL AND grant_key = ANY(@ks) AND recall_requested_utc IS NULL RETURNING instance_id) " +
+                "SELECT pg_notify(@ch, 'r|' || instance_id) FROM asked GROUP BY instance_id;"))
+            {
+                FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
+                FileStateSql.AddTextArray(cmd, "ks", ask.ToArray());
+                FileStateSql.AddText(cmd, "ch", FileStateSql.Channel);
+                FileStateSql.AddTime(cmd, "now", now);
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+            return held;
         }
 
         /// <inheritdoc />
@@ -181,7 +241,7 @@ namespace PepperX.Core.FileState
                     if (kind == NfsStateIoKind.Read && d.Kind != NfsDelegationKind.Write) continue;
                     conflicting.Add(d);
                 }
-                foreach (NfsStateDelegation d in conflicting) await MarkRecallAsync(connection, tx, d.DelegationKey, now, token).ConfigureAwait(false);
+                foreach (NfsStateDelegation d in conflicting) await MarkRecallAsync(connection, tx, d, now, token).ConfigureAwait(false);
                 await tx.CommitAsync(token).ConfigureAwait(false);
             }
             return conflicting;
@@ -191,15 +251,46 @@ namespace PepperX.Core.FileState
 
         #region Private-Methods
 
+        // An open of the filesystem API or of a server outside the cluster waits here for a delegation to come back. A client of an NFS
+        // server of the cluster is told to try again (NFS4ERR_DELAY).
+        private bool WaitsForRecall(NfsStateOpen open, FileStateGuard? guard, NfsStateOpenResult result)
+        {
+            return Delegations != null && (guard != null || !NfsCachingGrantHolder.IsRecalled(open.InstanceId)) && Resolve(open.FileKey) != null
+                && result.ConflictingDelegation != null && NfsCachingGrantHolder.IsRecalled(result.ConflictingDelegation.InstanceId);
+        }
+
+        // Delegations whose recall was asked for before this no longer count.
+        private DateTimeOffset StaleBefore(DateTimeOffset now)
+        {
+            return Delegations == null ? DateTimeOffset.UnixEpoch : now.Subtract(Delegations.RevokeAfter);
+        }
+
         private async Task<NfsStateOpenResult> AddOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, FileStateGuard? guard, CancellationToken token)
         {
             ArgumentNullException.ThrowIfNull(open);
+            while (true)
+            {
+                NfsStateOpenResult? result = await TryOpenAsync(open, scope, now, guard, token).ConfigureAwait(false);
+                if (result != null) return result;
+                await Delegations!.RecallForStateAsync(Resolve(open.FileKey)!, open.ClientKey, token).ConfigureAwait(false);
+                now = _Clock.GetUtcNow();
+            }
+        }
+
+        // Null when a delegation has to be taken back first; nothing is recorded then.
+        private async Task<NfsStateOpenResult?> TryOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, FileStateGuard? guard, CancellationToken token)
+        {
             string match = FileStateSql.Match(open.FileKey);
             await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
                 await PostgresqlFileStateOwnerStore.EnterAsync(connection, tx, FileStateSql.Nfs, FileStateSql.LockName(Resolve(open.FileKey), match), guard, now, token).ConfigureAwait(false);
-                NfsStateOpenResult result = await CheckOpenCoreAsync(connection, tx, open, match, scope, now, true, token).ConfigureAwait(false);
+                NfsStateOpenResult result = await CheckOpenCoreAsync(connection, tx, open, match, scope, now, token).ConfigureAwait(false);
+                if (WaitsForRecall(open, guard, result))
+                {
+                    await tx.RollbackAsync(token).ConfigureAwait(false);
+                    return null;
+                }
                 if (result.Succeeded) await WriteOpenAsync(connection, tx, open, match, token).ConfigureAwait(false);
                 await tx.CommitAsync(token).ConfigureAwait(false);
                 return result;
@@ -245,7 +336,7 @@ namespace PepperX.Core.FileState
             }
         }
 
-        private async Task<NfsStateOpenResult> CheckOpenCoreAsync(NpgsqlConnection connection, NpgsqlTransaction? tx, NfsStateOpen open, string match, NfsStateConflictScope scope, DateTimeOffset now, bool markRecall, CancellationToken token)
+        private async Task<NfsStateOpenResult> CheckOpenCoreAsync(NpgsqlConnection connection, NpgsqlTransaction? tx, NfsStateOpen open, string match, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken token)
         {
             List<NfsStateDelegation> delegations = await ReadDelegationsAsync(connection, tx, match, token).ConfigureAwait(false);
             List<NfsStateOpen> opens = await ReadOpensAsync(connection, tx, match, token).ConfigureAwait(false);
@@ -264,7 +355,7 @@ namespace PepperX.Core.FileState
                     continue;
                 }
 
-                if (markRecall && tx != null) await MarkRecallAsync(connection, tx, delegation.DelegationKey, now, token).ConfigureAwait(false);
+                await MarkRecallAsync(connection, tx, delegation, now, token).ConfigureAwait(false);
                 return NfsStateOpenResult.DelegationConflict(delegation);
             }
 
@@ -350,22 +441,23 @@ namespace PepperX.Core.FileState
             cmd.Parameters.AddWithValue("dw", (shareDeny & 2U) != 0U);
         }
 
-        private static async Task MarkRecallAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string delegationKey, DateTimeOffset now, CancellationToken token)
+        private static async Task MarkRecallAsync(NpgsqlConnection connection, NpgsqlTransaction? tx, NfsStateDelegation delegation, DateTimeOffset now, CancellationToken token)
         {
             await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                "UPDATE fs_caching_grants SET recall_requested_utc = COALESCE(recall_requested_utc, @now) WHERE protocol = @p AND open_id IS NULL AND grant_key = @k;", connection, tx))
+                "WITH asked AS (UPDATE fs_caching_grants SET recall_requested_utc = @now WHERE protocol = @p AND open_id IS NULL AND grant_key = @k AND recall_requested_utc IS NULL RETURNING instance_id) " +
+                "SELECT pg_notify(@ch, 'r|' || instance_id) FROM asked;", connection, tx))
             {
                 FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
-                FileStateSql.AddText(cmd, "k", delegationKey);
+                FileStateSql.AddText(cmd, "k", delegation.DelegationKey);
+                FileStateSql.AddText(cmd, "ch", FileStateSql.Channel);
                 FileStateSql.AddTime(cmd, "now", now);
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
         }
 
-        private static bool IsForeign(string instanceId, string clientKey, NfsStateDelegation delegation, HashSet<string> dead)
+        private static bool IsForeign(string clientKey, NfsStateDelegation delegation, HashSet<string> dead)
         {
-            return !String.Equals(instanceId, delegation.InstanceId, StringComparison.Ordinal)
-                && !String.Equals(clientKey, delegation.ClientKey, StringComparison.Ordinal)
+            return !String.Equals(clientKey, delegation.ClientKey, StringComparison.Ordinal)
                 && !dead.Contains(clientKey);
         }
 
@@ -388,12 +480,14 @@ namespace PepperX.Core.FileState
             return result;
         }
 
-        private static async Task<List<NfsStateDelegation>> ReadDelegationsAsync(NpgsqlConnection connection, NpgsqlTransaction? tx, string match, CancellationToken token)
+        private async Task<List<NfsStateDelegation>> ReadDelegationsAsync(NpgsqlConnection connection, NpgsqlTransaction? tx, string match, CancellationToken token)
         {
             List<NfsStateDelegation> result = new List<NfsStateDelegation>();
             await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                "SELECT " + _DelegationColumns + " FROM fs_caching_grants g WHERE g.protocol = @p AND g.open_id IS NULL AND g.file_match = @m ORDER BY g.id;", connection, tx))
+                "SELECT " + _DelegationColumns + " FROM fs_caching_grants g WHERE g.protocol = @p AND g.open_id IS NULL AND g.file_match = @m " +
+                "AND (g.recall_requested_utc IS NULL OR g.recall_requested_utc > @stale OR g.instance_id LIKE '%" + NfsCachingGrantHolder.NotRecalledSuffix + "') ORDER BY g.id;", connection, tx))
             {
+                FileStateSql.AddTime(cmd, "stale", StaleBefore(_Clock.GetUtcNow()));
                 FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
                 FileStateSql.AddText(cmd, "m", match);
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))

@@ -229,7 +229,8 @@ clients lock the same files, mount with `cache=none`, or reach the files over on
 ### What breaks a client's cache
 
 An oplock or a lease lets a client keep a file's data, its writes, or its open handle to itself. Before anything else changes the file,
-the client is told to give that up, whichever controller it is connected to:
+the client is told to give that up, whichever controller it is connected to. NFSv4 clients give up their
+[delegations](NFS.md#delegations) in the same way:
 
 | Change | What is taken back |
 |--------|--------------------|
@@ -252,8 +253,8 @@ Directory leases, Level II oplocks, and leases that only cache reads are taken b
 - **Renaming a folder over SMB** first asks every client to close the files and folders in it that it only keeps open in its cache. One that a
   program still has open refuses the rename, as on Windows.
 - **A new share grants no oplock, lease, or durable handle for its first 2 seconds**, until every controller has learned of it (Durable mode).
-- **What it costs.** A write to a container that has no SMB share sends nothing more to the database. In a container with a share a write
-  sends two more statements, one before it and one after.
+- **What it costs.** A write to a container that has no SMB share and no NFS export sends nothing more to the database. In a container with
+  either, or both, a write sends two more statements, one before it and one after.
 - **Rolling upgrades.** A controller of an earlier version breaks nothing for changes over the other protocols. Upgrade every
   controller before relying on it.
 

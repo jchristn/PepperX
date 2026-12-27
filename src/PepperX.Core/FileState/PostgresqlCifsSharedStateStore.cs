@@ -61,6 +61,16 @@ namespace PepperX.Core.FileState
             }
         }
 
+        /// <inheritdoc />
+        public NfsCachingGrantHolder? Delegations { get; set; } = null;
+
+        #endregion
+
+        #region Internal-Members
+
+        // Told the NFS instance whose delegations another controller, or an open on this one, asked back.
+        internal Action<string>? RecallRequested { get; set; } = null;
+
         #endregion
 
         #region Private-Members
@@ -275,6 +285,19 @@ namespace PepperX.Core.FileState
             ArgumentNullException.ThrowIfNull(file);
             ArgumentNullException.ThrowIfNull(own);
             ArgumentNullException.ThrowIfNull(guard);
+            FileStateObjectReference? target = Resolve(file);
+            bool recalls = Delegations != null && await Delegations.MayHoldAsync(target, token).ConfigureAwait(false);
+            while (true)
+            {
+                CifsReplaceOutcomeEnum? outcome = await TryReplaceOwnAsync(file, own, guard, recalls ? target : null, token).ConfigureAwait(false);
+                if (outcome.HasValue) return outcome.Value;
+                await Delegations!.RecallForStateAsync(target!, null, token).ConfigureAwait(false);
+            }
+        }
+
+        // Null when a delegation has to be taken back first; nothing is recorded then.
+        private async Task<CifsReplaceOutcomeEnum?> TryReplaceOwnAsync(OpenCifsSharedFileKey file, CifsOwnState own, FileStateGuard guard, FileStateObjectReference? delegable, CancellationToken token)
+        {
             string match = Match(file);
             DateTimeOffset now = _Clock.GetUtcNow();
             SemaphoreSlim gate = GateOf(match);
@@ -292,6 +315,12 @@ namespace PepperX.Core.FileState
                     CifsReplaceOutcomeEnum allowed = read.State.Version != own.Version || CifsOwnState.Overreaches(read.Live, next)
                         ? CifsReplaceOutcomeEnum.Changed
                         : await CheckForeignAsync(connection, tx, file, read.Live, next, now, token).ConfigureAwait(false);
+                    if (allowed == CifsReplaceOutcomeEnum.Replaced && delegable != null && FileStateAcrossProtocols.AddsWriter(read.Live, next)
+                        && await FileStateAcrossProtocols.IsDelegatedAsync(connection, tx, delegable, null, token).ConfigureAwait(false))
+                    {
+                        await tx.RollbackAsync(token).ConfigureAwait(false);
+                        return null;
+                    }
                     if (allowed != CifsReplaceOutcomeEnum.Replaced)
                     {
                         // The change keeps its place in the order, so an earlier one that is still on its way is not applied.
@@ -333,6 +362,7 @@ namespace PepperX.Core.FileState
             if (!expected.Key.Equals(replacement.Key)) throw new ArgumentException("The expected and replacement states must describe the same file.", nameof(replacement));
             cancellationToken.ThrowIfCancellationRequested();
             string match = Match(expected.Key);
+            FileStateObjectReference? delegated = null;
             SemaphoreSlim gate = GateOf(match);
             await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
@@ -343,6 +373,8 @@ namespace PepperX.Core.FileState
                 DateTimeOffset now = _Clock.GetUtcNow();
                 long version;
                 OpenCifsSharedFileState next = FileStateAcrossProtocols.WithoutForeign(replacement);
+                FileStateObjectReference? target = Resolve(expected.Key);
+                bool recalls = Delegations != null && FileStateAcrossProtocols.AddsWriter(expected, next) && await Delegations.MayHoldAsync(target, cancellationToken).ConfigureAwait(false);
                 await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
                 await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
                 {
@@ -370,14 +402,28 @@ namespace PepperX.Core.FileState
                         return false;
                     }
 
-                    version = await WriteStateAsync(connection, tx, next, match, null, held, cancellationToken).ConfigureAwait(false);
-                    await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+                    if (recalls && await FileStateAcrossProtocols.IsDelegatedAsync(connection, tx, target!, null, cancellationToken).ConfigureAwait(false))
+                    {
+                        await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                        delegated = target;
+                    }
+                    else
+                    {
+                        version = await WriteStateAsync(connection, tx, next, match, null, held, cancellationToken).ConfigureAwait(false);
+                        await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+                        Remember(match, next.WithVersion(version));
+                    }
                 }
-                Remember(match, next.WithVersion(version));
             }
             finally
             {
                 gate.Release();
+            }
+            if (delegated != null)
+            {
+                // The server reads the state again and tries once more.
+                await Delegations!.RecallForStateAsync(delegated, null, cancellationToken).ConfigureAwait(false);
+                return false;
             }
             Wake(match);
             return true;
@@ -646,6 +692,16 @@ namespace PepperX.Core.FileState
             waiter?.TrySetResult(true);
         }
 
+        /// <summary>
+        /// Listen from now on: a controller that serves NFS has to hear of recalls, also without an SMB server.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal Task ListenAsync(CancellationToken token)
+        {
+            return EnsureListeningAsync(token);
+        }
+
         private async Task EnsureListeningAsync(CancellationToken token)
         {
             if (Volatile.Read(ref _ListenTask) != null) return;
@@ -673,7 +729,7 @@ namespace PepperX.Core.FileState
         private async Task ListenLoopAsync(TaskCompletionSource<bool> listening)
         {
             CancellationToken token = _Stop.Token;
-            using LivenessHandle? live = Liveness?.RegisterWaiting("files.state-listener", "Hears of changed SMB opens and break requests on other controllers.");
+            using LivenessHandle? live = Liveness?.RegisterWaiting("files.state-listener", "Hears of changed SMB opens, and of break and recall requests, on other controllers.");
             while (!token.IsCancellationRequested)
             {
                 try
@@ -719,6 +775,10 @@ namespace PepperX.Core.FileState
                 long id;
                 TaskCompletionSource<bool>? pending;
                 if (Int64.TryParse(rest, NumberStyles.None, CultureInfo.InvariantCulture, out id) && _PendingBreaks.TryGetValue(id, out pending)) pending.TrySetResult(true);
+            }
+            else if (kind == 'r')
+            {
+                RecallRequested?.Invoke(rest);
             }
             else if (kind == 'b')
             {

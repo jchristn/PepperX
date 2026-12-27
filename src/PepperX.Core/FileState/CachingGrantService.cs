@@ -32,6 +32,7 @@ namespace PepperX.Core.FileState
         private readonly System.Collections.Concurrent.ConcurrentDictionary<long, long> _ReadChecks = new System.Collections.Concurrent.ConcurrentDictionary<long, long>();
         private const int _MaxReadChecks = 10000;
         private const int _ReadCheckMs = 1000;
+        private const FileStateProtocolEnum _CachesWrites = FileStateProtocolEnum.Smb;
 
         #endregion
 
@@ -92,7 +93,7 @@ namespace PepperX.Core.FileState
         public async ValueTask<CachingChange?> BeginAsync(string containerId, IReadOnlyCollection<string> keys, IReadOnlyCollection<string>? folders, bool wholeContainer, CancellationToken token, bool later = false)
         {
             FileStateProtocolEnum? origin = Origin();
-            if (!Concerns(origin, false) || !await _Index.MayHoldAsync(containerId, token).ConfigureAwait(false)) return null;
+            if (!await ConcernsAsync(containerId, origin, false, token).ConfigureAwait(false)) return null;
             CachingChange change = new CachingChange(this, containerId, origin) { WholeContainer = wholeContainer };
             foreach (string key in keys) change.Keys.Add(key);
             if (folders != null) change.Folders.AddRange(folders);
@@ -110,7 +111,7 @@ namespace PepperX.Core.FileState
         /// <returns>Task.</returns>
         public async Task RecallFolderAsync(string containerId, long folderId, CancellationToken token)
         {
-            if (_Names == null || !await _Index.MayHoldAsync(containerId, token).ConfigureAwait(false)) return;
+            if (_Names == null || !await ConcernsAsync(containerId, null, true, token).ConfigureAwait(false)) return;
             string? path = await _Names.PathOfAsync(containerId, folderId, token).ConfigureAwait(false);
             if (String.IsNullOrEmpty(path)) return;
             CachingChange change = new CachingChange(this, containerId, null);
@@ -132,8 +133,8 @@ namespace PepperX.Core.FileState
             {
                 if (!changes.TryGetValue(row.ContainerId, out CachingChange? change))
                 {
-                    if (!Concerns(null, false) || !await _Index.MayHoldAsync(row.ContainerId, token).ConfigureAwait(false)) continue;
-                    change = new CachingChange(this, row.ContainerId, null);
+                    if (!await ConcernsAsync(row.ContainerId, null, false, token).ConfigureAwait(false)) continue;
+                    change = new CachingChange(this, row.ContainerId, null) { IsGone = true };
                     changes[row.ContainerId] = change;
                 }
                 change.Keys.Add(row.Key);
@@ -148,12 +149,13 @@ namespace PepperX.Core.FileState
         /// <param name="containerId">Container.</param>
         /// <param name="objectId">Object.</param>
         /// <param name="writtenBy">See <see cref="CachingRecall.WrittenBy"/>.</param>
+        /// <param name="isBuffered">See <see cref="CachingRecall.IsBuffered"/>.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The change, to dispose after it commits; null when nothing in the container can be cached.</returns>
-        public async ValueTask<CachingChange?> BeginCommitAsync(string containerId, long objectId, FileStateProtocolEnum? writtenBy, CancellationToken token)
+        public async ValueTask<CachingChange?> BeginCommitAsync(string containerId, long objectId, FileStateProtocolEnum? writtenBy, bool isBuffered, CancellationToken token)
         {
-            if (!Concerns(null, true) || !await _Index.MayHoldAsync(containerId, token).ConfigureAwait(false)) return null;
-            CachingChange change = new CachingChange(this, containerId, null, true, writtenBy);
+            if (!await ConcernsAsync(containerId, null, true, token).ConfigureAwait(false)) return null;
+            CachingChange change = new CachingChange(this, containerId, null, true, writtenBy, isBuffered);
             change.ObjectIds.Add(objectId);
             await RecallAsync(change, token).ConfigureAwait(false);
             return change;
@@ -189,7 +191,8 @@ namespace PepperX.Core.FileState
         /// <returns>Task.</returns>
         public Task RecallAsync(string containerId, long objectId, CachingConflictEnum conflict, CancellationToken token)
         {
-            return RecallAsync(new CachingRecall(containerId, objectId, conflict, Timeout()), Origin(), false, token);
+            FileStateProtocolEnum? origin = Origin();
+            return RecallAsync(new CachingRecall(containerId, objectId, conflict, Timeout(), origin), origin, false, token);
         }
 
         /// <summary>
@@ -201,7 +204,7 @@ namespace PepperX.Core.FileState
         /// <returns>Task.</returns>
         public async ValueTask RecallWritesAsync(string containerId, string key, CancellationToken token)
         {
-            if (!Concerns(Origin(), false) || !await _Index.MayHoldAsync(containerId, token).ConfigureAwait(false)) return;
+            if (!await MayHoldWritesAsync(containerId, token).ConfigureAwait(false)) return;
             foreach (CachingTarget target in await _Index.FindAsync(containerId, new string[] { key }, Array.Empty<long>(), token).ConfigureAwait(false))
             {
                 if (!target.IsListing && target.MayBeHeld) await RecallAsync(containerId, target.ObjectId, CachingConflictEnum.Read, token).ConfigureAwait(false);
@@ -218,13 +221,12 @@ namespace PepperX.Core.FileState
         /// <returns>True if there may have been some, so the file must be looked at again.</returns>
         public async ValueTask<bool> RecallForReadAsync(string containerId, long objectId, CancellationToken token)
         {
-            FileStateProtocolEnum? origin = Origin();
-            if (!Concerns(origin, false)) return false;
+            if (Origin() == _CachesWrites) return false;
             bool here = IsHeldHere(objectId, CachingConflictEnum.Read);
             if (!here)
             {
                 if (_ReadChecks.TryGetValue(objectId, out long last) && Environment.TickCount64 - last < _ReadCheckMs) return false;
-                if (!await _Index.MayHoldAsync(containerId, token).ConfigureAwait(false)) return false;
+                if (!await MayHoldWritesAsync(containerId, token).ConfigureAwait(false)) return false;
             }
             bool held = here;
             foreach (CachingTarget target in await _Index.FindAsync(containerId, Array.Empty<string>(), new long[] { objectId }, token).ConfigureAwait(false))
@@ -236,12 +238,14 @@ namespace PepperX.Core.FileState
         }
 
         /// <summary>
-        /// The file protocol whose server the current request came to, if it deals with its own clients' grants; null for any other.
+        /// The file protocol whose server the current request came to, if it deals with its own clients' grants; null for any other,
+        /// NFSv3 among them, which knows nothing of the delegations of NFSv4 clients.
         /// </summary>
         /// <returns>Protocol, or null.</returns>
         public static FileStateProtocolEnum? Origin()
         {
-            return ChangeOrigin.SmbShareId != null ? FileStateProtocolEnum.Smb : null;
+            if (ChangeOrigin.SmbShareId != null) return FileStateProtocolEnum.Smb;
+            return ChangeOrigin.IsNfsV4 ? FileStateProtocolEnum.Nfs : null;
         }
 
         #endregion
@@ -251,7 +255,7 @@ namespace PepperX.Core.FileState
         // A Memory-mode value expired. The caller holds its container's gate, so clients are told in the background.
         internal void ExpiredInMemory(string containerId, string key, long objectId)
         {
-            ValueTask<bool> held = _Index.MayHoldAsync(containerId, CancellationToken.None);
+            ValueTask<bool> held = _Index.MayHoldAsync(containerId, null, CancellationToken.None);
             if (held.IsCompletedSuccessfully && !held.Result) return;
             using (ExecutionContext.SuppressFlow())
             {
@@ -286,7 +290,7 @@ namespace PepperX.Core.FileState
             TimeSpan timeout = Timeout();
             List<Task> recalls = new List<Task>(held.Count);
             foreach (KeyValuePair<long, CachingConflictEnum> target in held)
-                recalls.Add(RecallAsync(new CachingRecall(change.ContainerId, target.Key, target.Value, timeout, change.WrittenBy), change.Origin, change.IsCommit, token));
+                recalls.Add(RecallAsync(new CachingRecall(change.ContainerId, target.Key, target.Value, timeout, change.WrittenBy ?? change.Origin, change.IsBuffered) { IsGone = change.IsGone }, change.Origin, change.IsCommit, token));
             await Task.WhenAll(recalls).ConfigureAwait(false);
         }
 
@@ -298,17 +302,25 @@ namespace PepperX.Core.FileState
         {
             foreach (ICachingGrantHolder holder in _Holders)
             {
-                if (commit || holder.Protocol != origin) await holder.RecallAsync(recall, token).ConfigureAwait(false);
+                if (commit || holder.Protocol != origin || !holder.CoversOtherNodes) await holder.RecallAsync(recall, token).ConfigureAwait(false);
             }
         }
 
-        private bool Concerns(FileStateProtocolEnum? origin, bool commit)
+        // Whether a change can be in the way of a grant in the container.
+        private ValueTask<bool> ConcernsAsync(string containerId, FileStateProtocolEnum? origin, bool commit, CancellationToken token)
         {
+            FileStateProtocolEnum? except = null;
             foreach (ICachingGrantHolder holder in _Holders)
             {
-                if (commit || holder.Protocol != origin) return true;
+                if (!commit && holder.Protocol == origin && holder.CoversOtherNodes) except = origin;
             }
-            return false;
+            return _Index.MayHoldAsync(containerId, except, token);
+        }
+
+        // Whether clients may hold writes back: SMB clients do. NFS clients are given read delegations only.
+        private ValueTask<bool> MayHoldWritesAsync(string containerId, CancellationToken token)
+        {
+            return Origin() == _CachesWrites ? new ValueTask<bool>(false) : _Index.MayHoldAsync(containerId, FileStateProtocolEnum.Nfs, token);
         }
 
         private TimeSpan Timeout()

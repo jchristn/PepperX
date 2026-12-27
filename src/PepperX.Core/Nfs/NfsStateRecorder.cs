@@ -5,13 +5,16 @@ namespace PepperX.Core.Nfs
     using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
+    using OpenNFS.Server.Delegations;
     using OpenNFS.Server.State;
+    using PepperX.Core.FileState;
     using PepperX.Core.Telemetry;
 
     /// <summary>
     /// The NFS state store as OpenNFS sees it, recording what never reaches the file system: OPEN, CLOSE, LOCK, LOCKT, and
     /// LOCKU as operations (analytics, metrics, and spans), refused locks and opens, delegation recalls, and reclaims (FP14).
-    /// Every call goes to the store unchanged; only the holder named in a refused lock is shortened (<see cref="NfsLockHolder"/>).
+    /// Calls go to the store unchanged, except that the holder named in a refused lock is shortened (<see cref="NfsLockHolder"/>), and
+    /// that PepperX decides which delegations are given out and recalls those of other controllers itself (FP13).
     /// </summary>
     public sealed class NfsStateRecorder : NfsStateForwarder
     {
@@ -110,6 +113,25 @@ namespace PepperX.Core.Nfs
         }
 
         /// <inheritdoc />
+        public override Task<bool> TryAddDelegationAsync(NfsStateDelegation delegation, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(delegation);
+            // Read delegations only: a client that reclaims one after a failure may ask for the other kind, which the settings do not
+            // prevent.
+            FileStateObjectReference? file = NfsFrontend.ResolveStateFileKey(delegation.FileKey);
+            if (file == null || delegation.Kind != NfsDelegationKind.Read || !_Files.MayDelegate(file.ContainerId)) return Task.FromResult(false);
+            return Inner.TryAddDelegationAsync(delegation, now, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public override Task<IReadOnlyList<NfsStateDelegation>> RequestDelegationRecallAsync(string fileKey, string instanceId, NfsStateIoKind kind, DateTimeOffset now, CancellationToken token)
+        {
+            // OpenNFS asks before each change. The change itself recalls the delegations of other controllers and waits for them, for
+            // this protocol as for any other (CachingGrantService).
+            return Task.FromResult<IReadOnlyList<NfsStateDelegation>>(Array.Empty<NfsStateDelegation>());
+        }
+
+        /// <inheritdoc />
         public override async Task<IReadOnlyList<NfsStateDelegation>> GetRecallRequestsAsync(string instanceId, CancellationToken cancellationToken)
         {
             // OpenNFS polls this for the delegations it must recall. A request stays listed until the client gives the delegation
@@ -143,6 +165,7 @@ namespace PepperX.Core.Nfs
             // OpenNFS checks an NFS 4.0 open before it adds it. A refusal ends the OPEN; one that may go on is recorded then.
             long start = Stopwatch.GetTimestamp();
             NfsStateOpenResult result = await Inner.CheckOpenAsync(open, scope, now, cancellationToken).ConfigureAwait(false);
+            _Files.ForgetRead();
             if (result.Succeeded) return result;
             FileStateTelemetry.RecordConflict(FileOperationTelemetry.Nfs, result.ConflictingDelegation != null ? FileStateTelemetry.KindDelegation : FileStateTelemetry.KindShare);
             _Files.RecordState("OPEN", _Conflict, start, open.FileKey, null, null);
@@ -172,6 +195,8 @@ namespace PepperX.Core.Nfs
             }
             finally
             {
+                // It may have waited for another client.
+                _Files.ForgetRead();
                 _Files.RecordState(operation, status, start, fileKey, span, error);
             }
         }

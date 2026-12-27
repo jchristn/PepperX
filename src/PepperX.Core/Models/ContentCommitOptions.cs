@@ -77,6 +77,11 @@ namespace PepperX.Core.Models
         /// </summary>
         internal FileStateProtocolEnum? WrittenBy { get; set; } = null;
 
+        /// <summary>
+        /// The data was held back in this controller's buffer (<see cref="PepperX.Core.FileState.CachingRecall.IsBuffered"/>).
+        /// </summary>
+        internal bool IsBuffered { get; set; } = false;
+
         #endregion
 
         #region Constructors-and-Factories

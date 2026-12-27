@@ -22,6 +22,9 @@ namespace PepperX.Core.FileState
         /// <inheritdoc/>
         public FileStateProtocolEnum Protocol { get; } = FileStateProtocolEnum.Smb;
 
+        /// <inheritdoc/>
+        public bool CoversOtherNodes { get; } = true;
+
         /// <summary>
         /// What the clients of this node cache of an object. Null while this node serves no SMB.
         /// </summary>

@@ -24,6 +24,8 @@ namespace PepperX.Core.FileState
 
         internal FileStateProtocolEnum? WrittenBy { get; }
 
+        internal bool IsBuffered { get; }
+
         internal HashSet<string> Keys { get; } = new HashSet<string>(StringComparer.Ordinal);
 
         internal HashSet<long> ObjectIds { get; } = new HashSet<long>();
@@ -32,6 +34,9 @@ namespace PepperX.Core.FileState
         internal List<string> Folders { get; } = new List<string>();
 
         internal bool WholeContainer { get; set; } = false;
+
+        // See CachingRecall.IsGone.
+        internal bool IsGone { get; init; } = false;
 
         #endregion
 
@@ -44,13 +49,14 @@ namespace PepperX.Core.FileState
 
         #region Constructors-and-Factories
 
-        internal CachingChange(CachingGrantService service, string containerId, FileStateProtocolEnum? origin, bool isCommit = false, FileStateProtocolEnum? writtenBy = null)
+        internal CachingChange(CachingGrantService service, string containerId, FileStateProtocolEnum? origin, bool isCommit = false, FileStateProtocolEnum? writtenBy = null, bool isBuffered = false)
         {
             _Service = service;
             ContainerId = containerId;
             Origin = origin;
             IsCommit = isCommit;
             WrittenBy = writtenBy;
+            IsBuffered = isBuffered;
         }
 
         #endregion

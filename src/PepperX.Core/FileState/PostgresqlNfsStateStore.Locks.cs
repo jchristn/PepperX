@@ -156,8 +156,22 @@ namespace PepperX.Core.FileState
         private async Task<NfsStateLockResult> AcquireAsync(NfsStateLock wanted, string? identity, string? reclaimKey, NfsStateConflictScope scope, DateTimeOffset now, FileStateGuard? guard, CancellationToken token)
         {
             ArgumentNullException.ThrowIfNull(wanted);
-            string match = FileStateSql.Match(wanted.FileKey);
             FileStateObjectReference? target = Resolve(wanted.FileKey);
+            // An NFS client with a delegation gives out read locks itself, so it has to return it before another has an exclusive one.
+            bool recalls = wanted.Exclusive && Delegations != null && await Delegations.MayHoldAsync(target, token).ConfigureAwait(false);
+            while (true)
+            {
+                NfsStateLockResult? result = await TryAcquireAsync(wanted, target, recalls, identity, reclaimKey, scope, now, guard, token).ConfigureAwait(false);
+                if (result != null) return result;
+                await Delegations!.RecallForStateAsync(target!, wanted.ClientKey, token).ConfigureAwait(false);
+                now = _Clock.GetUtcNow();
+            }
+        }
+
+        // Null when a delegation has to be taken back first; nothing is recorded then.
+        private async Task<NfsStateLockResult?> TryAcquireAsync(NfsStateLock wanted, FileStateObjectReference? target, bool recalls, string? identity, string? reclaimKey, NfsStateConflictScope scope, DateTimeOffset now, FileStateGuard? guard, CancellationToken token)
+        {
+            string match = FileStateSql.Match(wanted.FileKey);
             await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
@@ -172,6 +186,12 @@ namespace PepperX.Core.FileState
                     if (guard != null) await tx.CommitAsync(token).ConfigureAwait(false);
                     else await tx.RollbackAsync(token).ConfigureAwait(false);
                     return conflict != null ? NfsStateLockResult.Denied(conflict) : NfsStateLockResult.LimitExceededResult;
+                }
+
+                if (recalls && await FileStateAcrossProtocols.IsDelegatedAsync(connection, tx, target!, wanted.ClientKey, token).ConfigureAwait(false))
+                {
+                    await tx.RollbackAsync(token).ConfigureAwait(false);
+                    return null;
                 }
 
                 await ReplaceOwnerRangesAsync(connection, tx, wanted, match, target, ownerRanges, identity, reclaimKey, token).ConfigureAwait(false);

@@ -32,11 +32,23 @@ namespace PepperX.Core.FileState
         public TimeSpan Timeout { get; }
 
         /// <summary>
-        /// For the commit of written data that this node held back: the protocol whose clients wrote it, which was already in the way
-        /// of that protocol's grants on this node when it was written. A holder of this protocol leaves its grants on this node alone,
-        /// so a client keeps what it caches of its own writes. Null for every other access, and for data of several protocols.
+        /// The protocol whose client makes the change, or wrote the data that is committed, when its server on this node has already
+        /// dealt with that protocol's grants here. A holder of this protocol leaves its grants on this node alone, so a client keeps
+        /// what it caches of its own writes. Null for every other access, and for data of several protocols.
         /// </summary>
         public FileStateProtocolEnum? WrittenBy { get; }
+
+        /// <summary>
+        /// The commit of data that this node held back, made while the file's buffer is locked. The grants of this node were taken
+        /// back when the data was written, and those given since saw it.
+        /// </summary>
+        public bool IsBuffered { get; }
+
+        /// <summary>
+        /// Whether the object is gone already, as after expiry. A client is told, and one whose protocol can say no more about the object
+        /// is not waited for.
+        /// </summary>
+        public bool IsGone { get; init; } = false;
 
         #endregion
 
@@ -50,8 +62,9 @@ namespace PepperX.Core.FileState
         /// <param name="conflict">What is done to it.</param>
         /// <param name="timeout">How long clients have.</param>
         /// <param name="writtenBy">See <see cref="WrittenBy"/>.</param>
+        /// <param name="isBuffered">See <see cref="IsBuffered"/>.</param>
         /// <exception cref="ArgumentNullException">ContainerId is null or empty.</exception>
-        public CachingRecall(string containerId, long objectId, CachingConflictEnum conflict, TimeSpan timeout, FileStateProtocolEnum? writtenBy = null)
+        public CachingRecall(string containerId, long objectId, CachingConflictEnum conflict, TimeSpan timeout, FileStateProtocolEnum? writtenBy = null, bool isBuffered = false)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
             ContainerId = containerId;
@@ -59,6 +72,7 @@ namespace PepperX.Core.FileState
             Conflict = conflict;
             Timeout = timeout;
             WrittenBy = writtenBy;
+            IsBuffered = isBuffered;
         }
 
         #endregion

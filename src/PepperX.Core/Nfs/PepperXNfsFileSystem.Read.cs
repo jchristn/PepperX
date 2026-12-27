@@ -73,7 +73,7 @@ namespace PepperX.Core.Nfs
                 NfsTarget directory = await ResolveDirectoryAsync(request.DirectorySourcePath, request.Caller, request.CancellationToken).ConfigureAwait(false);
                 scope.Container = directory.Served.Container.Name;
                 Require(directory, NfsPermissions.Execute);
-                NfsObjectRecord? child = await _Files.NfsLookupAsync(directory.Served.Container, directory.Record.Entry, request.EntryName, request.CancellationToken).ConfigureAwait(false);
+                NfsObjectRecord? child = await LookupAsync(directory, request.EntryName, request.CancellationToken).ConfigureAwait(false);
                 if (child == null)
                 {
                     // Only where the folder holds no entry of that name: one made by another protocol comes first.
@@ -202,7 +202,8 @@ namespace PepperX.Core.Nfs
                 if (target.Record.Row != null && target.Record.Row.ValueType != ValueTypeEnum.String)
                     throw new IOException("'" + target.Record.Entry.Path + "' is a structured value; read it over RESP or the value routes.");
                 if (request.Offset > long.MaxValue) return new NfsReadFileResponse(Array.Empty<byte>(), true);
-                FileReadResult read = await _Data.ReadAsync(target.ObjectId, (long)request.Offset, (int)Math.Min(request.Count, (uint)_Settings.Nfs.MaxIoBytes), request.CancellationToken).ConfigureAwait(false);
+                // Reading first takes back what an SMB client caches of the file.
+                FileReadResult read = await ChangeAsync(() => _Data.ReadAsync(target.ObjectId, (long)request.Offset, (int)Math.Min(request.Count, (uint)_Settings.Nfs.MaxIoBytes), request.CancellationToken)).ConfigureAwait(false);
                 scope.BytesOut = read.Data.Length;
                 return new NfsReadFileResponse(read.Data, read.Eof);
             });
@@ -259,7 +260,7 @@ namespace PepperX.Core.Nfs
                 }
                 long parentId = await _Files.NfsParentIdAsync(target.Served.Container, target.Record.Entry, request.CancellationToken).ConfigureAwait(false);
                 if (parentId == 0) return new NfsGetParentResponse(null);
-                NfsObjectRecord? parent = await _Files.NfsLocateAsync(target.Served.Container, parentId, request.CancellationToken).ConfigureAwait(false);
+                NfsObjectRecord? parent = await LocateAsync(target.Served.Container, parentId, request.CancellationToken).ConfigureAwait(false);
                 if (parent == null) return new NfsGetParentResponse(null);
                 return new NfsGetParentResponse(await InfoOfAsync(target.Served, parent, request.CancellationToken).ConfigureAwait(false));
             });
@@ -323,6 +324,7 @@ namespace PepperX.Core.Nfs
                     _Logging?.Debug(_Header + "closing object " + id.ObjectId + " after its last NFS open: " + ex.Message);
                 }
                 await ReleaseAsync(id.ObjectId, request.CancellationToken).ConfigureAwait(false);
+                ForgetRead();
             }
             return NfsObjectReferenceResponse.Acknowledged;
         }
@@ -357,8 +359,12 @@ namespace PepperX.Core.Nfs
             NfsServedExport? served = snapshot.ByName(full);
             if (served != null)
             {
-                if (!Admits(served, caller)) return Missing(_AbsentId);
-                NfsObjectRecord? root = await _Files.NfsLocateAsync(served.Container, served.RootObjectId, token).ConfigureAwait(false);
+                if (!Admits(served, caller))
+                {
+                    NoteRefused(served, caller);
+                    return Missing(_AbsentId);
+                }
+                NfsObjectRecord? root = await LocateAsync(served.Container, served.RootObjectId, token).ConfigureAwait(false);
                 if (root == null) return Missing(_AbsentId);
                 return await InfoOfAsync(served, root, token).ConfigureAwait(false);
             }

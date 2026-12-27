@@ -22,6 +22,11 @@ namespace Test.Shared.FileProtocols
         /// </summary>
         public byte[] Folder { get; }
 
+        /// <summary>
+        /// The delegation the last open came with, or null.
+        /// </summary>
+        public OpenNfsV40Delegation? Delegation { get; private set; } = null;
+
         private readonly OpenNfsClient _Client;
         private readonly ulong _Id;
         private readonly string _Owner;
@@ -43,11 +48,14 @@ namespace Test.Shared.FileProtocols
         /// <param name="name">What the client calls itself. The same name after a restart is the same client.</param>
         /// <param name="folder">Folder in the root.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="callbackAddress">Universal address of its callback service (<see cref="NfsV40CallbackListener"/>); null for none.</param>
         /// <returns>The client.</returns>
-        public static async Task<NfsV40TestClient> StartAsync(OpenNfsClient client, string name, string folder, CancellationToken token)
+        public static async Task<NfsV40TestClient> StartAsync(OpenNfsClient client, string name, string folder, CancellationToken token, string? callbackAddress = null)
         {
             ArgumentNullException.ThrowIfNull(client);
-            OpenNfsV40SetClientIdResult id = await client.Sessions.SetClientIdV40Async(name, RandomNumberGenerator.GetBytes(8), token).ConfigureAwait(false);
+            OpenNfsV40SetClientIdResult id = callbackAddress == null
+                ? await client.Sessions.SetClientIdV40Async(name, RandomNumberGenerator.GetBytes(8), token).ConfigureAwait(false)
+                : await client.Sessions.SetClientIdV40Async(name, RandomNumberGenerator.GetBytes(8), NfsV40CallbackListener.Program, "tcp", callbackAddress, 1, token).ConfigureAwait(false);
             Check.True(id.IsSuccess, "SETCLIENTID " + id.Status);
             Check.True((await client.Sessions.ConfirmClientIdV40Async(id.ClientId, id.ConfirmationVerifier.ToArray(), token).ConfigureAwait(false)).IsSuccess, "SETCLIENTID_CONFIRM");
             byte[] root = (await client.Directories.GetRootV40Async(token).ConfigureAwait(false)).ObjectFileHandle.ToArray();
@@ -70,6 +78,7 @@ namespace Test.Shared.FileProtocols
             OpenNfsV40OpenResult opened = create
                 ? await _Client.Files.CreateAndOpenV40Async(Folder, _Id, _Owner, name, access, deny, _Sequence++, false, token).ConfigureAwait(false)
                 : await _Client.Files.OpenExistingV40Async(Folder, _Id, _Owner, name, access, deny, _Sequence++, token).ConfigureAwait(false);
+            Delegation = opened.Delegation;
             if (!opened.IsSuccess) return (opened.Status, null);
             if (!opened.RequiresConfirmation) return (opened.Status, opened.StateId);
             byte[] file = (await _Client.Directories.LookupV40Async(Folder, name, token).ConfigureAwait(false)).ObjectFileHandle.ToArray();

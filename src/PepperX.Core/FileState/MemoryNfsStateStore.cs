@@ -30,6 +30,9 @@ namespace PepperX.Core.FileState
         /// <inheritdoc />
         public Func<string, FileStateObjectReference?>? FileKeyResolver { get; set; } = null;
 
+        /// <inheritdoc />
+        public NfsCachingGrantHolder? Delegations { get; set; } = null;
+
         /// <summary>
         /// The library store this wraps.
         /// </summary>
@@ -67,7 +70,8 @@ namespace PepperX.Core.FileState
         private readonly ConditionalWeakTable<NfsStateOpen, StrongBox<DateTimeOffset>> _OpenSince = new ConditionalWeakTable<NfsStateOpen, StrongBox<DateTimeOffset>>();
         private readonly ConditionalWeakTable<NfsStateLock, StrongBox<DateTimeOffset>> _LockSince = new ConditionalWeakTable<NfsStateLock, StrongBox<DateTimeOffset>>();
         private readonly Dictionary<string, KeyValuePair<NfsStateClient, DateTimeOffset>> _ClientSeen = new Dictionary<string, KeyValuePair<NfsStateClient, DateTimeOffset>>(StringComparer.Ordinal);
-        private readonly HashSet<string> _Recalls = new HashSet<string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, DateTimeOffset> _Recalls = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+        private readonly DelegationsHere _Here = new DelegationsHere();
         // Who sends a pending notification, and until when.
         private readonly Dictionary<string, KeyValuePair<string, DateTimeOffset>> _Claims = new Dictionary<string, KeyValuePair<string, DateTimeOffset>>(StringComparer.Ordinal);
         private static readonly TimeSpan _MonitoredRetention = TimeSpan.FromDays(1);
@@ -217,7 +221,7 @@ namespace PepperX.Core.FileState
             // Delegations of expired clients leave this list when the janitor removes the clients (RemoveExpiredClientsAsync).
             lock (_Lock)
             {
-                foreach (NfsStateDelegation d in candidates) _Recalls.Add(d.DelegationKey);
+                foreach (NfsStateDelegation d in candidates) _Recalls.TryAdd(d.DelegationKey, now);
             }
             return Task.FromResult<IReadOnlyList<NfsStateDelegation>>(candidates);
         }
@@ -346,7 +350,8 @@ namespace PepperX.Core.FileState
         /// <inheritdoc />
         public async Task<NfsStateOpenResult> TryAddOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
         {
-            await _Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            ArgumentNullException.ThrowIfNull(open);
+            await EnterAsync(open, false, cancellationToken).ConfigureAwait(false);
             try
             {
                 return await AddOpenAsync(open, scope, now, cancellationToken).ConfigureAwait(false);
@@ -361,7 +366,8 @@ namespace PepperX.Core.FileState
         public async Task<NfsStateOpenResult> TryAddOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, FileStateGuard guard, CancellationToken token)
         {
             NfsStateOpenResult result = NfsStateOpenResult.Allowed;
-            await GuardedAsync(guard, async () => result = await AddOpenAsync(open, scope, now, token).ConfigureAwait(false), token).ConfigureAwait(false);
+            ArgumentNullException.ThrowIfNull(open);
+            await GuardedAsync(guard, async () => result = await AddOpenAsync(open, scope, now, token).ConfigureAwait(false), token, () => EnterAsync(open, true, token)).ConfigureAwait(false);
             return result;
         }
 
@@ -369,7 +375,9 @@ namespace PepperX.Core.FileState
         public async Task<NfsStateOpenResult> CheckOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(open);
+            await DropOverdueAsync(open.FileKey, now, cancellationToken).ConfigureAwait(false);
             NfsStateOpenResult result = await _Inner.CheckOpenAsync(open, scope, now, cancellationToken).ConfigureAwait(false);
+            Request(result, now);
             return result.Succeeded ? await CheckSmbShareAsync(open, cancellationToken).ConfigureAwait(false) : result;
         }
 
@@ -400,7 +408,8 @@ namespace PepperX.Core.FileState
         /// <inheritdoc />
         public async Task<NfsStateLockResult> TryAcquireLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
         {
-            await _Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            ArgumentNullException.ThrowIfNull(lockRequest);
+            await EnterAsync(lockRequest, cancellationToken).ConfigureAwait(false);
             try
             {
                 return await AcquireAsync(lockRequest, scope, now, cancellationToken).ConfigureAwait(false);
@@ -419,7 +428,7 @@ namespace PepperX.Core.FileState
             {
                 result = await AcquireAsync(lockRequest, NfsStateConflictScope.AllInstances, now, token).ConfigureAwait(false);
                 if (result.Granted && reclaimKey != null) await _Inner.UpsertLockOwnerAsync(new NfsStateLockOwner(lockRequest.ClientKey, reclaimKey, lockRequest.FileKey, lockRequest.InstanceId), token).ConfigureAwait(false);
-            }, token).ConfigureAwait(false);
+            }, token, () => EnterAsync(lockRequest, token)).ConfigureAwait(false);
             return result;
         }
 
@@ -501,16 +510,25 @@ namespace PepperX.Core.FileState
         /// <inheritdoc />
         public async Task<bool> TryAddDelegationAsync(NfsStateDelegation delegation, DateTimeOffset now, CancellationToken cancellationToken)
         {
-            bool added = await _Inner.TryAddDelegationAsync(delegation, now, cancellationToken).ConfigureAwait(false);
-            if (added)
+            ArgumentNullException.ThrowIfNull(delegation);
+            FileStateObjectReference? target = FileKeyResolver?.Invoke(delegation.FileKey);
+            await _Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
             {
+                if (target != null && await ForbidsDelegationAsync(delegation, target, now, cancellationToken).ConfigureAwait(false)) return false;
+                if (!await _Inner.TryAddDelegationAsync(delegation, now, cancellationToken).ConfigureAwait(false)) return false;
                 lock (_Lock)
                 {
                     _Delegations[delegation.DelegationKey] = delegation;
                     _Recalls.Remove(delegation.DelegationKey);
                 }
+                if (target != null && NfsCachingGrantHolder.IsRecalled(delegation.InstanceId)) _Here.Add(delegation.DelegationKey, target.ObjectId);
+                return true;
             }
-            return added;
+            finally
+            {
+                _Gate.Release();
+            }
         }
 
         /// <inheritdoc />
@@ -521,7 +539,39 @@ namespace PepperX.Core.FileState
             {
                 _Delegations.Remove(delegationKey);
                 _Recalls.Remove(delegationKey);
+                _Here.Remove(delegationKey);
             }
+        }
+
+        /// <inheritdoc />
+        public bool HasDelegationHere(long objectId)
+        {
+            return _Here.Holds(objectId);
+        }
+
+        /// <inheritdoc />
+        public async Task<IReadOnlyList<NfsStateDelegation>> RecallDelegationsAsync(string containerId, long objectId, string? sparedInstance, string? sparedClient, CancellationToken token)
+        {
+            DateTimeOffset now = _Clock.GetUtcNow();
+            List<NfsStateDelegation> held = new List<NfsStateDelegation>();
+            List<string> gone = new List<string>();
+            lock (_Lock)
+            {
+                foreach (string key in _Here.KeysOf(objectId))
+                {
+                    if (!_Delegations.TryGetValue(key, out NfsStateDelegation? delegation)) continue;
+                    if (String.Equals(delegation.InstanceId, sparedInstance, StringComparison.Ordinal) || String.Equals(delegation.ClientKey, sparedClient, StringComparison.Ordinal)) continue;
+                    if (IsOver(delegation, now))
+                    {
+                        gone.Add(key);
+                        continue;
+                    }
+                    held.Add(delegation);
+                    _Recalls.TryAdd(key, now);
+                }
+            }
+            foreach (string key in gone) await RemoveDelegationAsync(key, token).ConfigureAwait(false);
+            return held;
         }
 
         /// <inheritdoc />
@@ -533,7 +583,7 @@ namespace PepperX.Core.FileState
             foreach (NfsStateDelegation d in inner) seen.Add(d.DelegationKey);
             lock (_Lock)
             {
-                foreach (string key in _Recalls)
+                foreach (string key in _Recalls.Keys)
                 {
                     NfsStateDelegation? d;
                     if (_Delegations.TryGetValue(key, out d) && String.Equals(d.InstanceId, instanceId, StringComparison.Ordinal) && seen.Add(key)) result.Add(d);
@@ -738,6 +788,47 @@ namespace PepperX.Core.FileState
         #endregion
 
         #region Internal-Methods
+
+        /// <summary>
+        /// Whether an NFS server, or the filesystem API, has state here.
+        /// </summary>
+        internal bool IsServing
+        {
+            get
+            {
+                lock (_Lock) return _Instances.Count > 0;
+            }
+        }
+
+        /// <summary>
+        /// Whether a client has any file delegated.
+        /// </summary>
+        internal bool HasDelegations
+        {
+            get
+            {
+                lock (_Lock) return _Delegations.Count > 0;
+            }
+        }
+
+        /// <summary>
+        /// The files of a container that clients have delegations of.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <returns>Object IDs.</returns>
+        internal List<long> DelegatedObjects(string containerId)
+        {
+            List<long> ids = new List<long>();
+            lock (_Lock)
+            {
+                foreach (NfsStateDelegation held in _Delegations.Values)
+                {
+                    FileStateObjectReference? target = FileKeyResolver?.Invoke(held.FileKey);
+                    if (target != null && String.Equals(target.ContainerId, containerId, StringComparison.Ordinal)) ids.Add(target.ObjectId);
+                }
+            }
+            return ids;
+        }
 
         /// <summary>
         /// Whether a client has an object open.
@@ -951,11 +1042,12 @@ namespace PepperX.Core.FileState
             return locks;
         }
 
-        private async Task GuardedAsync(FileStateGuard guard, Func<Task> change, CancellationToken token)
+        private async Task GuardedAsync(FileStateGuard guard, Func<Task> change, CancellationToken token, Func<Task>? enter = null)
         {
             ArgumentNullException.ThrowIfNull(guard);
             if (_Owners == null) throw new FileStateRefusedException(FileStateRefusalEnum.Fenced);
-            await _Gate.WaitAsync(token).ConfigureAwait(false);
+            // Whatever makes the change wait is over before it takes its place in the order.
+            await (enter == null ? _Gate.WaitAsync(token) : enter()).ConfigureAwait(false);
             try
             {
                 _Owners.Enter(FileStateSql.Nfs, guard, await GraceGenerationAsync(token).ConfigureAwait(false));
@@ -976,7 +1068,9 @@ namespace PepperX.Core.FileState
             bool known;
             lock (_Lock) known = _OpenFiles.ContainsKey(open.OpenKey);
             if (!known) NoteOpen(open);
+            await DropOverdueAsync(open.FileKey, now, token).ConfigureAwait(false);
             NfsStateOpenResult result = await _Inner.TryAddOpenAsync(open, scope, now, token).ConfigureAwait(false);
+            Request(result, now);
             lock (_Lock)
             {
                 if (known && result.Succeeded) NoteOpen(open);
@@ -1128,6 +1222,111 @@ namespace PepperX.Core.FileState
             foreach (string match in empty) _Held.Remove(match);
         }
 
+        // Take the gate for an open of the filesystem API or of a server outside the cluster, which waits for the delegations in its way.
+        // A client of an NFS server of the cluster is told to try again (NFS4ERR_DELAY).
+        private Task EnterAsync(NfsStateOpen open, bool isGuarded, CancellationToken token)
+        {
+            bool waits = isGuarded || !NfsCachingGrantHolder.IsRecalled(open.InstanceId);
+            return EnterAsync(open.FileKey, open.ClientKey, d => waits && d.ConflictsWithOpen(open.ShareAccess, open.ShareDeny), token);
+        }
+
+        // Take the gate for a lock. An NFS client with a delegation gives out read locks itself, so it has to return it before another
+        // has an exclusive one.
+        private Task EnterAsync(NfsStateLock wanted, CancellationToken token)
+        {
+            return EnterAsync(wanted.FileKey, wanted.ClientKey, _ => wanted.Exclusive, token);
+        }
+
+        private async Task EnterAsync(string fileKey, string clientKey, Func<NfsStateDelegation, bool> conflicts, CancellationToken token)
+        {
+            FileStateObjectReference? target = Delegations == null ? null : FileKeyResolver?.Invoke(fileKey);
+            while (true)
+            {
+                await _Gate.WaitAsync(token).ConfigureAwait(false);
+                if (target == null || !_Here.Holds(target.ObjectId)) return;
+                bool blocked = false;
+                lock (_Lock)
+                {
+                    foreach (string key in _Here.KeysOf(target.ObjectId))
+                    {
+                        if (_Delegations.TryGetValue(key, out NfsStateDelegation? held) && !String.Equals(held.ClientKey, clientKey, StringComparison.Ordinal) && conflicts(held)) blocked = true;
+                    }
+                }
+                if (!blocked) return;
+                _Gate.Release();
+                await Delegations!.RecallForStateAsync(target, clientKey, token).ConfigureAwait(false);
+            }
+        }
+
+        // The caller holds the lock.
+        private bool IsOver(NfsStateDelegation delegation, DateTimeOffset now)
+        {
+            if (Delegations != null && _Recalls.TryGetValue(delegation.DelegationKey, out DateTimeOffset asked) && asked.Add(Delegations.RevokeAfter) <= now) return true;
+            if (_Instances.TryGetValue(delegation.InstanceId, out FileStateInstanceLease? lease) && lease.ExpiresUtc <= now) return true;
+            return _Clients.TryGetValue(delegation.ClientKey, out DateTimeOffset? expires) && expires.HasValue && expires.Value <= now;
+        }
+
+        // Delegations that no longer count are not in the way of an open.
+        private async Task DropOverdueAsync(string fileKey, DateTimeOffset now, CancellationToken token)
+        {
+            FileStateObjectReference? target = Delegations == null ? null : FileKeyResolver?.Invoke(fileKey);
+            if (target == null || !_Here.Holds(target.ObjectId)) return;
+            List<string> gone = new List<string>();
+            lock (_Lock)
+            {
+                foreach (string key in _Here.KeysOf(target.ObjectId))
+                {
+                    if (_Recalls.ContainsKey(key) && _Delegations.TryGetValue(key, out NfsStateDelegation? held) && IsOver(held, now)) gone.Add(key);
+                }
+            }
+            foreach (string key in gone) await RemoveDelegationAsync(key, token).ConfigureAwait(false);
+        }
+
+        // An open was refused because of a delegation: have it taken back.
+        private void Request(NfsStateOpenResult result, DateTimeOffset now)
+        {
+            NfsStateDelegation? delegation = result.ConflictingDelegation;
+            if (delegation == null) return;
+            lock (_Lock)
+            {
+                if (_Delegations.ContainsKey(delegation.DelegationKey)) _Recalls.TryAdd(delegation.DelegationKey, now);
+            }
+            Delegations?.Requested(delegation.InstanceId);
+        }
+
+        // What PostgresqlNfsStateStore.TryAddDelegationAsync checks. The caller holds the gate.
+        private async Task<bool> ForbidsDelegationAsync(NfsStateDelegation delegation, FileStateObjectReference target, DateTimeOffset now, CancellationToken token)
+        {
+            bool write = delegation.Kind == NfsDelegationKind.Write;
+            if (await GraceGenerationAsync(token).ConfigureAwait(false) != 0L) return true;
+            lock (_Lock)
+            {
+                string match = FileStateSql.SmbMatch(target);
+                if (_Opens.TryGetValue(match, out Dictionary<string, NfsStateOpen>? file))
+                {
+                    foreach (NfsStateOpen open in file.Values)
+                    {
+                        if (!String.Equals(open.ClientKey, delegation.ClientKey, StringComparison.Ordinal) && (write || (open.ShareAccess & 2U) != 0U || (open.ShareDeny & 1U) != 0U) && Counts(open, now)) return true;
+                    }
+                }
+                if (_Held.TryGetValue(match, out List<NfsStateLock>? locks))
+                {
+                    foreach (NfsStateLock range in locks)
+                    {
+                        if (String.Equals(range.ClientKey, delegation.ClientKey, StringComparison.Ordinal) || (!write && !range.Exclusive)) continue;
+                        if (!_Clients.TryGetValue(range.ClientKey, out DateTimeOffset? expires) || !expires.HasValue || expires.Value > now) return true;
+                    }
+                }
+                foreach (string key in _Here.KeysOf(target.ObjectId))
+                {
+                    if (!_Delegations.TryGetValue(key, out NfsStateDelegation? held)) continue;
+                    if (_Recalls.ContainsKey(key)) return true;
+                    if (!String.Equals(held.ClientKey, delegation.ClientKey, StringComparison.Ordinal) && (write || held.Kind == NfsDelegationKind.Write) && !IsOver(held, now)) return true;
+                }
+            }
+            return _Smb != null && await _Smb.ForbidsDelegationAsync(target, write, token).ConfigureAwait(false);
+        }
+
         private void PruneDelegations(string? clientKey, string? instanceId)
         {
             List<string> remove = new List<string>();
@@ -1143,6 +1342,7 @@ namespace PepperX.Core.FileState
             {
                 _Delegations.Remove(key);
                 _Recalls.Remove(key);
+                _Here.Remove(key);
             }
         }
 

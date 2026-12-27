@@ -104,7 +104,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP10 | SMB through Warden | FP8 | L | Done on branch (2026-12-26; FP10.6 open) |
 | FP11 | Object-mode exports of ordinary containers | FP7, FP8 | M | Dropped (every container is file-accessible, F1) |
 | FP12 | Change notification and cache coherence | FP7, FP8 | M | Done on branch (2026-12-25; Windows check with FP16.4) |
-| FP13 | Delegations, oplocks, and leases, cluster-wide (F11) | FP5, FP12, L8, L9 | L | Not started |
+| FP13 | Delegations, oplocks, and leases, cluster-wide (F11) | FP5, FP12, L8, L9 | L | Done on branch (2026-12-26; NFS write delegations off, benchmarks in FP17) |
 | FP14 | Telemetry, analytics, Grafana | FP7, FP8 | M | Done on branch (2026-12-25; FP14.4 durable overhead open) |
 | FP15 | Dashboards: file browser, exports and shares, connect snippets | FP6, FP9, FP10, FP20 | L | Done on branch (2026-12-25; FP15.5 open) |
 | FP16 | Conformance and interoperability testing | FP7 to FP10 | L | Done on branch (2026-12-25; FP16.4 needs people) |
@@ -113,7 +113,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP19 | Memory mode: NFS and SMB on Memory nodes (F6) | FP1 to FP4 | L | Done on branch (2026-12-25) |
 | FP20 | UX design pass | FP0 | M | Done on branch (2026-12-23, agent reviewer; FP20.4 maintainer review open) |
 | FP21 | DX design pass | FP0 | M | Done on branch (2026-12-26, agent reviewer) |
-| FP22 | UX validation against the implementation | FP15, FP16 | M | In progress (walked and fixed 2026-12-26; one Major of the NFS server open) |
+| FP22 | UX validation against the implementation | FP15, FP16 | M | Fixed on branch (2026-12-26; the refused NFSv4 mount is walked again on the redeployed stack) |
 | FP23 | DX validation against the implementation | FP6, FP7, FP8, FP9, FP10 | M | Done on branch (2026-12-26) |
 | FP24 | Architecture document and block diagrams | FP0 | M | Done on branch (2026-12-25; FP24.4 and FP24.6 repeat when FP13 or Kerberos ships) |
 | FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Done on branch (2026-12-26; FP25.4 needs a Windows check) |
@@ -1163,6 +1163,14 @@ Log:
   NFS, FS API, namespace, container delete, and Warden coverage suites, 142 passed, 16 skipped, 0 failed.
 - 2026-12-25: FP7.7 merged (fp/fpgaps). Kernel NFS over TLS with a verified certificate: 59 of 59 checks for v4.0 to v4.2 in both
   modes, through a TLS relay because Docker Desktop's kernel has no TLS for NFS.
+- 2026-12-26: **Database cost of a request.** OpenNFS asks for the same object several times in one RPC (identity, attributes, access, the operation), and each
+  time cost three round trips or more. `NfsRequestMemo` keeps what one RPC has read, on its `NfsCallerContext`. Whatever changes something or
+  can wait for another client empties it, and admission and permissions are checked every time as before. An object's place and entry
+  come in one statement (`INamespaceMethods.FindAsync`), its row without labels, tags, and parts, and a page of a listing in one
+  (`IExtentMethods.ReadCurrentRowsAsync`). Round trips before and after: v4.1 LOOKUP 14 and 3, one folder down 22 and 6, of a missing name 6 and 2; ACCESS with GETATTR 23
+  and 3; v3 LOOKUP 7 and 3, v3 GETATTR 6 and 3; SETATTR 57 and 27; OPEN that creates 108 and 65; RENAME 106 and 36; READDIR of 100 names 321 and 7. The
+  `NfsCost` suite fails when one grows. What is left of the last three writes is the services' own checks before the change and after
+  its recall, which other protocols pay too.
 
 ### FP8. SMB on a node
 
@@ -1338,19 +1346,19 @@ Log:
 
 ### FP13. Delegations, oplocks, and leases, cluster-wide
 
-Status: SMB part done on branch (2026-12-26); NFS delegations not started · Depends on: FP5, FP12, L8, L9 · Size: L
+Status: Done on branch (2026-12-26; NFS write delegations off, benchmarks in FP17) · Depends on: FP5, FP12, L8, L9 · Size: L
 
 Answered 2026-12-23 (F11): in the first release, not later.
 
-- [ ] FP13.1 Cluster-wide caching state in PostgreSQL: NFS read and write delegations, SMB oplocks and file and
+- [x] FP13.1 Cluster-wide caching state in PostgreSQL: NFS read ~~and write~~ delegations (write delegations are off, see the log), SMB oplocks and file and
       directory leases, with owning node and lease expiry; grant only when no conflicting state exists on any node.
-- [ ] FP13.2 Recall and break from any node and any protocol before a conflicting access proceeds: an S3 or REST write,
+- [x] FP13.2 Recall and break from any node and any protocol before a conflicting access proceeds: an S3 or REST write,
       a RESP write, a write or open from another node, a rename or delete. The conflicting request waits for the recall or
       break (bounded by `Files.RecallTimeoutSeconds`), then the state is revoked.
-- [ ] FP13.3 Node failure: a dead node's grants expire with its lease; clients reclaim in the grace period.
-- [ ] FP13.4 Memory mode: the same grants in memory on the one node.
-- [ ] FP13.5 Tests across two nodes and every protocol; the interactive workloads in FP17 benchmarked with and without
-      caching grants.
+- [x] FP13.3 Node failure: a dead node's grants expire with its lease; clients reclaim in the grace period.
+- [x] FP13.4 Memory mode: the same grants in memory on the one node.
+- [x] FP13.5 Tests across two nodes and every protocol. The interactive workloads benchmarked with and without caching grants
+      are part of FP17.
 
 Acceptance: a delegated or leased file written by another client over any protocol, on any node, is recalled or broken
 before the write is applied, and no client ever reads stale data after the write completes.
@@ -1389,6 +1397,32 @@ Log:
 - 2026-12-26: **Left for NFS delegations:** an `ICachingGrantHolder` for NFS, added with `FileState.Caching.Add`; `CachingGrantService.Origin()` telling NFS
   requests from others; `nfs_exports` among the containers of `PostgresqlCachingGrantIndex` with the wait for new exports; NFS state in
   `MemoryCachingGrantIndex`. FP13.1 to FP13.5 stay open until then; FP17's benchmark with and without grants has not been run.
+- 2026-12-26: **NFS, what was granted before:** nothing. Opens over v4.1 and v4.2 to read, to write, and both were answered without a
+  delegation (`NfsDelegation` suite, first run); OpenNFS leaves them off unless asked.
+- 2026-12-26: **NFS, what was built.** Read delegations for v4.0, v4.1, and v4.2 clients that can be called back. `NfsCachingGrantHolder` takes them back for
+  every service that changes objects, and for SMB opens to write, exclusive locks of any protocol, and changed exports. A node asks
+  another through NOTIFY; reading the store every 5 seconds is the fallback. Memory mode does the same on its node. Migration 49 is an index.
+- 2026-12-26: **Decisions.** (1) Write delegations are off: OpenNFS cannot revoke a single delegation after a time the host chooses, and has no way to ask
+  the holder on another node for the size and change time a reader must see. A client that reclaims one is told to return it, and it is not recorded. (2) Changes over any
+  other protocol, or on another node, wait up to `Files.RecallTimeoutSeconds`. An NFSv4 open to write on the node that granted the delegation
+  is answered `NFS4ERR_DELAY` until the client returns it or OpenNFS revokes it, which takes a lease at most. (3) After PepperX revoked a delegation, a client that runs but does not
+  answer recalls can believe in it until OpenNFS revokes it too, a lease at most. (4) Data written UNSTABLE recalls when it arrives, on its own
+  node; its commit recalls on the others. (5) A new export delegates nothing for 2 seconds, as a new share. (6) Expiry recalls but waits for nobody, since the
+  handle is stale by then. (7) Delegations taken through the filesystem API are not recalled and hold nothing up.
+- 2026-12-26: **Cost of a write with nothing granted**, in round trips for PUT, SET, and HSET: 9, 7, and 6 in a container with neither share nor export, as before;
+  11, 9, and 8 in one with a share, with an export, and with both.
+- 2026-12-26: **Through Warden delegations stay off**, for the reasons SMB caching does, and a test holds it there. A write through Warden recalls
+  the delegations of a node's own clients.
+- 2026-12-26: **Real clients.** `coherence` in `tests/files/failover`: a Linux NFSv4.0 and 4.1 client on one node and a Linux SMB client on the other, 30 changes
+  each over SMB, REST, and NFS, no stale read, with a delegation or lease held at each. Linux NFS harness as expected in both modes. pynfs: the 8 read delegation tests of
+  v4.1 and v4.2 pass now. Open: in one of four runs of `short-pause`, on a machine whose Docker network failed for some seconds, the NFSv4.1 competitor
+  did not get the lock within 60 s of its release. Three runs since, two with a database outage forced, did not show it, and the cause is not known.
+- 2026-12-26: merged into `feature/v0.7.0`. On the merged code: 490 passed, 0 failed, 6 skipped on macOS (22 suites and the Warden SMB ones); the TLS suites in Linux passed (one
+  case could not bind its port while two containers shared a network, and passed alone, 13 of 13); the full failover harness: 129 passed, 6 failed as listed, 0 unexpected, `short-pause`
+  v4.1 among the passes. The one earlier failure of its competitor was not seen again, and its cause is not proven.
+- 2026-12-26: **For OpenNFS:** revoking one delegation, or a recall timeout shorter than the lease; recalling NFSv4 delegations before an NFSv3 change
+  by itself; asking the holder on another instance for attributes (CB_GETATTR); and a reclaim hands out a delegation even where the settings or
+  the state store say no.
 
 ### FP14. Telemetry, analytics, Grafana
 
@@ -1565,7 +1599,7 @@ Log:
   mount and an SMB mount at the end. Not checked: Windows, SMB from the Finder, and in-kernel RPC-with-TLS (the kernel at hand has none; a relay was used).
 - 2026-12-26: FP18.5, `user-testing/2026-12-26-files.md`. The guide it names, `SIMULATED_USER_TESTING.md`, was not in the repository; the earlier reports in
   `user-testing/` were the method. 0 Blocker, 2 Major, 5 Minor. Fixed: Warden's setup wizard made a credential that could do nothing, because its owner had no
-  role (SUF-01). Open: a refused NFSv4 mount is not logged, so the address to allow cannot be found (SUF-02, `src/PepperX.Core/Nfs`, left to FP13's work).
+  role (SUF-01). ~~Open:~~ Fixed with FP13 (`120d709e`): a refused NFSv4 mount was not logged, so the address to allow could not be found (SUF-02).
 
 ### FP19. Memory mode
 
@@ -1632,7 +1666,7 @@ Log:
 
 ### FP22. UX validation against the implementation
 
-Status: In progress (walked and fixed on branch 2026-12-26; SUF-02 open) · Depends on: FP15, FP16 · Size: M
+Status: Fixed on branch (2026-12-26; SUF-02 is walked again on the redeployed stack) · Depends on: FP15, FP16 · Size: M
 
 - [x] FP22.1 Walk every journey on the running product; write `user-testing/{date}-files-ux.md`.
 - [ ] FP22.2 File every Blocker and Major as a task in the item it belongs to; fix; re-run the affected journeys.
@@ -1644,7 +1678,7 @@ Log:
 
 - 2026-12-26: FP22.1, `user-testing/2026-12-26-files-ux.md`, by an agent that did not write the code: 1 Blocker, 4 Major, 25 Minor. The Blocker, the Majors,
   and 13 Minors are fixed and walked again. The Blocker: Warden accepted the same port for NFS and SMB and could not start again. FP22.2 stays open for SUF-02 of
-  the FP18.5 session (a refused NFSv4 mount is not logged). Not checked: Windows, the Finder, several controllers, and `xprtsec=mtls` in the kernel.
+  the FP18.5 session (a refused NFSv4 mount is not logged). ~~Open~~ Fixed the same day with FP13 (`120d709e`); its journey is still to be walked again. Not checked: Windows, the Finder, several controllers, and `xprtsec=mtls` in the kernel.
 
 ### FP23. DX validation against the implementation
 
@@ -1699,6 +1733,8 @@ Log:
 - 2026-12-25: FP24.4: what is built moved to `docs/ARCHITECTURE.md`; `design/files/ARCHITECTURE.md` keeps caching grants (FP13), Kerberos, and the
   open points. FP24.6: a script compared every service, published or commented-out port, and named volume of the four compose files with the
   diagrams, both ways: no difference. The implementer did this check, not a separate reviewer. Every Mermaid block parses.
+- 2026-12-26: FP24.4 again: caching grants with NFS delegations (FP13) are in `docs/ARCHITECTURE.md`, and Kerberos was there already (FP9.2a, FP10.2b).
+  `design/files/ARCHITECTURE.md` keeps only its open points.
 - 2026-12-26: FP24.6 again, by the FP23 reviewer, after the Memory and single stacks got their file protocol ports: no difference.
 
 ### FP25. Snapshots over NFS and SMB

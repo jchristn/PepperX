@@ -58,6 +58,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "TwoWardens", "NLM locks, NFSv4 locks, and share reservations hold between clients of two Wardens in front of two nodes; of racing locks one is granted", TwoWardensAsync, null, skip),
                     new TestCaseDescriptor(_SuiteId, "ContainerAccess", "Withdrawing a container over NFS or making it read-only reaches clients of both Wardens that have it mounted, over v3 and v4, administrators too, takes it off the export lists, releases NLM locks, and leaves SMB alone; offering it again needs no new mount (FP29.2)", ContainerAccessAsync, null, skip),
                     new TestCaseDescriptor(_SuiteId, "OtherServers", "They hold against SMB through both Wardens and against a node's own NFS and SMB clients, in both directions", OtherServersAsync, null, skip),
+                    new TestCaseDescriptor(_SuiteId, "Delegations", "Warden's NFSv4 clients get no delegations, also when they can be called back; a write or an open to write through Warden recalls those of a node's own clients (FP13)", DelegationsAsync, null, skip),
                     new TestCaseDescriptor(_SuiteId, "RestartedWarden", "A killed Warden that starts again lets its clients reclaim NLM locks, NFSv4 opens, and NFSv4 locks in the grace period; nobody else gets them meanwhile, and what is not reclaimed ends with it", RestartedWardenAsync, null, skip),
                     new TestCaseDescriptor(_SuiteId, "DeadWarden", "What clients of a killed Warden held is released after its lease and the grace period, and not before the lease ends", DeadWardenAsync, null, skip),
                     new TestCaseDescriptor(_SuiteId, "KilledNode", "A killed node loses no lock or open of a Warden client, which goes on over the other node", KilledNodeAsync, null, skip),
@@ -299,6 +300,57 @@ namespace Test.Shared.Suites.Warden
                     await WardenSmbFixture.RefusedAsync(() => SmbOpenAsync(smb, SmbTestClient.ShareAll, ct), NtStatus.SharingViolation, "an SMB writer against it" + who).ConfigureAwait(false);
                     Check.Equal(OpenNfsV40Status.Ok, await four.CloseAsync(s.Handle, state, ct).ConfigureAwait(false), "CLOSE" + who);
                 }
+            }
+        }
+
+        private static async Task DelegationsAsync(CancellationToken ct)
+        {
+            await using (WardenNfsStateSetup s = await WardenNfsStateSetup.StartAsync(1, false, ct).ConfigureAwait(false))
+            {
+                RestTestServer server = s.Fixture.Harness.Nodes[^1];
+                PepperXServer node = server.Server;
+                await node.NfsExports!.CreateAsync(new NfsExportRequest { Name = "nodeexport", ContainerName = s.BackendName, ClientNetworks = new List<string> { "0.0.0.0/0" }, Squash = NfsSquashEnum.None }, ct).ConfigureAwait(false);
+                await using NfsV40CallbackListener listener = new NfsV40CallbackListener();
+                await using NfsTestMount mount = await s.MountAsync(0, s.AdminCertificate, ct).ConfigureAwait(false);
+                await using NfsTestMount nodeMount = await NfsTestMount.MountAsync(WardenNfsFixture.Host, server.Settings!.Nfs.Port, server.Settings.Nfs.MountPort, "/nodeexport", 0, 0, ct).ConfigureAwait(false);
+
+                // The same client, with the same address to call back, gets a delegation from the node.
+                NfsV40TestClient own = await NfsV40TestClient.StartAsync(nodeMount.Client, "own", "nodeexport", ct, listener.UniversalAddress).ConfigureAwait(false);
+                await WardenNfsFixture.EventuallyAsync(async () =>
+                {
+                    await own.OpenAsync("k", OpenNfsV40ShareAccess.Read, OpenNfsV40ShareDeny.None, ct).ConfigureAwait(false);
+                    return own.Delegation != null;
+                }, "a client of the node gets a delegation", ct).ConfigureAwait(false);
+                NfsV40TestClient through = await NfsV40TestClient.StartAsync(mount.Client, "through", "open", ct, listener.UniversalAddress).ConfigureAwait(false);
+                for (int i = 0; i < 5; i++)
+                {
+                    Check.Equal(OpenNfsV40Status.Ok, (await through.OpenAsync("k", OpenNfsV40ShareAccess.Read, OpenNfsV40ShareDeny.None, ct).ConfigureAwait(false)).Status, "an open through Warden");
+                    Check.True(through.Delegation == null, "a client of Warden gets none");
+                    await Task.Delay(200, ct).ConfigureAwait(false);
+                }
+
+                int recalls = 0;
+                await using NfsTestMount returning = await NfsTestMount.MountAsync(WardenNfsFixture.Host, server.Settings.Nfs.Port, server.Settings.Nfs.MountPort, "/nodeexport", 0, 0, ct).ConfigureAwait(false);
+                listener.OnRecall = async (file, stateId) =>
+                {
+                    Interlocked.Increment(ref recalls);
+                    await returning.Client.Files.ReturnDelegationV40Async(file, own.Delegation!.StateId, ct).ConfigureAwait(false);
+                };
+                Check.Equal(OpenNfsV3Status.Ok, (await mount.WriteAsync("k", 0, Encoding.UTF8.GetBytes("through"), OpenNfsWriteStability.FileSync, ct).ConfigureAwait(false)).Status, "a write through Warden");
+                Check.Equal(1, Volatile.Read(ref recalls), "it recalled the delegation of the node's client before it was answered");
+
+                await WardenNfsFixture.EventuallyAsync(async () =>
+                {
+                    await own.OpenAsync("k", OpenNfsV40ShareAccess.Read, OpenNfsV40ShareDeny.None, ct).ConfigureAwait(false);
+                    return own.Delegation != null;
+                }, "it gets another", ct).ConfigureAwait(false);
+                await WardenNfsFixture.EventuallyAsync(async () =>
+                {
+                    OpenNfsV40Status opened = (await through.OpenAsync("k", OpenNfsV40ShareAccess.Write, OpenNfsV40ShareDeny.None, ct).ConfigureAwait(false)).Status;
+                    if (opened != OpenNfsV40Status.Delay) Check.Equal(OpenNfsV40Status.Ok, opened, "an open to write through Warden");
+                    return opened == OpenNfsV40Status.Ok;
+                }, "an open to write through Warden, once the delegation is back", ct).ConfigureAwait(false);
+                Check.Equal(2, Volatile.Read(ref recalls), "it recalled that one");
             }
         }
 

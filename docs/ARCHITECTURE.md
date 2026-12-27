@@ -503,7 +503,7 @@ flowchart TB
         inst["fs_state_instances<br/>one per NFS or SMB server, with a lease"]
         locks["fs_locks, fs_lock_owners"]
         opens["fs_opens, fs_share_reservations, fs_smb_files"]
-        grants["fs_caching_grants, fs_break_requests<br/>SMB oplocks and leases"]
+        grants["fs_caching_grants, fs_break_requests<br/>SMB oplocks and leases, NFS delegations"]
         grace["fs_grace, fs_reclaims"]
     end
     nc --> c1
@@ -513,6 +513,7 @@ flowchart TB
     c1 --> opens
     c2 --> locks
     c2 --> opens
+    c1 --> grants
     c2 --> grants
     c3 -->|"share modes"| opens
     c3 -->|"a write asks who caches the object"| grants
@@ -524,7 +525,7 @@ flowchart TB
 When a controller stops renewing for `Files.LockLeaseSeconds` (90), its SMB state is released. Its NFS state is held for reclaim during a
 grace period of `Nfs.GracePeriodSeconds` (90). In Memory mode the same state is in the one controller's memory.
 
-A change over any protocol takes back what SMB clients cache of the object, on every controller, before it is made. It looks again when it is
+A change over any protocol takes back what SMB and NFSv4 clients cache of the object, on every controller, before it is made. It looks again when it is
 committed, because a grant may have been given meanwhile:
 
 ```mermaid
@@ -549,8 +550,25 @@ sequenceDiagram
 ```
 
 `CachingGrantService` does this for every service that changes objects. It asks an `ICachingGrantIndex` who may hold a grant and each protocol's
-`ICachingGrantHolder` to take it back. Only SMB has one. Containers without a share are known from memory (read once a second), so a
-write in one asks nothing. A dead controller's grants end with its lease, or at the recall timeout when a change comes first.
+`ICachingGrantHolder` to take it back:
+
+```mermaid
+flowchart LR
+    w["A change over any protocol"] --> svc["CachingGrantService"]
+    svc -->|"who may hold a grant?"| index["ICachingGrantIndex<br/>containers with a share or an export: from memory<br/>grants: fs_caching_grants"]
+    svc --> smb["SmbCachingGrantHolder<br/>oplocks and leases"]
+    svc --> nfs["NfsCachingGrantHolder<br/>read delegations"]
+    smb -->|"lease or oplock break"| sc["SMB client"]
+    nfs -->|"CB_RECALL"| nc["NFSv4 client"]
+```
+
+- **An NFS delegation** is recalled in the same way. The controller that serves the client is told with NOTIFY and calls the client back: over its
+  own connection (v4.1, v4.2) or the address it gave (v4.0). Opens to write and exclusive locks of NFS, SMB, and the filesystem API recall
+  delegations too, in the state stores, and nothing is delegated while any such state exists.
+- **Containers without a share or an export** are known from memory (read once a second), so a write in one asks nothing.
+- **A dead controller's grants** end with its lease, or at the recall timeout when a change comes first.
+- **Warden** grants none, on purpose ([NFS](WARDEN_NFS.md#no-delegations), [SMB](WARDEN_SMB.md#locks-and-share-modes)). Changes made through it recall
+  what the controllers granted.
 
 ### Balancing NFS and SMB
 

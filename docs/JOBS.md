@@ -228,7 +228,7 @@ however long nothing comes, and `Degraded` from a failure until it works again.
 | `settings.watch`, `settings.listener` | 30 seconds; events | Apply the settings of the cluster |
 | `files.handle-lease`, `files.state-lease` | a third of `Files.LockLeaseSeconds` | Renew this controller's leases on file handles and on NFS and SMB state |
 | `files.write-back` | from `Files.WriteBackMaxAgeMs` | Commits written file data that is old enough |
-| `files.state-listener`, `smb.refresh` | events; from the lock lease | Hear of SMB opens elsewhere; load shares and accounts again. Only while SMB is used |
+| `files.state-listener`, `smb.refresh` | events; from the lock lease | Hear of SMB opens and of recalled NFS delegations elsewhere, while SMB or NFS is used; load shares and accounts again, while SMB is |
 | `compaction.queue` | from `Files.WriteBackMaxAgeMs` | Waits until files written in pieces are quiet, then has them compacted |
 | `snapshot.writer` | from `Storage.StructuredSnapshotDelaySeconds` | Writes the storage copies of structured values this controller changed |
 | `storage.probe`, `storage.listener` | `Storage.Distributed.StorageNodeHealthIntervalSeconds`; events | Ask storage nodes how they are; hear of changes |

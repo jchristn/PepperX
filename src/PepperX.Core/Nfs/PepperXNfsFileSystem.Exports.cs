@@ -1,6 +1,7 @@
 namespace PepperX.Core.Nfs
 {
     using System;
+    using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Linq;
     using System.Threading;
@@ -10,6 +11,7 @@ namespace PepperX.Core.Nfs
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
     using PepperX.Core.Enums;
+    using PepperX.Core.FileState;
     using PepperX.Core.Models;
 
     /// <summary>
@@ -41,6 +43,8 @@ namespace PepperX.Core.Nfs
 
         private const uint _PseudoMode = 365;
         private volatile NfsExportSnapshot? _Snapshot = null;
+        // When this controller learned that a container has an export.
+        private readonly ConcurrentDictionary<string, long> _ExportedSince = new ConcurrentDictionary<string, long>(StringComparer.Ordinal);
 
         #endregion
 
@@ -65,7 +69,7 @@ namespace PepperX.Core.Nfs
                 // Every export is listed here, admitted or not: MOUNT then refuses a client outside an export's networks
                 // with ACCES (through AuthorizeAsync) rather than claiming the export does not exist, and every NFS request
                 // checks the caller against its export again.
-                NfsObjectRecord? root = await _Files.NfsLocateAsync(served.Container, served.RootObjectId, request.CancellationToken).ConfigureAwait(false);
+                NfsObjectRecord? root = await LocateAsync(served.Container, served.RootObjectId, request.CancellationToken).ConfigureAwait(false);
                 if (root == null || root.Entry.Kind != FsEntryKindEnum.Directory) continue;
                 result.Add(new OpenNfsExportDefinition(served.ExportPath, NfsSourceId.ForObject(served.Export.Id, served.RootObjectId), served.Export.ReadOnly));
             }
@@ -98,10 +102,7 @@ namespace PepperX.Core.Nfs
             {
                 if (request.Operation == NfsMountOperation.Mount)
                 {
-                    string reason = served.Export.RequireTls && request.Caller != null && request.Caller.Transport != NfsTransportKind.Tls
-                        ? "the export requires TLS"
-                        : "not in client networks " + String.Join(", ", served.Export.ClientNetworks);
-                    _Logging?.Info(_Header + "NFS mount of " + exportPath + " refused for " + client + ": " + reason);
+                    _Logging?.Info(_Header + "NFS mount of " + exportPath + " refused for " + client + ": " + RefusalOf(served, request.Caller));
                 }
                 return new NfsAuthorizeMountResponse(request.Operation == NfsMountOperation.ListExports ? NfsMountAccessDisposition.Hide : NfsMountAccessDisposition.Deny);
             }
@@ -189,6 +190,21 @@ namespace PepperX.Core.Nfs
 
         #endregion
 
+        #region Internal-Methods
+
+        /// <summary>
+        /// Whether files of a container may be delegated. False in the first moments after this controller learned of its export, until
+        /// every other controller has learned that writes to the container must recall delegations (FP13).
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <returns>True if so.</returns>
+        internal bool MayDelegate(string containerId)
+        {
+            return _ExportedSince.TryGetValue(containerId, out long since) && (!_NumericCursors || Environment.TickCount64 - since >= PostgresqlCachingGrantIndex.NewShareWait.TotalMilliseconds);
+        }
+
+        #endregion
+
         #region Private-Methods
 
         private async Task<NfsExportSnapshot> SnapshotAsync(CancellationToken token)
@@ -204,6 +220,12 @@ namespace PepperX.Core.Nfs
                 served.Add(new NfsServedExport(export, container, NfsFileHandleCodec.KeyOf(export.Id)));
             }
             NfsExportSnapshot built = new NfsExportSnapshot(source, served);
+            HashSet<string> containers = new HashSet<string>(served.Select(e => e.Container.Id), StringComparer.Ordinal);
+            foreach (string id in containers) _ExportedSince.TryAdd(id, Environment.TickCount64);
+            foreach (string id in _ExportedSince.Keys)
+            {
+                if (!containers.Contains(id)) _ExportedSince.TryRemove(id, out _);
+            }
             _Snapshot = built;
             return built;
         }

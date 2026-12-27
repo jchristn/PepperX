@@ -176,6 +176,16 @@ namespace PepperX.Core.Database
         Task<string?> PathOfAsync(string containerId, long objectId, CancellationToken token = default);
 
         /// <summary>
+        /// The entry of an object at the path <see cref="PathOfAsync"/> gives, in one round trip. Null as there, and when the object has
+        /// expired.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="objectId">Object ID; not the root folder's.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The entry, or null.</returns>
+        Task<FsEntry?> FindAsync(string containerId, long objectId, CancellationToken token = default);
+
+        /// <summary>
         /// The attributes of the container's root folder that differ from the container's defaults (FILE_PROTOCOLS_PLAN.md
         /// FP3.12), or null when nothing changed them.
         /// </summary>

@@ -113,8 +113,9 @@ server images of version 0.7.0 or later, or [a local build](../docker/README.md#
   admit the compose network, and cannot tell clients apart. Restrict who reaches port 445 with a firewall.
 - **Docker Desktop** (macOS, Windows) hides the addresses of clients that come in through a published port. In tests on macOS they all
   appeared as one address: `192.168.65.1`, or the gateway of the compose network (such as `192.168.176.1`). An export has to admit that
-  address. A controller's log names it when it refuses a share (`SMB connect to share team from 192.168.65.1 refused`) or an NFSv3 mount.
-  It does not log a refused NFSv4 mount, which the client only sees as `No such file or directory`.
+  address. A controller's log names it when it refuses a share (`SMB connect to share team from 192.168.65.1 refused`) or an NFS client
+  (`NFS access to /team refused for 192.168.65.1: not in client networks 10.0.4.0/24`, for NFSv4 once in 5 minutes for each client and export).
+  An NFSv4 client itself only sees `No such file or directory`.
 
 **Other host ports.** `docker/.env` can move the host side of each port. NFSv4 and SMB clients then name the port (`-o port=`). NFSv3
 clients ask rpcbind, which answers with the ports inside the stack, so keep the standard numbers for NFSv3. Windows before
@@ -181,7 +182,7 @@ macOS and Windows.
 | Uncommitted writes on one controller | 256 MiB, then writers wait | `Files.WriteBackMaxBytes` |
 | Connections to one controller | 1024 for each protocol | `Nfs.MaxConnections`, `Smb.MaxConnections` |
 
-Not supported: Kerberos (except through Warden, over [NFS](WARDEN_NFS.md#kerberos) and [SMB](WARDEN_SMB.md#kerberos)), NFS delegations, extended attributes, Windows named streams and access control lists, and SMB 1. The references list every gap: [NFS](NFS.md#known-gaps), [SMB](SMB.md#what-is-not-supported).
+Not supported: Kerberos (except through Warden, over [NFS](WARDEN_NFS.md#kerberos) and [SMB](WARDEN_SMB.md#kerberos)), NFS write delegations, extended attributes, Windows named streams and access control lists, and SMB 1. The references list every gap: [NFS](NFS.md#known-gaps), [SMB](SMB.md#what-is-not-supported).
 
 ## Clients
 

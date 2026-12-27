@@ -75,6 +75,11 @@ namespace PepperX.Core.FileState
         public SmbCachingGrantHolder SmbCaching { get; }
 
         /// <summary>
+        /// NFSv4 delegations, which changes over other protocols and on other nodes recall (FP13).
+        /// </summary>
+        public NfsCachingGrantHolder NfsCaching { get; }
+
+        /// <summary>
         /// Takes back what clients cache before a change (FP13). Null for state that belongs to no database.
         /// </summary>
         public CachingGrantService? Caching { get; private set; } = null;
@@ -158,6 +163,9 @@ namespace PepperX.Core.FileState
             IsClusterWide = isClusterWide;
             Owners = owners;
             SmbCaching = new SmbCachingGrantHolder(smb, logging);
+            NfsCaching = new NfsCachingGrantHolder(nfs, () => TimeSpan.FromSeconds(settings.Files.RecallTimeoutSeconds), logging);
+            Nfs.Delegations = NfsCaching;
+            Smb.Delegations = NfsCaching;
             Orders = orders ?? new MemoryFileHoldOrderStore();
             Nfs.FileKeyResolver ??= NfsFrontend.ResolveStateFileKey;
             _Clock = clock ?? TimeProvider.System;
@@ -202,7 +210,7 @@ namespace PepperX.Core.FileState
                 service._MemoryNfs = memoryNfs;
                 service._MemorySmb = memorySmb;
                 memory.Store.FileUses.Add(service.IsOpenInMemory, memoryNfs.IsLocked);
-                service.Watch(db, new MemoryCachingGrantIndex(memorySmb, memory.Namespace!));
+                service.Watch(db, new MemoryCachingGrantIndex(memorySmb, memoryNfs, memory.Namespace!));
             }
             return service;
         }
@@ -233,6 +241,7 @@ namespace PepperX.Core.FileState
         {
             await Nfs.RegisterInstanceAsync(instanceId, InstanceLease, token).ConfigureAwait(false);
             _NfsRegistered = true;
+            if (Smb is PostgresqlCifsSharedStateStore shared) await shared.ListenAsync(token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -384,6 +393,9 @@ namespace PepperX.Core.FileState
         {
             Caching = new CachingGrantService(index, db.Namespace, _Settings);
             Caching.Add(SmbCaching);
+            Caching.Add(NfsCaching);
+            NfsCaching.Index = index;
+            if (Smb is PostgresqlCifsSharedStateStore shared) shared.RecallRequested = NfsCaching.Requested;
             db.CachingGrants = Caching;
         }
 

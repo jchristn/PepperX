@@ -12,7 +12,7 @@ tests/files/run.sh failover
 tests\files\run.bat failover
 ```
 
-It needs a database that two nodes share, so there is no Memory mode. A run takes about 25 minutes. For a part of it:
+It needs a database that two nodes share, so there is no Memory mode. A run takes about 28 minutes. For a part of it:
 
 ```bash
 tests/files/failover/run.sh --scenarios "kill long-pause" --protocols "4.1 smb"
@@ -24,6 +24,7 @@ tests/files/failover/run.sh --scenarios "kill long-pause" --protocols "4.1 smb"
 
 | Scenario | What happens | What must be true |
 |---|---|---|
+| `coherence` | No node goes. An NFSv4 client of one node reads a file under a delegation, and a client of the other node changes it over SMB and over REST. Then an SMB client keeps a file open under a lease, and the NFS client changes it | Every open after a change reads what the change wrote, though the mounts keep attributes for ten minutes; the readers did have delegations and leases |
 | `kill` | `docker kill` of the node. The floating address leads its client to the other node once grace has begun | The holder reclaims its lock and goes on writing; the competitor never gets the lock before the holder unlocks it |
 | `client-died` | The node is killed and the holder loses its network | The competitor is refused until grace ends, then gets the lock |
 | `short-pause` | `docker pause` for longer than the lease, resumed inside grace. The client keeps its address | As `kill`, with the node that came back; that node serves again |

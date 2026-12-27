@@ -15,6 +15,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.FileState;
     using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
@@ -50,11 +51,18 @@ namespace PepperX.Core.Services
         /// </summary>
         public event EventHandler? Changed;
 
+        /// <summary>
+        /// Takes back the delegations of files in a container whose export changed or went, so that clients ask again whether they may
+        /// read them. Null when there are none.
+        /// </summary>
+        public NfsCachingGrantHolder? Delegations { get; set; } = null;
+
         #endregion
 
         #region Private-Members
 
         private static readonly Regex _NamePattern = new Regex("^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        private static readonly TimeSpan _RefreshMargin = TimeSpan.FromSeconds(1);
         private const int _IPv4Bits = 32;
         private const int _IPv6Bits = 128;
         private readonly IMetadataDatabaseDriver _Db;
@@ -198,6 +206,7 @@ namespace PepperX.Core.Services
                 throw NotFound(id);
             }
             OnChanged();
+            RecallDelegations(current.ContainerId);
             export.Warnings = WarningsOf(export);
             return export;
         }
@@ -210,8 +219,10 @@ namespace PepperX.Core.Services
         /// <returns>Task.</returns>
         public async Task DeleteAsync(string id, CancellationToken token = default)
         {
-            if (!await Store.DeleteAsync(RequireId(id), token).ConfigureAwait(false)) throw NotFound(id);
+            NfsExport? current = await Store.ReadAsync(RequireId(id), token).ConfigureAwait(false);
+            if (!await Store.DeleteAsync(id, token).ConfigureAwait(false)) throw NotFound(id);
             OnChanged();
+            if (current != null) RecallDelegations(current.ContainerId);
         }
 
         /// <summary>
@@ -313,6 +324,22 @@ namespace PepperX.Core.Services
         {
             _Cache = null;
             Changed?.Invoke(this, EventArgs.Empty);
+        }
+
+        // In the background, now and once more when every controller has read the exports again: until then one may give out another.
+        private void RecallDelegations(string containerId)
+        {
+            NfsCachingGrantHolder? delegations = Delegations;
+            if (delegations == null) return;
+            using (ExecutionContext.SuppressFlow())
+            {
+                _ = Task.Run(async () =>
+                {
+                    await delegations.RecallContainerAsync(containerId, CancellationToken.None).ConfigureAwait(false);
+                    await Task.Delay(RefreshInterval + _RefreshMargin).ConfigureAwait(false);
+                    await delegations.RecallContainerAsync(containerId, CancellationToken.None).ConfigureAwait(false);
+                });
+            }
         }
 
         private async Task<NfsExport> ValidateAsync(NfsExportRequest request, string? id, CancellationToken token)

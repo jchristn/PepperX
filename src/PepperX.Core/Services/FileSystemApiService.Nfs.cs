@@ -1,6 +1,7 @@
 namespace PepperX.Core.Services
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Enumeration;
@@ -92,10 +93,13 @@ namespace PepperX.Core.Services
         {
             NfsDirectoryBatch batch = new NfsDirectoryBatch();
             EnumerationResult<FsEntry> page = await _Namespace.ReadDirectoryAsync(container.Name, folder.Path, cursor, Math.Clamp(maxResults, 1, _DirectoryPage), token).ConfigureAwait(false);
+            long mark = _Data.CommitMark();
+            HashSet<long> ids = new HashSet<long>();
+            foreach (FsEntry entry in page.Objects) if (entry.ObjectId > 0) ids.Add(entry.ObjectId);
+            IReadOnlyDictionary<long, Extent> rows = await _Db.Extents.ReadCurrentRowsAsync(container.Id, ids, token).ConfigureAwait(false);
             foreach (FsEntry entry in page.Objects)
             {
-                NfsObjectRecord record = await RecordOfAsync(container, entry, token).ConfigureAwait(false);
-                batch.Entries.Add(new NfsObjectRecord(record.Entry, record.Row, CursorOf(entry), record.RootAttributes, record.Mark));
+                batch.Entries.Add(await RecordOfAsync(container, entry, rows.GetValueOrDefault(entry.ObjectId), mark, token).ConfigureAwait(false));
             }
             batch.More = !page.EndOfResults && !String.IsNullOrEmpty(page.ContinuationToken) && page.Objects.Count > 0;
             return batch;
@@ -141,10 +145,12 @@ namespace PepperX.Core.Services
             long mark = _Data.CommitMark();
             Extent? row = null;
             if (entry.ObjectId > 0 && entry.Path.Length > 0)
-            {
-                row = await _Db.Extents.ReadCurrentByObjectIdAsync(entry.ObjectId, token).ConfigureAwait(false);
-                if (row != null && !String.Equals(row.ContainerId, container.Id, StringComparison.Ordinal)) row = null;
-            }
+                row = (await _Db.Extents.ReadCurrentRowsAsync(container.Id, new long[] { entry.ObjectId }, token).ConfigureAwait(false)).GetValueOrDefault(entry.ObjectId);
+            return await RecordOfAsync(container, entry, row, mark, token).ConfigureAwait(false);
+        }
+
+        private async Task<NfsObjectRecord> RecordOfAsync(Container container, FsEntry entry, Extent? row, long mark, CancellationToken token)
+        {
             // The container's root has no row, nor has a folder that exists only while names are under it: theirs are kept apart.
             FsRootAttributes? root = row == null ? await FolderAttributesAsync(container, entry, token).ConfigureAwait(false) : null;
             return new NfsObjectRecord(entry, row, CursorOf(entry), root, mark);

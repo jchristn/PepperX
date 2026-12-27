@@ -589,6 +589,7 @@ namespace PepperX.Core.Services
             bool done = false;
             ContentCommitOptions options = CommitOptions(dirty) ?? new ContentCommitOptions();
             options.WrittenBy = dirty.WrittenBy;
+            options.IsBuffered = true;
             try
             {
                 ContentCommitResult committed = await _Writes.CommitObjectAsync(dirty.ObjectId, change, options, token).ConfigureAwait(false);

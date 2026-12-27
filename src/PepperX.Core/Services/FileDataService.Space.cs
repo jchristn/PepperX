@@ -168,6 +168,14 @@ namespace PepperX.Core.Services
         {
             ThrowIfDisposed();
             await RecallHereAsync(objectId, CachingConflictEnum.Write, token).ConfigureAwait(false);
+            FileCommitResult result = await CommitChangeAsync(objectId, build, token).ConfigureAwait(false);
+            // A client may have begun to cache the file meanwhile; the commit spares those of this node.
+            await RecallHereAsync(objectId, CachingConflictEnum.Write, CancellationToken.None).ConfigureAwait(false);
+            return result;
+        }
+
+        private async Task<FileCommitResult> CommitChangeAsync(long objectId, Func<FileDirtyObject, RangeChange, long, bool> build, CancellationToken token)
+        {
             while (true)
             {
                 FileDirtyObject dirty = _Dirty.GetOrAdd(objectId, id => new FileDirtyObject(id));

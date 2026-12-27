@@ -361,6 +361,17 @@ namespace PepperX.Core.Database.Interfaces
         }
 
         /// <summary>
+        /// The current versions of objects of a container by their object IDs, in one round trip: what the row holds, POSIX attributes
+        /// included, without labels, tags, user metadata, and parts. The key is the stored one, which can be older than a rename.
+        /// Objects without a live current version are left out.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="objectIds">Object IDs.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Rows by object ID.</returns>
+        Task<IReadOnlyDictionary<long, Extent>> ReadCurrentRowsAsync(string containerId, IReadOnlyCollection<long> objectIds, CancellationToken token = default);
+
+        /// <summary>
         /// Read the current live string version of an object by its object ID (FILE_PROTOCOLS_PLAN.md FP2.1), wherever its key
         /// is, with its labels, tags, and attributes, or null when no live current version has the ID. Added in 0.7.0 with a
         /// default implementation that returns null.
