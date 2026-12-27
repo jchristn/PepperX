@@ -136,6 +136,7 @@ namespace PepperX.Core.FileState
         private async Task<bool> BreakAsync(CachingRecall recall, OpenCifsSharedFileKey file, OpenCifsSharedOpen open, Smb2LeaseState mask, CancellationToken bound, CancellationToken token)
         {
             string kind = open.LeaseKey.HasValue ? "lease" : "oplock";
+            long start = Stopwatch.GetTimestamp();
             FileStateTelemetry.RecordRecall(FileOperationTelemetry.Smb, kind);
             OpenCifsSharedBreakResult result;
             try
@@ -144,16 +145,17 @@ namespace PepperX.Core.FileState
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested)
             {
-                LogRevoked(recall, open, kind);
+                LogRevoked(recall, open, kind, start);
                 return false;
             }
-            if (result.Outcome == OpenCifsSharedBreakOutcome.TimedOut) LogRevoked(recall, open, kind);
+            // A client that closed the file instead of acknowledging, as Linux does with one it only kept open, counts as timed out too.
+            if (result.Outcome == OpenCifsSharedBreakOutcome.TimedOut && (await ReadAsync(file, token).ConfigureAwait(false)).FindOpen(open.OpenId) != null) LogRevoked(recall, open, kind, start);
             return result.Outcome != OpenCifsSharedBreakOutcome.InstanceUnavailable;
         }
 
-        private void LogRevoked(CachingRecall recall, OpenCifsSharedOpen open, string kind)
+        private void LogRevoked(CachingRecall recall, OpenCifsSharedOpen open, string kind, long start)
         {
-            _Logging?.Warn(_Header + "Revoked " + kind + " on object " + recall.ObjectId + " after Files.RecallTimeoutSeconds (" + (long)recall.Timeout.TotalSeconds + " s): client " + open.ClientGuid + " of " + open.InstanceId + " did not return it");
+            _Logging?.Warn(_Header + "Revoked " + kind + " on object " + recall.ObjectId + " after " + (long)Math.Round(Stopwatch.GetElapsedTime(start).TotalSeconds) + " s (Files.RecallTimeoutSeconds): client " + open.ClientGuid + " of " + open.InstanceId + " did not return it");
         }
 
         // The node of these grants is gone, or did not answer in time: they are taken out of the state, where every node looks.

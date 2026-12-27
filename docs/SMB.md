@@ -238,7 +238,7 @@ the client is told to give that up, whichever controller it is connected to:
 | A name added to, removed from, or changed in a folder, or the size of a file in it | The folder's directory lease |
 
 The change waits until the client has answered and its cached writes are stored, for `Files.RecallTimeoutSeconds` (15) at most. After
-that the grant is revoked, the controller that holds it logs `Revoked ... did not return it` with the client's address, and the change goes on.
+that the grant is revoked, the controller that makes the change logs `Revoked ... did not return it` with the client's GUID, and the change goes on.
 When the change is answered, no client holds a grant from before it, so none that follows the protocol reads the old data from its cache.
 Directory leases, Level II oplocks, and leases that only cache reads are taken back without waiting for an answer: the protocol has none, or needs none.
 

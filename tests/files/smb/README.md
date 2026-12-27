@@ -17,7 +17,8 @@ This directory checks the PepperX SMB listener (FILE_PROTOCOLS_PLAN.md FP8.5; Op
   kernel mount, for the directories that apply to SMB.
 * **cross**: one container through two protocols: what is written over the mount is what `GET
   /v1.0/containers/{c}/object?key=...` returns after close or fsync (also after an in-place edit and a rename), and an
-  object PUT, overwritten, or deleted over REST is what the mount shows.
+  object PUT, overwritten, or deleted over REST is what the mount shows, also when the client caches the file and the listing
+  (`actimeo=60`, held by a lease).
 
 | File | What it is |
 |---|---|
@@ -84,9 +85,9 @@ macOS (linuxkit kernel 7.0.14), Memory mode and Durable mode (PostgreSQL 17 in D
 | smbclient (2.0.2, 2.1, 3.1.1, guest) | 80 / 0 / 0 / 0 | 80 / 0 / 0 / 0 |
 | Python smbprotocol (2.0.2, 2.1, 3.0, 3.0.2, 3.1.1) | 50 / 0 / 0 / 0 | 50 / 0 / 0 / 0 |
 | pjdfstest over the mount (8 directories) | 2267 / 0 / 3925 / 0 | 2267 / 0 / 3925 / 0 |
-| cross-protocol (mount and REST) | 27 / 0 / 0 / 0 | 27 / 0 / 0 / 0 |
+| cross-protocol (mount and REST) | 36 / 0 / 0 / 0 | 36 / 0 / 0 / 0 |
 
-Each column is one full run that exited 0. Almost all pjdfstest failures are the absence of POSIX modes, owners, links, and special files over SMB
+Each column is one full run that exited 0, except that the last line is from a later run, with the checks of a caching client. Almost all pjdfstest failures are the absence of POSIX modes, owners, links, and special files over SMB
 without POSIX extensions; the pjdfstest lines in `expected-failures.txt` name the cause for each range.
 
 smbtorture per suite (Memory; Durable matches unless noted), pass / fail (all expected) / skip:
@@ -218,6 +219,12 @@ Behavior that looks like a PepperX (or OpenCIFS library) defect, with the eviden
    in about 4 of 10 copies of a folder. The Linux client had sent the right bytes, and no READ: a folder listing had given size 0
    for a file whose CLOSE was committing, and the client believed it. After the fix 65 copies had none (`SizeDuringClose` in
    `SmbNodeSuite`).
+15. **Library defect: `smb2.compound.interim1` in Durable mode**, since directory leases are on. One compound creates a folder and starts a
+   CHANGE_NOTIFY on it, and the test cancels that at once. OpenCIFS 0.4.0 still counts the compound as being processed while it sends the
+   directory lease breaks after its answer (a database read), and drops a CANCEL that arrives then. The test waits until it is
+   stopped, in 19 of 20 runs; Memory mode passes.
+16. **Fixed: `mv` of a folder was refused with directory leases on.** The Linux client keeps folders it listed open, and OpenCIFS refuses to rename
+   a folder with anything open in it without asking for cached handles first. PepperX asks for them before the rename.
 
 ## Notes
 
