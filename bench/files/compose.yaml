@@ -60,7 +60,8 @@ x-build: &build
   <<: *node
   profiles: [builds]
   cpuset: "${BENCH_NODE_CPUS}"
-  mem_limit: 1536m
+  mem_limit: "${BENCH_NODE_MEMORY}"
+  memswap_limit: "${BENCH_NODE_MEMORY}"     # no swap
   depends_on:
     postgres: { condition: service_healthy }
   volumes:

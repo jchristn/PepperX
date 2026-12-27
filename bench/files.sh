@@ -21,7 +21,7 @@
 # Options:
 #   --rounds N         rounds (each arm has its own default)
 #   --paths LIST       of a cluster arm: s3-node, nfs-node, nfs-node-tls, smb-node, s3-warden, nfs-warden, smb-warden, knfsd
-#   --groups LIST      of regression: durable-objects, durable-search, memory-objects, memory-search (default: all)
+#   --groups LIST      of regression: durable-objects, durable-large, durable-search, memory-objects, memory-search (default: all)
 #   --before REV       the old build of telemetry (default c6105b54) or regression (default v0.6.0)
 #   --after REV        the new build of telemetry (default f771c1c2, the end of FP14.2) or regression (default: the working tree)
 #   --max-load F       refuse to start above this load average per CPU (default 0.25)
@@ -29,7 +29,7 @@
 #   --out DIR --tag T  where the results go (default bench/results), and a word for their names
 #   --keep             leave the stack running, and say how to remove it
 #
-# Exit codes: 0 done, 1 failed or with problems, 2 wrong usage or environment, 3 the machine is busy.
+# Exit codes: 0 done, 1 failed or with problems, 2 wrong usage or environment, 3 the machine is busy or short of memory.
 #
 set -euo pipefail
 
@@ -45,7 +45,7 @@ case "$ARM" in
   *) usage; exit 2 ;;
 esac
 SMOKE=0; ALLOW_BUSY=0; KEEP=0; MAX_LOAD=0.25; ROUNDS=""; PATHS=""; BEFORE=""; AFTER=""; TAG=""; OUT_DIR="$HERE/results"
-GROUPS_LIST="durable-objects,durable-search,memory-objects,memory-search"
+GROUPS_LIST="durable-objects,durable-large,durable-search,memory-objects,memory-search"
 while [ $# -gt 0 ]; do
   case "$1" in
     --smoke) SMOKE=1; ALLOW_BUSY=1; shift ;;
@@ -93,9 +93,10 @@ OPTIONS="{\"rounds\":$ROUNDS,$SIZE,\"paths\":[$(json_list "$PATHS")]"
 [ "$ARM" = regression ] && OPTIONS="$OPTIONS,\"groups\":[$(json_list "$GROUPS_LIST")]"
 OPTIONS="$OPTIONS}"
 OBJECTS="rest-put-1k,rest-get-1k,rest-put-16m,rest-get-16m,s3-put-1k,s3-get-1k,s3-put-16m,s3-get-16m,value-size-1k,value-size-1m,ws-put-1k,ws-get-1k,mcp-put-1k,mcp-get-1k,rest-search"
+LARGE_WRITES="rest-put-16m,s3-put-16m"
 SEARCH="ft-search-text,ft-search-hybrid,ft-aggregate"
 for group in $(echo "$GROUPS_LIST" | tr ',' ' '); do
-  case "$group" in durable-objects|durable-search|memory-objects|memory-search) ;; *) echo "Unknown group $group" >&2; exit 2 ;; esac
+  case "$group" in durable-objects|durable-large|durable-search|memory-objects|memory-search) ;; *) echo "Unknown group $group" >&2; exit 2 ;; esac
 done
 
 # ---- checks -------------------------------------------------------------------------------------------------------
@@ -152,7 +153,7 @@ else
   all="0-$(( CPUS - 1 ))"
   export BENCH_NODE_CPUS="$all" BENCH_STORAGE_CPUS="$all" BENCH_POSTGRES_CPUS="$all" BENCH_WARDEN_CPUS="$all" BENCH_CLIENT_CPUS="$all"
 fi
-export BENCH_WORK="$WORK" BENCH_IMAGES="$PROJECT" BENCH_TELEMETRY=false BENCH_FILES=true BENCH_MODE=Durable BENCH_CONFIG=durable.json
+export BENCH_WORK="$WORK" BENCH_IMAGES="$PROJECT" BENCH_TELEMETRY=false BENCH_FILES=true BENCH_MODE=Durable BENCH_CONFIG=durable.json BENCH_NODE_MEMORY="$(pick 1536m 640m)"
 [ "$ARM" = telemetry ] && BENCH_TELEMETRY=true
 [ "$ARM" = regression ] && BENCH_FILES=false
 BENCH_ADMIN_KEY="$(openssl rand -hex 24)"; BENCH_TOKEN_KEY="$(openssl rand -base64 32)"; BENCH_SECRET_KEY="$(openssl rand -base64 32)"
@@ -209,6 +210,16 @@ BUILD_START="$(date +%s)"
 mkdir -p "$WORK/context-client"
 cp "$HERE"/files/Dockerfile "$HERE"/files/knfsd.sh "$HERE"/files/*.py "$ROOT/tests/files/warden-nfs/tls_relay.py" "$WORK/context-client/"
 build client Dockerfile "$WORK/context-client"
+# No option goes past this one: when Docker runs out of memory, the kernel kills a process of any container, not only of these.
+WANTED_MEMORY="$(pick 6144 4096)"
+enough_memory() {
+  local free
+  free="$(docker run --rm --network none "$PROJECT-client" awk '/MemAvailable/ { printf "%d", $2 / 1024 }' /proc/meminfo)"
+  [ "$free" -ge "$WANTED_MEMORY" ] && return 0
+  echo "*** Docker has $free MiB of free memory, and this needs $WANTED_MEMORY. Stop other containers."
+  return 1
+}
+enough_memory || exit 3
 if [ "$STACK" = cluster ]; then
   copy_worktree "$WORK/context-tree"
   build node docker/server/Dockerfile "$WORK/context-tree"
@@ -249,15 +260,22 @@ up() { # service...
   return 1
 }
 record_load() { # round, when
-  local free disk
+  local free disk stalled
   free="$(compose exec -T client awk '/MemAvailable/ { printf "%d", $2 / 1024 }' /proc/meminfo </dev/null 2>/dev/null || echo 0)"
   disk="$(compose exec -T client df -Pm /scratch </dev/null 2>/dev/null | awk 'NR == 2 { printf "%d", $4 / 1024 }')"
-  echo "{\"Round\":\"$1\",\"When\":\"$2\",\"LoadAverage\":$(load_average),\"OtherContainersCpuPercent\":$CONTAINERS_CPU,\"OtherProgramsCpuPercent\":$PROGRAMS_CPU,\"DockerFreeMemoryMiB\":${free:-0},\"DockerFreeDiskGiB\":${disk:-0}}" >>"$WORK/rounds/load.jsonl"
+  # The share of the last minute in which every program of Docker's machine waited for memory.
+  stalled="$(compose exec -T client awk '/^full/ { sub("avg60=", "", $3); printf "%d", $3 }' /proc/pressure/memory </dev/null 2>/dev/null || echo 0)"
+  if [ "${stalled:-0}" -gt 5 ]; then
+    if [ "$ALLOW_BUSY" -eq 0 ]; then problem "round $1 on a busy machine: Docker stood still for lack of memory $stalled% of a minute"; else echo "*** round $1: Docker stood still for lack of memory $stalled% of a minute"; fi
+  fi
+  echo "{\"Round\":\"$1\",\"When\":\"$2\",\"LoadAverage\":$(load_average),\"OtherContainersCpuPercent\":$CONTAINERS_CPU,\"OtherProgramsCpuPercent\":$PROGRAMS_CPU,\"DockerFreeMemoryMiB\":${free:-0},\"DockerFreeDiskGiB\":${disk:-0},\"MemoryStallPercent\":${stalled:-0}}" >>"$WORK/rounds/load.jsonl"
   if [ "${disk:-0}" -lt 15 ]; then problem "round $1: Docker has only ${disk:-0} GiB of disk left"; exit 1; fi
 }
 before_round() { # round: waits up to 5 minutes for a quiet machine
   local waited=0
   look
+  # The servers of the builds stack start anew for each round.
+  if [ "$STACK" = builds ] && ! enough_memory; then problem "round $1: not enough memory"; exit 3; fi
   if [ "$ALLOW_BUSY" -eq 0 ]; then
     while [ -n "$(busy_reason)" ] && [ "$waited" -lt 300 ]; do echo "==> waiting: $(busy_reason)"; sleep 15; waited=$(( waited + 15 )); look; done
   fi
@@ -310,25 +328,34 @@ telemetry_rounds() {
   done
 }
 regression_rounds() {
-  local r group workloads server name
+  local r group workloads warmup duration server address name
   for r in $(rounds_of); do
     for group in $(echo "$GROUPS_LIST" | tr ',' ' '); do
       name="$group round $r"
       before_round "$name"
       case "$group" in memory-*) export BENCH_MODE=Memory BENCH_CONFIG=memory.json ;; *) export BENCH_MODE=Durable BENCH_CONFIG=durable.json ;; esac
       # Apart, because the harness empties a node after an object workload, and the search ones share their documents.
-      case "$group" in *-search) workloads="$SEARCH" ;; *) workloads="$OBJECTS" ;; esac
+      # Writes of 16 MiB in Durable mode have a stack of their own and are short: they put a gigabyte a second on the disk.
+      warmup="$WARMUP"; duration="$DURATION"
+      case "$group" in
+        *-search) workloads="$SEARCH" ;;
+        durable-large) workloads="$LARGE_WRITES"; warmup=1; duration="$(pick 4 2)" ;;
+        durable-objects) workloads="$(echo "$OBJECTS" | sed 's/[a-z0-9]*-put-16m,//g')" ;;
+        *) workloads="$OBJECTS" ;;
+      esac
       echo "==> $name of $ROUNDS: starting servers"
       # shellcheck disable=SC2086
       if up postgres client $SERVERS; then
         record_load "$name" before
         local arms=()
         for server in $SERVERS; do
-          arms+=(--arm "name=$server;resp=$server:6379;rest=http://$server:8000;s3=http://$server:8001;ws=ws://$server:8002/;mcp=http://$server:8003/mcp"
+          # Addresses and not names: Docker's name server gives up now and then under load.
+          address="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(compose ps -q "$server")")"
+          arms+=(--arm "name=$server;resp=$address:6379;rest=http://$address:8000;s3=http://$address:8001;ws=ws://$address:8002/;mcp=http://$address:8003/mcp"
                  --container "$server=$(compose ps -q --no-trunc "$server")")
         done
         compose run --rm -T --no-deps --user "$(id -u):$(id -g)" load --mode scripts --group "$group" --round "$r" --workload "$workloads" "${arms[@]}" \
-          --cgroup-root /host-cgroup --warmup "$WARMUP" --duration "$DURATION" --connections "$CONNECTIONS" --scale "$SCALE" \
+          --cgroup-root /host-cgroup --sync --warmup "$warmup" --duration "$duration" --connections "$CONNECTIONS" --scale "$SCALE" \
           --results "/rounds/round-$group-$(printf '%03d' "$r").json" </dev/null || failed "$name" "had problems" || return 0
         after_round "$name"
       else

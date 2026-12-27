@@ -339,10 +339,13 @@ build on a database of its own.
 - **Comparisons are paired by round**: the ratio is taken within each round, and the report gives the geometric mean with its 95% interval.
   A hypothesis is met or missed only when the whole interval is on one side of the limit, after at least 3 rounds. Otherwise the report says
   `not decided`: repeat with more `--rounds`.
+- **Writes of 16 MiB in Durable mode** (`durable-large`) have a stack of their own and are measured for 4 s, because they put about a gigabyte a second on the
+  disk. Before every measurement of `regression` the disk is synced; otherwise the next workload would pay for those writes.
 - **`before-again`** is a second copy of the old build. Its ratio to `before` shows the noise. If that is not 100% within its
   interval, do not trust the other ratios. `regression` judges dozens of figures at 95%, so repeat a single narrow miss before
   acting on it.
-- **A quiet machine.** The limits are those of `scripts.sh`. A busy machine is refused with exit code 3. `--allow-busy` goes on, and
+- **A quiet machine.** The limits are those of `scripts.sh`, and Docker must have 6 GiB of free memory (a smoke run 4), so stop other stacks first. No option
+  goes past the memory check: when Docker runs out, the kernel kills processes in any container. A busy machine is refused with exit code 3. `--allow-busy` goes on, and
   the results then say that they are not valid. Before each round the script waits up to 5 minutes for quiet. The load is recorded
   before and after each round. A round that began or ended busy makes the verdicts `void`.
 
@@ -362,7 +365,7 @@ build on a database of its own.
 ### Durations
 
 Estimates, scaled up from smoke runs on a busy machine; no full run has been made. A smoke run takes 1 to 6 minutes after the images are
-built, `regression` about 10.
+built, `regression` 8 to 12.
 
 | Arm | Rounds | Full run, about |
 |---|---|---|

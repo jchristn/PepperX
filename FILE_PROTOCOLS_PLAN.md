@@ -1456,6 +1456,8 @@ Log:
 - 2026-12-26: FP17.1. `bench/files.sh ARM [--smoke]`, one command for each of `sequential` (H-F1, H-F2, H-F6), `random` (H-F3), `git` (H-F4),
   `rename` (H-F5), `metadata` (H-F7), `telemetry` (FP14.4), and `regression` (H-F0 and search against 0.6.0). The method and its limits are in
   `bench/README.md`. Only smoke runs were made, on a busy machine, so there are no results. H-F8 and H-F9 have no arm yet.
+- 2026-12-26: Before FP17.2, free 6 GiB of Docker's memory and run `bench/files.sh regression --smoke` once. In the last smoke run Docker ran out of memory
+  and the kernel killed the `after` node in the middle of `durable-objects`; earlier runs of that group were clean. The script now refuses to start short of memory.
 - 2026-12-26: Docker Desktop's kernel has no TLS for sockets, so NFS to Warden goes through `tls_relay.py`, and H-F7 compares it with the node
   through the same relay.
 - 2026-12-26: To look at in FP17.2, seen in smoke runs: a stat over NFS (three calls, client caches off) took about 140 database transactions

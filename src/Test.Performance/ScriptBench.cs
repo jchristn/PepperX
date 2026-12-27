@@ -2,6 +2,7 @@ namespace Test.Performance
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.IO;
     using System.Linq;
     using System.Threading;
@@ -102,6 +103,10 @@ namespace Test.Performance
                     TargetRunResult result;
                     try
                     {
+                        if (options.Sync)
+                        {
+                            using (Process sync = Process.Start("sync")) await sync.WaitForExitAsync(token).ConfigureAwait(false);
+                        }
                         result = await runner.RunAsync(workload, arm, options.Round, token).ConfigureAwait(false);
                     }
                     catch (Exception ex) when (!(ex is OperationCanceledException))
