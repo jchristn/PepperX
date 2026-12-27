@@ -184,7 +184,13 @@ export default function NfsExportDialog({ open, mode = 'add', record = null, con
       <Field
         id="nfs-export-name"
         label={t('exports.name')}
-        hint={`${t('exports.nameHint', { host, name: draft.Name || '...' })} ${t('exports.nameRules')}`}
+        hint={
+          <>
+            {t('exports.nameHint', { host, name: draft.Name || '...' })}
+            <br />
+            {t('exports.nameRules')}
+          </>
+        }
         error={errorOf('Name')}
       >
         <div className="input-prefix" dir="ltr">
@@ -252,6 +258,7 @@ export default function NfsExportDialog({ open, mode = 'add', record = null, con
             {t('exports.squashNoneWarning')}
           </p>
         ) : null}
+        {draft.Squash !== 'None' && !draft.ReadOnly ? <p className="field-hint">{t('exports.ownerHint')}</p> : null}
         <div className="form-columns">
           <Field id="nfs-export-uid" label={t('exports.anonymousUid')} error={errorOf('AnonymousUid')}>
             <input id="nfs-export-uid" type="text" inputMode="numeric" value={draft.AnonymousUid} onChange={(event) => set('AnonymousUid', event.target.value)} onBlur={() => leave('AnonymousUid')} />

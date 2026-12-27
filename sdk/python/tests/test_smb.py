@@ -293,7 +293,7 @@ def test_iterate_follows_tokens_and_keeps_the_query() -> None:
 def test_smb_settings_round_trip() -> None:
     settings = ServerSettings.from_wire(FIXTURE["Settings"])
     smb = next(p for p in settings.protocols if p.name == "SMB")
-    assert (smb.scheme, smb.port, smb.public_port, smb.enabled) == ("smb", 445, 10445, True)
+    assert (smb.scheme, smb.port, smb.public_port, smb.enabled, smb.running) == ("smb", 445, 10445, True, False)
     for name, expected in FIXTURE["Settings"]["Smb"].items():
         assert getattr(settings.smb, snake(name)) == expected, name
     assert ServerSettings.from_wire({}).smb.port == 445

@@ -1557,6 +1557,9 @@ A new key that is not base64 of 32 bytes is refused the same way, with `field` s
 JSON object is a `400 BadRequest`. A field inside a nested section is named in full, for example
 `DataPlane.S3Protocol.BaseDomains`.
 
+An NFS or SMB port that another listener of Warden uses is refused too, naming both settings, because Warden would not start
+with it. Of `dataPlane.nfs` and `dataPlane.smb`, only `serverHostnames` applies live.
+
 ### S3 data plane settings
 
 `dataPlane.s3Protocol` holds the S3 data plane's settings, the same object as in `warden.json`

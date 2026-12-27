@@ -680,6 +680,7 @@ export function toServerSettings(d: Record<string, any>): ServerSettings {
     protocols: (d.Protocols ?? []).map((p: Record<string, any>) => ({
       name: p.Name ?? '',
       enabled: p.Enabled ?? false,
+      running: p.Running,
       hostname: p.Hostname ?? '',
       port: p.Port ?? 0,
       scheme: p.Scheme ?? '',

@@ -129,7 +129,7 @@ to the options of `mount -t cifs` and `--client-protection=encrypt` to `smbclien
 ## Connecting
 
 The share is the container name. **Data > Shares** lists them, and **Data > Connect** fills these commands in. A new access key
-can do nothing until it has a role (**Access > Assignments**).
+can do nothing until it has a role (**Access > Assignments > Credential scopes**).
 
 | Client | Command |
 |---|---|

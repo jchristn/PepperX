@@ -1618,7 +1618,7 @@
     "tlsOff": "Mutual TLS is off for this tenant.",
     "kerberosTitle": "Kerberos",
     "kerberosStep1": "A tenant administrator registers the realm, uploads a keytab with nfs/<host>@REALM, and maps principals (or chooses a mapping rule) in Access > File protocols.",
-    "kerberosStep2": "On the client, get a ticket and run rpc.gssd.",
+    "kerberosStep2": "On the client, run the first command below. mount runs as root, so root needs a ticket of its own; everyone else on the client gets theirs with kinit.",
     "kerberosStep3": "Mount with sec= one of the flavors the tenant accepts.",
     "kerberosClient": "Ticket and rpc.gssd",
     "kerberosOff": "Kerberos is off for this tenant.",
@@ -1632,7 +1632,7 @@
     "trouble": {
       "refused": {
         "means": "The certificate or ticket was refused, the container does not exist, or you may not read it.",
-        "action": "Check that the certificate is registered, enabled, and not expired. The denial is in Activity > Audit."
+        "action": "Check that the certificate is registered, enabled, and not expired. A refused certificate or ticket is in Activity > Audit. If nothing is there, the credential or user has no role that reads the container."
       },
       "tls": {
         "means": "The client's kernel is older than 6.5, or tlshd is not running.",
@@ -1643,7 +1643,7 @@
         "action": "Ask a tenant administrator for the permission."
       }
     },
-    "roleNote": "The credential needs a role that reads the container: Access > Assignments."
+    "roleNote": "The credential needs a role that reads the container: Access > Assignments > Credential scopes."
   },
   "smb": {
     "title": "SMB",
@@ -1722,7 +1722,7 @@
         "action": "Ask a tenant administrator for the permission."
       }
     },
-    "roleNote": "A new access key can do nothing until it has a role: Access > Assignments.",
+    "roleNote": "A new access key can do nothing until it has a role: Access > Assignments > Credential scopes.",
     "noTenant": "No tenant is chosen, so the tenant's SMB settings are not shown. Choose a tenant in the top bar.",
     "unknown": "The tenant's SMB settings could not be read; both methods are shown."
   },

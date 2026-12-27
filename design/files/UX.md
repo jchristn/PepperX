@@ -1011,7 +1011,7 @@ any that differ with what was seen.
 | Windows `System error 53` or `67` | Windows cannot reach the server or the share does not exist. | Check the share name; test with `Test-NetConnection host -Port 445`. |
 | Windows `System error 86` or `1326`; Linux `mount error(13)`; macOS "The user name or password is not correct" | Wrong user name or password. | Type the user name exactly as shown above, with the domain part for an SMB password. |
 | Linux `mount error(95)` or `mount error(112)` | The SMB version asked for is not offered, or encryption is required and the client did not encrypt. | Use `vers=3.1.1`, and `seal` where the Warden tenant requires encryption. |
-| macOS "There was a problem connecting to the server" | Any of the above; macOS does not say which. | Try `smbutil view //user@host` in Terminal, which prints the reason. |
+| macOS "There was a problem connecting to the server" | Any of the above; macOS does not say which. | Run the `mount_smbfs` command in Terminal, which prints the reason. |
 
 ## States
 

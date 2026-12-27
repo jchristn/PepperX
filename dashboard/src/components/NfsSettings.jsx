@@ -73,13 +73,14 @@ export default function NfsSettings({ settings, onSaved }) {
   // A link to this card: the browser cannot scroll to it by itself, because it is drawn after the settings have loaded.
   const { hash } = useLocation();
   const anchor = useRef(null);
-  const hasSettings = Boolean(settings?.Nfs);
+  // The form is drawn one render after the settings arrive.
+  const isDrawn = Boolean(settings?.Nfs && draft);
   useEffect(() => {
-    if (hasSettings && hash === `#${NFS_SETTINGS_ID}`) anchor.current?.scrollIntoView?.({ block: 'start' });
-  }, [hasSettings, hash]);
+    if (isDrawn && hash === `#${NFS_SETTINGS_ID}`) anchor.current?.scrollIntoView?.({ block: 'start' });
+  }, [isDrawn, hash]);
 
   // A node without the Nfs block (an older build) shows nothing rather than an empty form.
-  if (!hasSettings || !draft) return null;
+  if (!isDrawn) return null;
 
   const set = (name, value) => {
     setDraft((previous) => ({ ...previous, [name]: value }));

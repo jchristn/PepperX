@@ -1618,7 +1618,7 @@
     "tlsOff": "Gegenseitiges TLS ist für diesen Mandanten aus.",
     "kerberosTitle": "Kerberos",
     "kerberosStep1": "Ein Mandantenadministrator registriert den Realm, lädt eine Keytab mit nfs/<host>@REALM hoch und ordnet Prinzipale zu (oder wählt eine Zuordnungsregel) unter Zugriff > Dateiprotokolle.",
-    "kerberosStep2": "Holen Sie auf dem Client ein Ticket und starten Sie rpc.gssd.",
+    "kerberosStep2": "Führen Sie auf dem Client den ersten Befehl unten aus. mount läuft als root, daher braucht root ein eigenes Ticket; alle anderen holen sich ihres mit kinit.",
     "kerberosStep3": "Hängen Sie mit sec= und einer der Varianten ein, die der Mandant akzeptiert.",
     "kerberosClient": "Ticket und rpc.gssd",
     "kerberosOff": "Kerberos ist für diesen Mandanten aus.",
@@ -1632,7 +1632,7 @@
     "trouble": {
       "refused": {
         "means": "Das Zertifikat oder Ticket wurde abgelehnt, der Container existiert nicht oder Sie dürfen ihn nicht lesen.",
-        "action": "Prüfen Sie, ob das Zertifikat registriert, aktiviert und nicht abgelaufen ist. Die Ablehnung steht unter Aktivität > Audit."
+        "action": "Prüfen Sie, ob das Zertifikat registriert, aktiviert und nicht abgelaufen ist. Ein abgelehntes Zertifikat oder Ticket steht unter Aktivität > Audit. Steht dort nichts, haben die Anmeldedaten oder der Benutzer keine Rolle, die den Container liest."
       },
       "tls": {
         "means": "Der Kernel des Clients ist älter als 6.5, oder tlshd läuft nicht.",
@@ -1643,7 +1643,7 @@
         "action": "Bitten Sie einen Mandantenadministrator um die Berechtigung."
       }
     },
-    "roleNote": "Die Anmeldedaten brauchen eine Rolle, die den Container liest: Zugriff > Zuweisungen."
+    "roleNote": "Die Anmeldedaten brauchen eine Rolle, die den Container liest: Zugriff > Zuweisungen > Geltungsbereiche von Anmeldedaten."
   },
   "smb": {
     "title": "SMB",
@@ -1722,7 +1722,7 @@
         "action": "Bitten Sie einen Mandantenadministrator um die Berechtigung."
       }
     },
-    "roleNote": "Ein neuer Zugriffsschlüssel kann nichts, bis er eine Rolle hat: Zugriff > Zuweisungen.",
+    "roleNote": "Ein neuer Zugriffsschlüssel kann nichts, bis er eine Rolle hat: Zugriff > Zuweisungen > Geltungsbereiche von Anmeldedaten.",
     "noTenant": "Kein Mandant gewählt, daher werden die SMB-Einstellungen des Mandanten nicht angezeigt. Wählen Sie oben einen Mandanten.",
     "unknown": "Die SMB-Einstellungen des Mandanten konnten nicht gelesen werden; beide Methoden werden gezeigt."
   },

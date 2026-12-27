@@ -164,6 +164,9 @@ namespace PepperX.Warden.Server.Routes
                     {
                         errors.Add(new SettingsFieldError("Auth", Clean(ex.Message)));
                     }
+
+                    SettingsFieldError? files = WardenSettingsManager.FileListenerProblem(next);
+                    if (files != null) errors.Add(files);
                 }
 
                 if (errors.Count > 0 || next == null) throw new ManagementException(400, "InvalidSettings", "The settings were not changed: " + errors.Count + " field(s) are invalid.", errors);
@@ -189,6 +192,8 @@ namespace PepperX.Warden.Server.Routes
                         foreach (string field in changed)
                         {
                             if (!field.StartsWith("DataPlane.", StringComparison.Ordinal)) continue;
+                            // The NFS and SMB listeners are Warden's own, not Switchboard's, and read their settings when they start.
+                            if (field.StartsWith("DataPlane.Nfs.", StringComparison.Ordinal) || field.StartsWith("DataPlane.Smb.", StringComparison.Ordinal)) continue;
                             bool listener = applied.RestartRequired.Exists(l => field == l || field.StartsWith(l + ".", StringComparison.Ordinal));
                             if (!listener) dataPlaneLive.Add(field);
                         }

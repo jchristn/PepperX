@@ -64,6 +64,7 @@ namespace PepperX.Core.Services
         private readonly MemoryStore? _MemoryStore;
         private readonly ServerModeEnum _RunningMode;
         private readonly bool _RunningWithSeeds;
+        private readonly HashSet<string> _RunningProtocols;
         private readonly object _Sync = new object();
         private readonly Dictionary<string, string> _AtStart = new Dictionary<string, string>(StringComparer.Ordinal);
         private ClusterSettingsRecord _Cluster = new ClusterSettingsRecord();
@@ -96,6 +97,7 @@ namespace PepperX.Core.Services
             _MemoryStore = memoryStore;
             _RunningMode = memoryStore != null ? ServerModeEnum.Memory : settings.GetMode();
             _RunningWithSeeds = settings.Storage.Distributed.Seeds.Count > 0;
+            _RunningProtocols = ServerSettingsResponse.FromSettings(settings, nodeId).Protocols.Where(p => p.Enabled).Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
         }
 
         #endregion
@@ -109,6 +111,7 @@ namespace PepperX.Core.Services
         public ServerSettingsResponse Read()
         {
             ServerSettingsResponse response = ServerSettingsResponse.FromSettings(_Settings, _NodeId);
+            foreach (ProtocolEndpoint protocol in response.Protocols) protocol.Running = _RunningProtocols.Contains(protocol.Name);
             lock (_Sync) response.SetForCluster = _Cluster.Settings.Keys.Order(StringComparer.Ordinal).ToList();
             return response;
         }

@@ -258,7 +258,7 @@ export function nfsState(settings) {
   if (!nfs || typeof nfs.Enabled !== 'boolean') return 'unknown';
   if (!nfs.Enabled) return 'off';
   const protocols = settings?.Protocols;
-  if (Array.isArray(protocols) && protocols.length > 0 && !protocols.some((protocol) => protocol?.Name === 'NFS' && protocol.Enabled !== false)) return 'pending';
+  if (Array.isArray(protocols) && protocols.length > 0 && !protocols.some((protocol) => protocol?.Name === 'NFS' && protocol.Enabled !== false && protocol.Running !== false)) return 'pending';
   return 'on';
 }
 

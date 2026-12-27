@@ -95,6 +95,13 @@ export default function FileHolds({ source, breadcrumb = null, renderError = (er
         <div className="cell-stack">
           {hold.ClientName ? <strong className="break-all">{hold.ClientName}</strong> : <span className="muted">{t('fileHolds.notKnown')}</span>}
           {hasOwnClientId(hold) ? <CopyableId value={hold.ClientId} truncate={18} title={t('fileHolds.copyClientId')} /> : <span className="muted">{t('fileHolds.noClientId')}</span>}
+          {hold.InstanceLive === false ? (
+            <span>
+              <Badge tone="warning" title={t('fileHolds.serverGoneHint')}>
+                {t('fileHolds.serverGone')}
+              </Badge>
+            </span>
+          ) : null}
         </div>
       ),
     },
@@ -130,19 +137,13 @@ export default function FileHolds({ source, breadcrumb = null, renderError = (er
     {
       key: 'Node',
       label: t('fileHolds.node'),
+      defaultHidden: true,
       render: (hold) => (
         <div className="cell-stack">
           <span title={hold.InstanceId}>
             <CopyableId value={hold.NodeId} truncate={18} />
           </span>
           {hold.InstanceId?.startsWith('warden-') ? <span className="muted">{t('fileHolds.throughWarden')}</span> : null}
-          {hold.InstanceLive === false ? (
-            <span>
-              <Badge tone="warning" title={t('fileHolds.serverGoneHint')}>
-                {t('fileHolds.serverGone')}
-              </Badge>
-            </span>
-          ) : null}
         </div>
       ),
     },

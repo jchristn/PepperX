@@ -1618,7 +1618,7 @@
     "tlsOff": "TLS mutuel est désactivé pour ce locataire.",
     "kerberosTitle": "Kerberos",
     "kerberosStep1": "Un administrateur du locataire enregistre le royaume, envoie un keytab avec nfs/<host>@REALM et associe des principaux (ou choisit une règle d'association) dans Accès > Protocoles de fichiers.",
-    "kerberosStep2": "Sur le client, obtenez un ticket et lancez rpc.gssd.",
+    "kerberosStep2": "Sur le client, lancez la première commande ci-dessous. mount s'exécute en tant que root, qui a donc besoin de son propre ticket ; les autres obtiennent le leur avec kinit.",
     "kerberosStep3": "Montez avec sec= et l'une des variantes que le locataire accepte.",
     "kerberosClient": "Ticket et rpc.gssd",
     "kerberosOff": "Kerberos est désactivé pour ce locataire.",
@@ -1632,7 +1632,7 @@
     "trouble": {
       "refused": {
         "means": "Le certificat ou le ticket a été refusé, le conteneur n'existe pas ou vous ne pouvez pas le lire.",
-        "action": "Vérifiez que le certificat est enregistré, activé et non expiré. Le refus figure dans Activité > Audit."
+        "action": "Vérifiez que le certificat est enregistré, activé et non expiré. Un certificat ou un ticket refusé figure dans Activité > Audit. S'il n'y a rien, l'identifiant ou l'utilisateur n'a pas de rôle qui lise le conteneur."
       },
       "tls": {
         "means": "Le noyau du client est antérieur à 6.5, ou tlshd ne s'exécute pas.",
@@ -1643,7 +1643,7 @@
         "action": "Demandez l'autorisation à un administrateur du locataire."
       }
     },
-    "roleNote": "L'identifiant a besoin d'un rôle qui lise le conteneur : Accès > Attributions."
+    "roleNote": "L'identifiant a besoin d'un rôle qui lise le conteneur : Accès > Attributions > Portées des identifiants."
   },
   "smb": {
     "title": "SMB",
@@ -1722,7 +1722,7 @@
         "action": "Demandez l'autorisation à un administrateur du locataire."
       }
     },
-    "roleNote": "Une nouvelle clé d'accès ne peut rien faire tant qu'elle n'a pas de rôle : Accès > Attributions.",
+    "roleNote": "Une nouvelle clé d'accès ne peut rien faire tant qu'elle n'a pas de rôle : Accès > Attributions > Portées des identifiants.",
     "noTenant": "Aucun locataire n'est choisi : les paramètres SMB du locataire ne sont pas affichés. Choisissez un locataire dans la barre du haut.",
     "unknown": "Les paramètres SMB du locataire n'ont pas pu être lus ; les deux méthodes sont affichées."
   },

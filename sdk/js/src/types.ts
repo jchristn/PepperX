@@ -1177,6 +1177,8 @@ export interface ProtocolSettings {
   name: string;
   /** Whether the listener is enabled. */
   enabled: boolean;
+  /** Whether the controller started with the listener; it differs from `enabled` until a restart. Absent from a server that does not report it. */
+  running?: boolean;
   /** Hostname the listener binds to. */
   hostname: string;
   /** Port the listener binds to. */

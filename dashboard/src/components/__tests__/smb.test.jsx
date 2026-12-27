@@ -32,6 +32,7 @@ import {
   shareNameError,
   shareRequest,
   smbListener,
+  smbRestartPending,
   uncPath,
   validateAccountDraft,
   validateShareDraft,
@@ -39,6 +40,7 @@ import {
 import { smbUpdate, toSmbDraft, validateSmbDraft } from '../../utils/smbSettings.js';
 import { cifsVersion, isLoopbackHost, smbCommands } from '../../utils/smbSnippets.js';
 import ClientsView from '../../views/ClientsView.jsx';
+import HomeView from '../../views/HomeView.jsx';
 import SmbAccountsView from '../../views/SmbAccountsView.jsx';
 import SmbSharesView from '../../views/SmbSharesView.jsx';
 
@@ -287,6 +289,7 @@ describe('Connect commands', () => {
     expect(plain.windows.command).toBe('net use Z: \\\\pepperx.example\\shop /user:alice *');
     expect(plain.windows.explorer).toBe('\\\\pepperx.example\\shop');
     expect(smbCommands({ host: 'h', port: 4450, share: 'shop', account: 'alice' }).windows.command).toBe('net use Z: \\\\h\\shop /TCPPORT:4450 /user:alice *');
+    expect(smbCommands({ host: 'h', port: 4450, share: 'shop', account: 'alice' }).windows.explorer).toBeNull();
     // A guest has no command on Windows, which refuses guest access.
     expect(smbCommands({ host: 'h', share: 'shop' }).windows.command).toBeNull();
   });
@@ -359,6 +362,42 @@ describe('Settings SMB fields', () => {
 });
 
 // ---------------------------------------------------------------------------------------------------- shares page
+
+describe('SMB waiting for a restart', () => {
+  const pending = settingsWith();
+  pending.Protocols = pending.Protocols.map((entry) => (entry.Name === 'SMB' ? { ...entry, Running: false } : entry));
+
+  it('is said on the shares page, and not once the listener runs', async () => {
+    renderAt('/files/shares', '/files/shares', <SmbSharesView />, routedFetch({ settings: pending }));
+    expect(await screen.findByText(/SMB is turned on but the controller has not restarted yet\./)).toBeInTheDocument();
+    expect(smbRestartPending(settingsWith())).toBe(false);
+    expect(smbRestartPending(settingsWith({ Enabled: false }))).toBe(false);
+    expect(smbRestartPending(null)).toBe(false);
+  });
+
+  it('is said on Home', async () => {
+    renderAt('/', '/', <HomeView />, routedFetch({ settings: pending }));
+    const line = await screen.findByText(/SMB is turned on but the controller has not restarted yet\./);
+    expect(within(line.closest('li')).getByRole('link', { name: 'Open SMB settings' })).toHaveAttribute('href', '/node/settings#smb-settings');
+  });
+
+  it('a link to the settings card scrolls to it, though the settings arrive later', () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    const view = (settings) => (
+      <AppContext.Provider value={{ client: {}, notify: vi.fn(), mode: 'Durable', endpoint: ENDPOINT }}>
+        <MemoryRouter initialEntries={['/node/settings#smb-settings']}>
+          <SmbSettings settings={settings} onSaved={() => {}} />
+        </MemoryRouter>
+      </AppContext.Provider>
+    );
+    const { rerender } = render(view(null));
+    expect(scrolled).not.toHaveBeenCalled();
+    rerender(view(settingsWith()));
+    expect(scrolled).toHaveBeenCalledTimes(1);
+    delete Element.prototype.scrollIntoView;
+  });
+});
 
 describe('File sharing > SMB shares', () => {
   it('lists shares with their container, folder, networks, access, accounts, guest, encryption, and last client', async () => {

@@ -1887,7 +1887,7 @@
       },
       "macos": {
         "means": "L'une des causes ci-dessus ; macOS ne dit pas laquelle.",
-        "do": "Lancez smbutil view //user@{{host}} dans Terminal, qui affiche la raison."
+        "do": "Lancez dans Terminal la commande mount_smbfs ci-dessus, qui affiche la raison."
       }
     },
     "nfsTitle": "NFS",
@@ -1933,7 +1933,7 @@
       },
       "permission": {
         "means": "Les autorisations du fichier ne le permettent pas à cet utilisateur. L'export peut associer root à un autre utilisateur.",
-        "do": "Vérifiez le propriétaire et les autorisations dans l'onglet Fichiers du conteneur, et les ID utilisateur de l'export."
+        "do": "Dans l'onglet Fichiers du conteneur, vérifiez le propriétaire et les autorisations du fichier et, avec Détails du dossier, du dossier racine : dans un nouveau conteneur, il appartient à l'utilisateur 0. Vérifiez ensuite les ID utilisateur de l'export."
       },
       "locks": {
         "means": "Le service de verrous de NFSv3 est injoignable.",
@@ -3381,6 +3381,7 @@
     "squashAll": "Mapper tout le monde sur anonyme : chaque utilisateur du client agit en tant que {{uid}}",
     "squashNone": "Faire confiance aux identifiants du client : root sur le client est root ici",
     "squashNoneWarning": "Toute personne de ces réseaux qui est root sur sa propre machine peut lire et modifier tous les fichiers de cet export.",
+    "ownerHint": "Le dossier racine d'un nouveau conteneur appartient à l'utilisateur 0, et seul son propriétaire peut y écrire. Avec ce choix, changez d'abord son propriétaire ou ses autorisations : onglet Fichiers, Détails du dossier.",
     "squashRootShort": "Root vers anonyme",
     "squashAllShort": "Tous vers anonyme",
     "squashNoneShort": "Approuvé",
@@ -3557,6 +3558,7 @@
     "writeThrough": "Valider chaque écriture avant de répondre",
     "writeThroughHint": "Désactivé (par défaut) : les écritures restent brièvement en mémoire, comme sous Windows Server, et sont validées dans le stockage dans le délai d'écriture différée des paramètres Fichiers. Un vidage demandé par le client, une fermeture et une écriture immédiate sont toujours validés d'abord. Activé : chaque écriture est validée avant que le client apprenne qu'elle a réussi. Plus lent, mais rien de ce qu'un client croit écrit n'est perdu si le contrôleur s'arrête.",
     "smbOff": "SMB est désactivé sur ce contrôleur. Les partages sont enregistrés, mais les clients ne peuvent pas se connecter tant que Smb.Enabled n'est pas activé.",
+    "smbRestartPending": "SMB est activé, mais le contrôleur n'a pas encore redémarré.",
     "openSettings": "Ouvrir les paramètres SMB",
     "restartNeeded": "redémarrage nécessaire",
     "settingsUnknown": "Impossible de savoir si SMB est activé.",
