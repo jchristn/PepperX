@@ -1413,6 +1413,10 @@ Log:
   11, 9, and 8 in one with a share, with an export, and with both.
 - 2026-12-26: **Through Warden delegations stay off**, for the reasons SMB caching does, and a test holds it there. A write through Warden recalls
   the delegations of a node's own clients.
+- 2026-12-26: **Real clients.** `coherence` in `tests/files/failover`: a Linux NFSv4.0 and 4.1 client on one node and a Linux SMB client on the other, 30 changes
+  each over SMB, REST, and NFS, no stale read, with a delegation or lease held at each. Linux NFS harness as expected in both modes. pynfs: the 8 read delegation tests of
+  v4.1 and v4.2 pass now. Open: in one of four runs of `short-pause`, on a machine whose Docker network failed for some seconds, the NFSv4.1 competitor
+  did not get the lock within 60 s of its release. Three runs since, two with a database outage forced, did not show it, and the cause is not known.
 - 2026-12-26: **For OpenNFS:** revoking one delegation, or a recall timeout shorter than the lease; recalling NFSv4 delegations before an NFSv3 change
   by itself; asking the holder on another instance for attributes (CB_GETATTR); and a reclaim hands out a delegation even where the settings or
   the state store say no.
