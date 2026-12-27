@@ -324,7 +324,9 @@ namespace Test.Shared.Suites
             Check.Equal(1.0, Count(capture, "nfs", "CLOSE", "ok"), "one CLOSE");
 
             const string cached = "file-2";
-            Check.True(await recorder.TryAddDelegationAsync(new NfsStateDelegation("d1", cached, "c1", "n1", NfsDelegationKind.Write), now, ct).ConfigureAwait(false), "a delegation");
+            NfsStateDelegation delegation = new NfsStateDelegation("d1", cached, "c1", "n1", NfsDelegationKind.Write);
+            Check.False(await recorder.TryAddDelegationAsync(delegation, now, ct).ConfigureAwait(false), "a write delegation is refused");
+            Check.True(await store.TryAddDelegationAsync(delegation, now, ct).ConfigureAwait(false), "a delegation in the store");
             await store.RequestDelegationRecallAsync(cached, "n2", NfsStateIoKind.Write, now, ct).ConfigureAwait(false);
             for (int i = 0; i < 3; i++) Check.Equal(1, (await recorder.GetRecallRequestsAsync("n1", ct).ConfigureAwait(false)).Count, "the recall is listed");
             Check.Equal(1.0, capture.Sum("pepperx.files.recalls", "pepperx.protocol", "nfs", "pepperx.kind", "delegation"), "a recall counts once, however often it is polled");
