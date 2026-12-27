@@ -39,6 +39,8 @@ x-cluster: &cluster
   PEPPERX_STORAGE_CLUSTER_KEY: &cluster-key files-harness-key-not-for-production-use
   PEPPERX_NFS_PROXY_PROTOCOL: "true"
   PEPPERX_NFS_TRUSTED_PROXIES: "172.16.0.0/12,192.168.0.0/16,10.0.0.0/8"
+  # The names clients mount by: an NFSv3 client reclaims its locks when it is told that one of them restarted.
+  PEPPERX_NFS_SERVER_HOSTNAMES: "vip-a,vip-b,pin-a"
 
 x-storage: &storage
   profiles: [cluster]

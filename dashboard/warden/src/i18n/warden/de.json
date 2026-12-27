@@ -929,7 +929,7 @@
     "sectionHelp": {
       "scripting": "Lua-Skripte und Funktionen über RESP sowie Skripte und Funktionsaufrufe über REST und WebSockets, für die der Controller außerdem die Einstellung Resp.Scripting.AllowOnCommandInterface braucht. MCP führt keine Skripte aus. Solange enabled ausgeschaltet ist, lehnt Warden jeden Skriptbefehl ab. Alle Felder hier gelten sofort. 0 bei maxConcurrentPerTenant oder maxDurationMs bedeutet das Limit des Controllers.",
       "files": "NFS und SMB für alle Mandanten. allowedNfsMethods nennt die Methoden, die Mandanten einschalten dürfen (tls, kerberos); eine fehlende Methode wird für alle abgelehnt. enforceModeBits prüft zusätzlich zu den Berechtigungen von Warden die POSIX-Modusbits. posixIdFirst und posixIdLast sind der Bereich, aus dem neue Benutzer und Anmeldedaten ihre POSIX-IDs erhalten (1000 bis 2147483646). Jedes Feld hier wirkt sofort. allowedSmbMethods nennt die SMB-Anmeldemethoden, die Mandanten einschalten dürfen (accessKey, password, kerberos).",
-      "dataPlane": "Die Listener von Warden. dataPlane.nfs ist der NFS-Listener: Hostnamen, Ports, NFS-Versionen, Zertifikatsdateien und Grenzen brauchen einen Neustart; serverHostnames wirkt sofort. rpcBindPort 0 schaltet den Portmapper aus. dataPlane.smb ist der SMB-Listener: Port, SMB-Versionen und Grenzen brauchen einen Neustart; serverHostnames wirkt sofort."
+      "dataPlane": "Die Listener von Warden. dataPlane.nfs ist der NFS-Listener: Hostnamen, Ports, NFS-Versionen, Zertifikatsdateien und Grenzen brauchen einen Neustart; serverHostnames wirkt sofort. rpcBindPort 0 schaltet den Portmapper aus. nsmPort ist der Statusmonitor von NFSv3, 0 wählt einen freien Port. enableNsmUdp nimmt ihn auch über UDP an, wo sich eine Nachricht fälschen lässt, die Sperren eines Clients freigibt. dataPlane.smb ist der SMB-Listener: Port, SMB-Versionen und Grenzen brauchen einen Neustart; serverHostnames wirkt sofort."
     },
     "notPersisted": "Auf den laufenden Server angewendet, aber die Einstellungsdatei konnte nicht geschrieben werden; die Änderung geht beim Neustart verloren.",
     "s3": {
@@ -1627,6 +1627,7 @@
     "makeCertificate": "Zertifikat auf dem Client erstellen",
     "tlsStepMake": "Erstellen Sie auf dem Client mit dem ersten Befehl unten einen Schlüssel und ein Zertifikat. Er gibt das Zertifikat aus; der Schlüssel bleibt auf dem Client.",
     "v3Help": "NFSv3 fragt Wardens Port 111 nach den Diensten, und auf dem Client muss rpcbind laufen. Verwenden Sie besser NFSv4.2.",
+    "v3Kerberos": "Linux kann NFSv3 nicht mit Kerberos einbinden: Es fragt ohne das Ticket nach der Einbindung. Wählen Sie NFSv4.2.",
     "trouble": {
       "refused": {
         "means": "Das Zertifikat oder Ticket wurde abgelehnt, der Container existiert nicht oder Sie dürfen ihn nicht lesen.",

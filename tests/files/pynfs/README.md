@@ -32,7 +32,7 @@ tests/files/pynfs/run.sh --network my-net --host my-pepperx --mode Durable --min
 ```
 
 `--codes` takes test codes and flags. A 4.1 or 4.2 run takes about 10 minutes, a 4.0 run about 65: its lease tests wait for the v4.0
-lease, which is 300 seconds in OpenNFS 0.3.1. `COMP6` of the 4.0 suite is left out: it sends ever longer COMPOUNDs until the
+lease, which is 300 seconds. `COMP6` of the 4.0 suite is left out: it sends ever longer COMPOUNDs until the
 server answers `NFS4ERR_RESOURCE`, which OpenNFS never does, so it would not end.
 
 The results directory gets `nfs40/`, `nfs41/`, and `nfs42/`, each with:
@@ -46,12 +46,12 @@ The exit status is 0 when exactly the listed tests failed, 1 when an unlisted on
 
 ## Results
 
-Measured on 2026-12-26 against PepperX 0.7.0 development (OpenNFS.Server 0.3.1), Docker Desktop on macOS. Durable and Memory mode
-gave the same counts.
+Measured on 2026-12-26 against PepperX 0.7.0 development (OpenNFS.Server 0.4.0) in Durable mode, Docker Desktop on macOS. Memory mode
+gave the same counts as Durable with 0.3.1 and was not run again.
 
 | Suite | Passed | Failed as expected | Failed unexpectedly | Not run |
 |---|---:|---:|---:|---:|
-| NFSv4.0 | 409 | 10 | 0 | 270 |
+| NFSv4.0 | 410 | 9 | 0 | 270 |
 | NFSv4.1 | 152 | 32 | 0 | 82 |
 | NFSv4.2 | 152 | 46 | 0 | 68 |
 

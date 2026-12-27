@@ -1,7 +1,7 @@
 # NFS through Warden
 
 PepperX.Warden serves a tenant's containers over NFSv3, NFSv4.0, v4.1, and v4.2, with authentication, roles, and audit
-(FILE_PROTOCOLS_PLAN.md FP9). It hosts the [OpenNFS](https://github.com/jchristn/OpenNFS) 0.3.1 server itself and reaches
+(FILE_PROTOCOLS_PLAN.md FP9). It hosts the [OpenNFS](https://github.com/jchristn/OpenNFS) 0.4.0 server itself and reaches
 files through the nodes' [filesystem API](FILESYSTEM_API.md). NFS on a node, without Warden, is in [NFS.md](NFS.md),
 and [FILES.md](FILES.md#through-warden) has the steps for the Docker stack.
 
@@ -13,6 +13,7 @@ and each tenant (`nfs.enabled`, the tenant administrator).
 - [Turn it on](#turn-it-on)
 - [Authentication](#authentication)
 - [Mounting](#mounting)
+- [Kerberos](#kerberos)
 - [Roles](#roles)
 - [Containers](#containers)
 - [Owners and mode bits](#owners-and-mode-bits)
@@ -56,7 +57,7 @@ and each tenant (`nfs.enabled`, the tenant administrator).
 | Method | Tenant setting | The caller is |
 |---|---|---|
 | Client certificate over RPC-with-TLS (RFC 9289, TLS 1.3) | `nfs.tls`: `off`, `allowed`, `required` | The credential the certificate is registered on |
-| Kerberos (`krb5`, `krb5i`, `krb5p`) | `nfs.kerberos`: `off`, `allowed`, `required`, and `nfs.kerberosMinimumFlavor` | The user the principal maps to. Realms, keytabs, and mappings can be registered now; tickets are accepted once OpenNFS 0.4.0 ships |
+| Kerberos (`krb5`, `krb5i`, `krb5p`) | `nfs.kerberos`: `off`, `allowed`, `required`, and `nfs.kerberosMinimumFlavor` | The user the principal maps to, in the tenant that registered the realm of the ticket's service. See [Kerberos](#kerberos) |
 | AUTH_SYS alone | None | Nobody. It is refused and audited |
 
 A certificate is pinned by its SHA-256 thumbprint, so a self-signed one works. Set `dataPlane.nfs.clientCaPemFile` to also
@@ -93,6 +94,42 @@ sudo mount -t nfs -o vers=4.2,xprtsec=mtls warden.example.com:/shop /mnt/shop
 2.10.5) and sends every NFSv4.1 and v4.2 mount through the session it already has. Two mounts of one Warden from one
 host therefore act as whichever certificate connected first, even through different addresses. Use separate hosts or
 network namespaces for separate identities.
+
+**Certificates and Kerberos on one Warden.** Warden offers Kerberos to every client, whatever its tenant accepts, because it knows the
+tenant only once it knows the client. Mounts with certificates work without `sec=`; if a client picks Kerberos by itself, add `sec=sys`.
+
+## Kerberos
+
+1. In the KDC of the tenant's realm, make a service principal for each host name clients mount (`nfs/warden.example.com@EXAMPLE.COM`)
+   and export its keys to a keytab. Host names are `serverHostnames`.
+2. As the tenant administrator, register the realm, upload the keytab, map principals to users or choose a mapping rule, and set
+   `nfs.kerberos` to `allowed` or `required` and `nfs.kerberosMinimumFlavor` to `krb5`, `krb5i`, or `krb5p`: on **Access > File protocols**, or with
+   [the management API](WARDEN_REST_API.md#kerberos-realms).
+3. On the client, run `rpc.gssd`, get a ticket, and mount:
+
+   ```bash
+   kinit alice@EXAMPLE.COM
+   sudo mount -t nfs -o vers=4.2,sec=krb5p warden.example.com:/shop /mnt/shop
+   ```
+
+**The realm decides the tenant.** A realm belongs to one tenant. Only that tenant's keytab opens tickets for its services, and only its
+mappings name the user. A ticket for one tenant's service signs in to no other tenant, also when both map the same principal name. A client
+of another realm (cross-realm trust) is accepted only if the same tenant registered that realm too.
+
+**The tenant's settings are checked on every call**, not only at the mount: the method and flavor, the realm, the keytab, the mapping, and
+the user. A change reaches mounted clients within seconds, 30 at most.
+
+- **`mount` runs as root**, so root on the client needs an identity: a keytab in `/etc/krb5.keytab` whose principal
+  (`host/client.example.com`) is mapped to a user that may read the container, or `rpc.gssd -n` and a ticket of root's own. Everyone
+  else on the client uses their own ticket.
+- **NFSv3 cannot be mounted with Kerberos from Linux.** The kernel asks for the mount without the ticket, whatever `sec=` says, and Warden
+  needs to know who asks. Use NFSv4, or certificates.
+- **A new keytab does not end sessions** that began with the old one. They go on until the ticket ends. Remove the keytab, the realm, or
+  the mapping to end them.
+- **Replayed tickets are refused** by the Warden that saw them first. Another Warden may accept a copy, but whoever sent it cannot use it:
+  each call is signed with a key that only the ticket's owner has.
+- **Times.** The clocks of the client and Warden may differ by five minutes.
+- **Refused tickets** are audited with the reason, once in 30 seconds for each address, tenant, and kind of refusal.
 
 ## Roles
 
@@ -155,6 +192,8 @@ milliseconds, not fractions of one. NFS reads and writes do not ask, except in a
 NFSv4 clients have a lease. NFSv3 clients do not, so Warden releases a v3 client's locks when:
 
 - its credential or user is disabled, or loses `Object:Update` on the container (within about 10 seconds);
+- it restarts and says so (NSM). Linux says it over UDP only, which Warden hears with `enableNsmUdp`. Such a message can be forged, and
+  then releases the locks of a client that still uses them, so it is off by default;
 - it restarts and asks for a lock again;
 - it makes no call for `lockClientTimeoutSeconds`, and its host then does not answer three probes of TCP port 111. A refused
   connection is an answer. A host that never answered a probe, such as one whose firewall drops them, keeps its locks.
@@ -199,6 +238,8 @@ Settings are under `dataPlane.nfs` in `warden.json` and take effect at the next 
 | `mountPort` | `PEPPERX_WARDEN_NFS_MOUNT_PORT` | 1 to 65535, 20048 |
 | `lockManagerPort` | `PEPPERX_WARDEN_NFS_LOCK_MANAGER_PORT` | 1 to 65535, 32803 |
 | `rpcBindPort` | `PEPPERX_WARDEN_NFS_RPCBIND_PORT` | 0 (off) to 65535, 111 |
+| `nsmPort` | `PEPPERX_WARDEN_NFS_NSM_PORT` | 0 (a free port, which clients find through rpcbind) to 65535, 0 |
+| `enableNsmUdp` | `PEPPERX_WARDEN_NFS_NSM_UDP` | false. Turn it on only where no untrusted machine reaches the port ([Locks](#locks)) |
 | `enableV3`, `enableV40`, `enableV41`, `enableV42` | | true |
 | `pemCertificateFile`, `pemPrivateKeyFile` | `PEPPERX_WARDEN_NFS_TLS_CERTIFICATE`, `PEPPERX_WARDEN_NFS_TLS_KEY` | none |
 | `clientCaPemFile` | `PEPPERX_WARDEN_NFS_CLIENT_CA` | none |
@@ -225,18 +266,18 @@ Warden logs a warning, keeps trying, and a change shows after at most `attribute
 
 ## Known gaps
 
-- **NFSv3 clients are not told that Warden restarted** (there is no status monitor, NSM), so a v3 client does not reclaim its
-  locks by itself and loses them when the grace period ends. Use NFSv4 where locks must outlive a restart.
+- **NFSv3 clients that cannot be told** that Warden restarted lose their locks when the grace period ends, without noticing. Warden tells
+  them when they run rpcbind and `rpc.statd` and it can reach both ([NFS.md](NFS.md#several-nodes-and-failover)). Use NFSv4 where locks matter.
 - **A waiting NFSv3 lock is not called back** when it becomes free. The client asks again, after up to 30 seconds on Linux.
+- **A v4.0 client that only reads and writes for longer than 300 seconds** loses its locks ([NFS.md](NFS.md#locks-opens-and-grace)). Use v4.1 or v4.2.
 - **NFSv4 locks of a client that lost its access**, or whose container was withdrawn or made read-only, stay until the client's lease ends, it unlocks, or an administrator releases them.
-- **Two NFSv4 clients that give the same name** are one client to OpenNFS 0.3.1, whatever their certificates: the second ends the
-  first one's opens and locks. It gets no access to them. Give hosts distinct names.
-- **Kerberos** tickets need OpenNFS 0.4.0.
-- An NFSv4.0 client that opens a file in a container it may not use any more gets an RPC error (an I/O error), not "Permission denied":
-  OpenNFS lets that one refusal out as `SYSTEM_ERR`. The open is refused all the same.
-- The OpenNFS 0.3.1 gaps in [NFS.md](NFS.md#known-gaps) (special files, NFSv3 owners, ACCESS, EPERM, space) apply here too.
+- **Two NFSv4 clients that give the same name** are one client to OpenNFS, whatever their certificates: the second ends the
+  first one's opens and locks. With Kerberos the second is refused instead, while the first is there. It gets no access to them. Give hosts distinct names.
+- **`df`** shows a constant 1 PiB, because the size of the storage is not a tenant's to see.
+- The gaps in [NFS.md](NFS.md#known-gaps) that come from OpenNFS (special files, extended attributes) apply here too.
 
 ## Testing
 
 `tests/files/warden-nfs` holds two harnesses, described in its [README](../tests/files/warden-nfs/README.md): the WardenNfs
-suite in a Linux container (TLS 1.3 client certificates, which .NET on macOS lacks), and the Linux kernel client.
+suite in a Linux container (TLS 1.3 client certificates, which .NET on macOS lacks), and the Linux kernel client with certificates and with
+tickets of an MIT KDC. The `WardenNfsKerberos` suite makes its own tickets and tries what a client must not get away with.

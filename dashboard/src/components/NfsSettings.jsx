@@ -33,6 +33,9 @@ const LABELS = {
   MountPort: 'fileSettings.mountPort',
   LockManagerPort: 'fileSettings.lockManagerPort',
   RpcBindPort: 'fileSettings.rpcBindPort',
+  NsmPort: 'fileSettings.nsmPort',
+  EnableNsmUdp: 'fileSettings.nsmUdp',
+  ServerHostnames: 'fileSettings.serverHostnames',
   GracePeriodSeconds: 'fileSettings.gracePeriod',
   SnapshotDirectory: 'fileSettings.snapshotDirectory',
   TlsPemCertificateFile: 'fileSettings.tlsCertificate',
@@ -143,6 +146,16 @@ export default function NfsSettings({ settings, onSaved }) {
     );
   };
 
+  const listField = (name, extraHint, placeholder) => {
+    const field = NFS_FIELD[name];
+    const id = `nfs-${name}`;
+    return (
+      <ScopedField name={field.update} id={id} label={label(name)} hint={settingHint(name, extraHint)} error={errorText(name)}>
+        <textarea id={id} className="mono" dir="ltr" rows={3} spellCheck={false} placeholder={placeholder} value={draft[name]} onChange={(event) => set(name, event.target.value)} {...lockProps(field.update)} />
+      </ScopedField>
+    );
+  };
+
   const maxIo = Number(draft.MaxIoBytes);
 
   return (
@@ -163,6 +176,9 @@ export default function NfsSettings({ settings, onSaved }) {
           {numberField('MountPort')}
           {numberField('LockManagerPort')}
           {numberField('RpcBindPort')}
+          {hasField(settings, NFS_FIELD.NsmPort) ? numberField('NsmPort', t('fileSettings.nsmPortHint')) : null}
+          {hasField(settings, NFS_FIELD.EnableNsmUdp) ? checkField('EnableNsmUdp', t('fileSettings.nsmUdpHint')) : null}
+          {hasField(settings, NFS_FIELD.ServerHostnames) ? listField('ServerHostnames', t('fileSettings.serverHostnamesHint'), 'files.example.com') : null}
 
           <fieldset className="form-field plain-fieldset">
             <legend>
@@ -191,25 +207,7 @@ export default function NfsSettings({ settings, onSaved }) {
           <fieldset className="form-field plain-fieldset">
             <legend>{t('fileSettings.proxyProtocol')}</legend>
             {checkField('ProxyProtocolEnabled')}
-            <ScopedField
-              name={NFS_FIELD.TrustedProxies.update}
-              id="nfs-TrustedProxies"
-              label={label('TrustedProxies')}
-              hint={settingHint('TrustedProxies', t('fileSettings.trustedProxiesHint'))}
-              error={errorText('TrustedProxies')}
-            >
-              <textarea
-                id="nfs-TrustedProxies"
-                className="mono"
-                dir="ltr"
-                rows={3}
-                spellCheck={false}
-                placeholder="10.0.0.0/8"
-                value={draft.TrustedProxies}
-                onChange={(event) => set('TrustedProxies', event.target.value)}
-                {...lockProps(NFS_FIELD.TrustedProxies.update)}
-              />
-            </ScopedField>
+            {listField('TrustedProxies', t('fileSettings.trustedProxiesHint'), '10.0.0.0/8')}
             {numberField('ProxyHeaderTimeoutMs', t('fileSettings.proxyHeaderTimeoutHint'))}
           </fieldset>
 

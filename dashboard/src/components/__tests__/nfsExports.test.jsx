@@ -658,6 +658,29 @@ describe('NFS settings', () => {
     expect(validateNfsDraft({ ...draft, ProxyHeaderTimeoutMs: '60001' }, SETTINGS)).toEqual({ ProxyHeaderTimeoutMs: { code: 'settings.storageErrors.max', params: { max: 60000 } } });
   });
 
+  it('sends the status monitor fields and the names clients mount by, and leaves them out for an older controller', async () => {
+    const current = { ...SETTINGS, Nfs: { ...SETTINGS.Nfs, NsmPort: 0, EnableNsmUdp: false, ServerHostnames: ['files.example'] } };
+    const draft = toNfsDraft(current);
+    expect(draft).toMatchObject({ NsmPort: '0', EnableNsmUdp: false, ServerHostnames: 'files.example' });
+    expect(nfsUpdate(current, { ...draft, NsmPort: '662', EnableNsmUdp: true, ServerHostnames: 'files.example\n10.0.4.2' })).toEqual({ NfsNsmPort: 662, NfsEnableNsmUdp: true, NfsServerHostnames: ['files.example', '10.0.4.2'] });
+    expect(validateNfsDraft({ ...draft, ServerHostnames: 'fd00::7\nnot/a/name' }, current)).toEqual({ ServerHostnames: { code: 'fileSettings.serverHostnameInvalid', params: { value: 'not/a/name' } } });
+    expect(validateNfsDraft(toNfsDraft(SETTINGS), SETTINGS)).toEqual({});
+    expect(nfsUpdate(SETTINGS, toNfsDraft(SETTINGS))).toEqual({});
+
+    const view = (settings) => (
+      <AppContext.Provider value={{ client: {}, notify: vi.fn(), mode: 'Durable' }}>
+        <MemoryRouter>
+          <NfsSettings key={settings.Nfs.NsmPort} settings={settings} />
+        </MemoryRouter>
+      </AppContext.Provider>
+    );
+    const { rerender } = render(view(current));
+    expect(screen.getByLabelText(/^Names clients mount by/).closest('.form-field')).toHaveTextContent('Applies now');
+    expect(screen.getByText('Status monitor over UDP').closest('.form-field')).toHaveTextContent('Such a message can be forged');
+    rerender(view(SETTINGS));
+    expect(screen.queryByText('Status monitor over UDP')).toBeNull();
+  });
+
   it('edits the hostname and the PROXY header timeout, and only says how the file handle secret is set', async () => {
     const updateServerSettings = vi.fn(async () => ({ ...SETTINGS, AppliedLive: [], RestartRequired: ['Nfs.Hostname', 'Nfs.ProxyProtocol.HeaderTimeoutMs'] }));
     render(

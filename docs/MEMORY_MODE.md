@@ -456,7 +456,7 @@ changed:
 | RESP | `-OOM command not allowed when used memory > 'maxmemory'.` |
 | WebSockets, MCP | `InsufficientStorage` |
 | SMB | `STATUS_DISK_FULL` |
-| NFS | `NFS3ERR_IO`, `NFS4ERR_IO` (OpenNFS 0.3.1 has no way for the host to answer "no space") |
+| NFS | `NFS3ERR_IO`, `NFS4ERR_IO` (OpenNFS has no way for the host to answer "no space") |
 
 Commands that only read, delete, or shrink a value still run. Inside `MULTI`, PepperX checks the limit
 when `EXEC` runs the queue, so an over-limit write gets its `OOM` error at `EXEC`. Redis refuses it

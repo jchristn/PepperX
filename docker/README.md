@@ -542,7 +542,7 @@ certificate and key; see [docs/WARDEN.md](../docs/WARDEN.md)), before using real
 | `WARDEN_REST_PORT`, `WARDEN_S3_PORT`, `WARDEN_WS_PORT`, `WARDEN_MCP_HTTP_PORT`, `WARDEN_MCP_TCP_PORT`, `WARDEN_RESP_PORT` | `8000` to `8004`, `6379` | The edge's data-plane listeners |
 | `WARDEN_NFS_ENABLED`, `WARDEN_SMB_ENABLED` | empty, so off | `true` turns NFS or SMB on, with the ports of the `edge` service uncommented ([docs/FILES.md](../docs/FILES.md#through-warden)). Needs 0.7.0 or later |
 | `WARDEN_NFS_TLS_CERTIFICATE`, `WARDEN_NFS_TLS_KEY` | empty | The server certificate and key NFS needs, as paths in the container (`/app/certs/...`) |
-| `WARDEN_FILES_HOSTNAMES` | empty | The names NFS and SMB clients connect to, comma-separated, for the commands the dashboard shows |
+| `WARDEN_FILES_HOSTNAMES` | empty | The names NFS and SMB clients connect to, comma-separated: for the commands the dashboard shows, and to tell NFSv3 clients which server restarted |
 | `WARDEN_NFS_PORT`, `WARDEN_NFS_MOUNT_PORT`, `WARDEN_NFS_LOCK_PORT`, `WARDEN_NFS_RPCBIND_PORT`, `WARDEN_SMB_PORT` | `2049`, `20048`, `32803`, `111`, `445` | Host ports for NFS and SMB. NFSv3 needs its four numbers unchanged |
 | `WARDEN_MANAGEMENT_PORT`, `WARDEN_EDGE_MANAGEMENT_PORT` | `9000`, `9001` | Warden's management API; the edge's own |
 | `WARDEN_DASHBOARD_PORT`, `WARDEN_GRAFANA_PORT`, `WARDEN_EDGE_UI_PORT` | `3000`, `3001`, `3002` | The web UIs, through the edge |
@@ -611,6 +611,7 @@ The Memory stack's variables are in [Memory mode](#memory-mode), the Warden stac
 | `SWITCHBOARD_IMAGE`, `SWITCHBOARD_UI_IMAGE` | `jchristn77/switchboard`, `jchristn77/switchboard-ui` | |
 | `PEPPERX_NFS_ENABLED`, `PEPPERX_SMB_ENABLED` | empty, so off | `true` turns NFS or SMB on, with the ports of the `switchboard` service uncommented ([docs/FILES.md](../docs/FILES.md#turn-it-on)). Needs 0.7.0 or later |
 | `PEPPERX_SMB_ACCOUNT_KEY` | empty | Encrypts the stored SMB passwords: base64 of 32 bytes. Empty keeps a generated key in the database beside them |
+| `PEPPERX_NFS_SERVER_HOSTNAMES` | empty | Addresses and names NFSv3 clients mount by, comma-separated, so that they take their locks again after a controller fails |
 | `PEPPERX_NFS_PORT`, `PEPPERX_NFS_MOUNT_PORT`, `PEPPERX_NFS_LOCK_PORT`, `PEPPERX_NFS_RPCBIND_PORT`, `PEPPERX_SMB_PORT` | `2049`, `20048`, `32803`, `111`, `445` | Host ports for NFS and SMB. NFSv3 needs its four numbers unchanged |
 | `PEPPERX_PROXY_PROTOCOL` | `true` | Controllers accept a PROXY protocol v2 header on RESP and MCP over TCP |
 | `PEPPERX_TRUSTED_PROXIES` | `172.16.0.0/12,192.168.0.0/16,10.0.0.0/8` | Addresses allowed to send the header |

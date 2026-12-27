@@ -954,12 +954,13 @@ container or folder `NOT_FOUND` (404), a taken name or `require_tls` without an 
 `ServerSettings.nfs` is the `Nfs` block of the settings: hostname, ports, versions, `tls`, grace period, limits, and
 `proxy_protocol`. It never holds the file handle secret, which is set only in the controller's environment
 (`PEPPERX_NFS_FILE_HANDLE_SECRET`). `protocols` lists `NFS` with scheme `nfs`. `SettingsUpdateRequest` takes the fields below.
-`nfs_grace_period_seconds` and `nfs_snapshot_directory` apply at once, the others at the next start; an empty string clears a TLS file.
+`nfs_grace_period_seconds`, `nfs_snapshot_directory`, and `nfs_server_hostnames` apply at once, the others at the next start; an empty string clears a TLS file.
 
 `nfs_enabled`, `nfs_hostname`, `nfs_port`, `nfs_mount_port`, `nfs_lock_manager_port`, `nfs_rpc_bind_port`,
-`nfs_enable_v3`, `nfs_enable_v40`, `nfs_enable_v41`, `nfs_enable_v42`, `nfs_tls_pem_certificate_file`,
-`nfs_tls_pem_private_key_file`, `nfs_tls_required`, `nfs_grace_period_seconds`, `nfs_snapshot_directory`, `nfs_proxy_protocol_enabled`,
-`nfs_trusted_proxies`, `nfs_proxy_protocol_header_timeout_ms`, `nfs_max_connections`, `nfs_max_io_bytes`.
+`nfs_nsm_port`, `nfs_enable_nsm_udp`, `nfs_server_hostnames`, `nfs_enable_v3`, `nfs_enable_v40`, `nfs_enable_v41`,
+`nfs_enable_v42`, `nfs_tls_pem_certificate_file`, `nfs_tls_pem_private_key_file`, `nfs_tls_required`,
+`nfs_grace_period_seconds`, `nfs_snapshot_directory`, `nfs_proxy_protocol_enabled`, `nfs_trusted_proxies`,
+`nfs_proxy_protocol_header_timeout_ms`, `nfs_max_connections`, `nfs_max_io_bytes`.
 
 ## File sharing
 

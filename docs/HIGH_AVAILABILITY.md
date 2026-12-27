@@ -196,6 +196,7 @@ the file protocols followed `pepperx-rest`, a client that tried port 2049 while 
 - NFSv4 clients lose their locks. A lock can be reclaimed only during the grace period, which begins 60 to 120 seconds after the failure with the
   default settings, and Switchboard 7.6 cannot hold a client back until then. In a test, a Linux client that held a lock got an I/O error
   5 seconds after its controller was killed, at its first write, while a program on the same client that held no lock went on.
+- NFSv3 clients are told to take their locks again in the grace period. Until then another client is refused them.
 - Where NFS locks must survive, put a proxy that waits in front of the NFS ports. [NFS.md](NFS.md#several-nodes-and-failover) has the times and
   a tested HAProxy configuration.
 

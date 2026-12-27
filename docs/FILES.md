@@ -178,8 +178,7 @@ macOS and Windows.
 | Uncommitted writes on one controller | 256 MiB, then writers wait | `Files.WriteBackMaxBytes` |
 | Connections to one controller | 1024 for each protocol | `Nfs.MaxConnections`, `Smb.MaxConnections` |
 
-Not supported: Kerberos (except [SMB through Warden](WARDEN_SMB.md#kerberos)), NFS delegations, extended attributes, Windows named streams and access control lists, and SMB 1. Free space is not
-reported to NFS clients. The references list every gap: [NFS](NFS.md#known-gaps), [SMB](SMB.md#what-is-not-supported).
+Not supported: Kerberos (except through Warden, over [NFS](WARDEN_NFS.md#kerberos) and [SMB](WARDEN_SMB.md#kerberos)), NFS delegations, extended attributes, Windows named streams and access control lists, and SMB 1. The references list every gap: [NFS](NFS.md#known-gaps), [SMB](SMB.md#what-is-not-supported).
 
 ## Clients
 
@@ -206,6 +205,10 @@ go to the controller with the fewest. [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.m
 - **NFSv4** clients that hold locks lose them, and Linux answers further writes to those files with an I/O error. A client could keep its locks
   only by arriving 120 to 150 seconds after the failure, and Switchboard 7.6 has no setting for that. If your applications depend on locks over NFS, use
   a proxy that waits, such as the tested HAProxy example in [NFS.md](NFS.md#several-nodes-and-failover).
+
+- **NFSv3** clients that hold locks are told to take them again in the grace period, if they run rpcbind and `rpc.statd`, the
+  controllers can reach both, and `PEPPERX_NFS_SERVER_HOSTNAMES` names the address they mount
+  ([NFS.md](NFS.md#several-nodes-and-failover)). Linux reports its own restart over UDP, which Switchboard does not pass on.
 
 A planned restart with `rolling-restart.sh` costs clients their locks too, one controller at a time. So does scaling: when the number of
 controllers changes, some NFS clients that reconnect are sent to another one.

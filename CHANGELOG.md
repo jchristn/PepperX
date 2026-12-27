@@ -42,6 +42,8 @@ All notable changes to PepperX are documented here. The format follows
   `409 ClusterUpgradeRequired` naming the older node (whole-object writes are unaffected). Once they all do, the cluster records the
   `content-forms` feature in `cluster_features` and never checks again, so **never start an older node once it is recorded**. The answer
   is cached for `Files.FeatureCheckIntervalSeconds`.
+- **Migration 48 (NFSv3 clients to tell of a failure) adds two tables and moves no data**: `fs_monitored_clients` and
+  `fs_client_notifications`.
 - **Migration 23 (namespace by reference) renames keys that cannot be file paths, then builds the entry tree from the keys.** No payload
   moves. Run `dotnet PepperX.Server.dll check-keys` against the 0.6.x database first: it lists, read-only, every key the migration would
   rename, with the rule (`LeadingSlash`, `EmptySegment`, `DotSegment`, `NulByte`, `LongComponent`, `FileDirectoryClash`, `TargetTaken`),
@@ -256,7 +258,7 @@ All notable changes to PepperX are documented here. The format follows
   harness under `tests/files/smb` (smbtorture, `mount.cifs` with pjdfstest, `smbclient`).
 - **NFS through Warden** (FP9). `DataPlane.Nfs` serves NFSv3 (with MOUNT and NLM), NFSv4.0, NFSv4.1, and NFSv4.2 on the
   OpenNFS server in front of the nodes' filesystem API. A caller authenticates with a client certificate registered on a credential
-  (RPC-with-TLS, RFC 9289) or, once the Kerberos acceptor lands, RPCSEC_GSS; AUTH_SYS is never authentication, so a caller without
+  (RPC-with-TLS, RFC 9289) or a Kerberos ticket (RPCSEC_GSS); AUTH_SYS is never authentication, so a caller without
   an identity sees no exports and mounts nothing, and each refusal is audited. The export list is the caller's tenant's containers
   on which it holds `Container:Read` (`/<container>`); every operation is authorized through RBAC (`Nfs:READ` as `Object:Read`,
   `Nfs:CREATE` and `Nfs:MKDIR` as `Object:Create`, `Nfs:WRITE` and `Nfs:SETATTR` as `Object:Update`, `Nfs:REMOVE` and
@@ -265,6 +267,19 @@ All notable changes to PepperX are documented here. The format follows
   tenant's handle answers STALE. Mode bits are stored and shown and enforced only when `Files.EnforceModeBits` is on (F10).
   Settings: `DataPlane.Nfs` (ports, versions, PEM files, `ClientCaPemFile`, `RequireTls`, `AttributeCacheMs`, `NodeTimeoutMs`,
   `NodeConnections`, PROXY protocol). See [WARDEN_NFS.md](docs/WARDEN_NFS.md).
+- **Kerberos for NFS through Warden** (FP9.2a, [docs/WARDEN_NFS.md](docs/WARDEN_NFS.md#kerberos)): `krb5`, `krb5i`, and `krb5p`. The realm of the
+  ticket's service names the tenant, and only that tenant's keytab opens it, so a ticket for one tenant signs in to no other, also when two
+  tenants map the same principal name. The tenant's method, weakest flavor, keytab, mapping, and user are checked on every call.
+  Tested with Linux clients and an MIT KDC on v4.0, v4.1, and v4.2. Linux cannot mount NFSv3 with a ticket, because it asks for the mount
+  without one, and the dashboard's Connect page says so.
+- **NFSv3 clients are told to take their locks again** when a node or Warden failed (NSM, `SM_NOTIFY`), once each, by a remaining
+  server, in the grace period. A client that restarted and says so loses its old locks. `Nfs.NsmPort`,
+  `Nfs.EnableNsmUdp`, and `Nfs.ServerHostnames` (`PEPPERX_NFS_NSM_PORT`, `PEPPERX_NFS_NSM_UDP`, `PEPPERX_NFS_SERVER_HOSTNAMES`), and
+  `DataPlane.Nfs.NsmPort` and `EnableNsmUdp` on Warden, in the SDKs and the dashboard. Linux reports its restart over UDP only, where the
+  message can be forged, so hearing it is off by default. See [NFS.md](docs/NFS.md#a-client-that-vanished).
+- **NFS answers what POSIX expects** (OpenNFS 0.4.0): ACCESS and an NFSv4 open follow the mode bits or, through Warden, the role; what only an
+  owner may do is refused with "Operation not permitted"; NFSv3 shows owners and groups; `df` shows the storage's size and free space
+  (through Warden a constant); a write that finds the write-back buffer full is delayed by the client, not held by the server.
 - **Open files and locks, and their release by an administrator** (FP16.6). `GET /v1.0/admin/files/holds` lists what NFS and SMB
   clients have open and locked on every node and Warden, with the client, file, node, age, and for NFSv4 when it was last seen.
   `POST /v1.0/admin/files/holds/release` releases one of them, or everything of one client, for a client that never comes back: NFSv3
@@ -534,7 +549,7 @@ All notable changes to PepperX are documented here. The format follows
   container. FP7 and FP8 register NFS and SMB writers with `FileTreeWriters.Register`. `PEPPERX_TEST_DOCKER_PREFIX` names
   the external client containers.
 - **NFS on a node (FP7).** With `Nfs.Enabled`, a node serves NFS v3 (with MOUNT and NLM), v4.0, v4.1, and v4.2 on one port
-  (OpenNFS 0.3.1), plus its own rpcbind on port 111 (`Nfs.RpcBindPort`, 0 to turn it off) so plain v3 mounts and v3 locks work.
+  (OpenNFS 0.4.0), with rpcbind on port 111 (`Nfs.RpcBindPort`, 0 to turn it off) so plain v3 mounts and v3 locks work.
   Exports (`/v1.0/admin/nfs/exports`, system-only under Warden) serve a container's folder to a list of CIDR networks, read-only
   or not, with `Root`, `All`, or `None` squash and anonymous ids; v4 clients see a root that joins the exports. Files written over
   NFS are objects over S3 and REST once committed or closed; UNSTABLE, FILE_SYNC, and COMMIT go through the write-back buffer with a
@@ -808,11 +823,11 @@ All notable changes to PepperX are documented here. The format follows
   `smb` adds Python `smbprotocol`. Lists in the repository give a reason for every expected failure, and a listed test that
   passes fails the run. `tests/files/MANUAL.md` is the checklist for Windows and macOS.
 - **What to do when a node dies** (FP16): `docs/NFS.md` and `docs/SMB.md` say when to move clients to another node, which locks
-  survive, and that NFSv3 locks do not.
+  survive, and what NFSv3 clients need to get theirs back.
 - **`docs/TELEMETRY.md`** has a section on NFS and SMB (metrics, spans, write amplification, and which numbers of the protocol
   libraries to trust), and `docs/WARDEN_NFS.md` one on audit, history, and telemetry (FP14).
 - **`docs/NFS.md`**: enabling NFS, exports, mounting v3 and v4 (with and without rpcbind), squash and mode bits, COMMIT, locks and
-  grace, filehandles, TLS, PROXY protocol, settings, Memory mode, and the known gaps from OpenNFS 0.3.1. `REST_API.md` gains an NFS
+  grace, filehandles, TLS, PROXY protocol, settings, Memory mode, and the known gaps from OpenNFS 0.4.0. `REST_API.md` gains an NFS
   exports section.
 - `S3_API.md`, `REST_API.md`, `WEBSOCKETS_API.md`, `MCP_API.md`, `RESP_API.md`, `BACKUPS.md`, and `SNAPSHOTS.md` describe the
   object view of file content: ETags, attributes on every surface, events, snapshot and clone capture, and backup format 3 (FP4).

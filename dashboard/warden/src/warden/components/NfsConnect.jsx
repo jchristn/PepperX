@@ -171,7 +171,8 @@ export default function NfsConnect({ api, tenantId, allows, initialContainer = '
               <p className="muted">{t('warden.nfsConnect.tlsOff')}</p>
             )}
 
-            {kerberos !== 'off' ? (
+            {kerberos !== 'off' && version === '3' ? <p className="field-hint">{t('warden.nfsConnect.v3Kerberos')}</p> : null}
+            {kerberos !== 'off' && version !== '3' ? (
               <div className="stack">
                 <h3 className="card-title">{t('warden.nfsConnect.kerberosTitle')}</h3>
                 <ol className="stack">
@@ -192,9 +193,8 @@ export default function NfsConnect({ api, tenantId, allows, initialContainer = '
                 <Command label={t('warden.nfsConnect.kerberosClient')} value={KERBEROS_CLIENT} />
                 <Command label={t('warden.nfsConnect.mount')} value={mountCommand({ method: 'kerberos', host: chosenHost, port, container, version, flavor: chosenFlavor, alsoTls: tls === 'required' })} />
               </div>
-            ) : (
-              <p className="muted">{t('warden.nfsConnect.kerberosOff')}</p>
-            )}
+            ) : null}
+            {kerberos === 'off' ? <p className="muted">{t('warden.nfsConnect.kerberosOff')}</p> : null}
 
             {tls === 'required' && kerberos === 'required' ? <p className="field-hint">{t('warden.nfsConnect.bothRequired')}</p> : null}
             <Troubleshooting rows={Object.entries(NFS_ERRORS).map(([id, says]) => ({ id, says, means: t(`warden.nfsConnect.trouble.${id}.means`), action: t(`warden.nfsConnect.trouble.${id}.action`) }))} />

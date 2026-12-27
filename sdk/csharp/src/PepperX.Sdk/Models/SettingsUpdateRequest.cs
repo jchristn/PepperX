@@ -296,6 +296,15 @@ namespace PepperX.Sdk.Models
         /// <summary><c>Nfs.RpcBindPort</c>, 0 (off) to 65535. At the next start.</summary>
         public int? NfsRpcBindPort { get; set; } = null;
 
+        /// <summary><c>Nfs.NsmPort</c>, 0 (a free port) to 65535. At the next start.</summary>
+        public int? NfsNsmPort { get; set; } = null;
+
+        /// <summary><c>Nfs.EnableNsmUdp</c>: hear over UDP that an NFSv3 client restarted. Such a message can be forged, and releases the client's locks. At the next start.</summary>
+        public bool? NfsEnableNsmUdp { get; set; } = null;
+
+        /// <summary><c>Nfs.ServerHostnames</c>: names and addresses clients mount by. Live.</summary>
+        public List<string>? NfsServerHostnames { get; set; } = null;
+
         /// <summary><c>Nfs.EnableV3</c>. At the next start.</summary>
         public bool? NfsEnableV3 { get; set; } = null;
 

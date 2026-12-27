@@ -2418,6 +2418,12 @@ class NfsSettings:
     - ``mount_port``: The MOUNT port, for NFSv3 clients (``Nfs.MountPort``).
     - ``lock_manager_port``: The NLM (lock manager) port, for NFSv3 clients (``Nfs.LockManagerPort``).
     - ``rpc_bind_port``: The rpcbind (portmapper) port, for NFSv3 clients. 0 when it is off (``Nfs.RpcBindPort``).
+    - ``nsm_port``: The status monitor (NSM) port, where an NFSv3 client that restarted says so. 0 picks a free port
+      (``Nfs.NsmPort``).
+    - ``enable_nsm_udp``: Whether that is heard over UDP too. Such a message can be forged, and releases the client's locks
+      (``Nfs.EnableNsmUdp``).
+    - ``server_hostnames``: Names and addresses clients mount by; NFSv3 clients are told that these restarted
+      (``Nfs.ServerHostnames``).
     - ``enable_v3``: Whether NFSv3 is served, with MOUNT and NLM (``Nfs.EnableV3``).
     - ``enable_v40``: Whether NFSv4.0 is served (``Nfs.EnableV40``).
     - ``enable_v41``: Whether NFSv4.1 is served (``Nfs.EnableV41``).
@@ -2438,6 +2444,9 @@ class NfsSettings:
     mount_port: int = 20048
     lock_manager_port: int = 32803
     rpc_bind_port: int = 111
+    nsm_port: int = 0
+    enable_nsm_udp: bool = False
+    server_hostnames: list[str] = field(default_factory=list)
     enable_v3: bool = True
     enable_v40: bool = True
     enable_v41: bool = True
@@ -2460,6 +2469,9 @@ class NfsSettings:
             mount_port=data.get("MountPort", 20048),
             lock_manager_port=data.get("LockManagerPort", 32803),
             rpc_bind_port=data.get("RpcBindPort", 111),
+            nsm_port=data.get("NsmPort", 0),
+            enable_nsm_udp=bool(data.get("EnableNsmUdp", False)),
+            server_hostnames=list(data.get("ServerHostnames") or []),
             enable_v3=bool(data.get("EnableV3", True)),
             enable_v40=bool(data.get("EnableV40", True)),
             enable_v41=bool(data.get("EnableV41", True)),
@@ -2693,6 +2705,9 @@ _SETTINGS_UPDATE_FIELDS = {
     "nfs_mount_port": "NfsMountPort",
     "nfs_lock_manager_port": "NfsLockManagerPort",
     "nfs_rpc_bind_port": "NfsRpcBindPort",
+    "nfs_nsm_port": "NfsNsmPort",
+    "nfs_enable_nsm_udp": "NfsEnableNsmUdp",
+    "nfs_server_hostnames": "NfsServerHostnames",
     "nfs_enable_v3": "NfsEnableV3",
     "nfs_enable_v40": "NfsEnableV40",
     "nfs_enable_v41": "NfsEnableV41",
@@ -2813,14 +2828,18 @@ class SettingsUpdateRequest:
     files_enforce_mode_bits: bool | None = None
     files_max_link_count: int | None = None
     files_max_symlink_depth: int | None = None
-    # NFS (FP7): the flat Nfs* fields of the settings API. nfs_grace_period_seconds and nfs_snapshot_directory apply at once, the rest at the
-    # next start. An empty string clears a TLS file; nfs_rpc_bind_port 0 turns rpcbind off.
+    # NFS (FP7): the flat Nfs* fields of the settings API. nfs_grace_period_seconds, nfs_snapshot_directory, and
+    # nfs_server_hostnames apply at once, the rest at the next start. An empty string clears a TLS file; nfs_rpc_bind_port 0 turns
+    # rpcbind off, and nfs_nsm_port 0 picks a free port.
     nfs_enabled: bool | None = None
     nfs_hostname: str | None = None
     nfs_port: int | None = None
     nfs_mount_port: int | None = None
     nfs_lock_manager_port: int | None = None
     nfs_rpc_bind_port: int | None = None
+    nfs_nsm_port: int | None = None
+    nfs_enable_nsm_udp: bool | None = None
+    nfs_server_hostnames: list[str] | None = None
     nfs_enable_v3: bool | None = None
     nfs_enable_v40: bool | None = None
     nfs_enable_v41: bool | None = None

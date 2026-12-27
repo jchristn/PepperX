@@ -982,6 +982,8 @@ NFS_SETTINGS: dict[str, Any] = {
             "mountPort": 20048,
             "lockManagerPort": 32803,
             "rpcBindPort": 111,
+            "nsmPort": 662,
+            "enableNsmUdp": True,
             "enableV3": True,
             "enableV40": True,
             "enableV41": True,
@@ -1030,6 +1032,7 @@ def test_files_and_nfs_settings() -> None:
     nfs = client.get_nfs_settings()
     assert isinstance(nfs, WardenNfsListenerSettings)
     assert nfs.enabled and nfs.server_hostnames == ["nfs.example"] and nfs.port == 2049 and nfs.rpc_bind_port == 111
+    assert nfs.nsm_port == 662 and nfs.enable_nsm_udp is True
     assert nfs.enable_v42 and nfs.pem_certificate_file is None and nfs.max_io_bytes == 1048576
     assert nfs.lock_client_timeout_seconds == 600 and nfs.snapshot_directory is False
     assert isinstance(nfs.proxy_protocol, WardenProxyProtocolSettings) and nfs.proxy_protocol.header_timeout_ms == 5000

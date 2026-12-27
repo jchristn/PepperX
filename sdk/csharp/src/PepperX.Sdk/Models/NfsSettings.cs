@@ -1,5 +1,7 @@
 namespace PepperX.Sdk.Models
 {
+    using System.Collections.Generic;
+
     /// <summary>
     /// The <c>Nfs</c> block of the settings response, without the file handle secret, which the server never shows.
     /// </summary>
@@ -36,6 +38,32 @@ namespace PepperX.Sdk.Models
         /// The rpcbind (portmapper) port, for NFSv3 clients. 0 when it is off (<c>Nfs.RpcBindPort</c>).
         /// </summary>
         public int RpcBindPort { get; set; } = 111;
+
+        /// <summary>
+        /// The status monitor (NSM) port, where an NFSv3 client that restarted says so. 0 picks a free port (<c>Nfs.NsmPort</c>).
+        /// </summary>
+        public int NsmPort { get; set; } = 0;
+
+        /// <summary>
+        /// Whether that is heard over UDP too. Such a message can be forged, and releases the client's locks
+        /// (<c>Nfs.EnableNsmUdp</c>).
+        /// </summary>
+        public bool EnableNsmUdp { get; set; } = false;
+
+        /// <summary>
+        /// Names and addresses clients mount by; NFSv3 clients are told that these restarted (<c>Nfs.ServerHostnames</c>).
+        /// </summary>
+        public List<string> ServerHostnames
+        {
+            get
+            {
+                return _ServerHostnames;
+            }
+            set
+            {
+                _ServerHostnames = value ?? new List<string>();
+            }
+        }
 
         /// <summary>
         /// Whether NFSv3 is served, with MOUNT and NLM (<c>Nfs.EnableV3</c>).
@@ -111,6 +139,7 @@ namespace PepperX.Sdk.Models
 
         #region Private-Members
 
+        private List<string> _ServerHostnames = new List<string>();
         private NfsTlsSettings _Tls = new NfsTlsSettings();
         private ProxyProtocolSettings _ProxyProtocol = new ProxyProtocolSettings();
 

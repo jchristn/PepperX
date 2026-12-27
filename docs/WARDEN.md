@@ -61,7 +61,7 @@ Warden is optional. PepperX alone, and PepperX behind a vanilla Switchboard (`do
 | MCP over HTTP data plane (W10) | Built: see [Through Warden](MCP_API.md#through-warden) in `MCP_API.md`. A session's controller is shared between replicas through the shared state store (W10.5), and replies the controller streams are rewritten event by event |
 | MCP over TCP data plane (W13) | Built: see [MCP over TCP through Warden](MCP_API.md#mcp-over-tcp-through-warden) in `MCP_API.md` |
 | Files over NFS and SMB | Off by default: see [`FILES.md`](FILES.md#through-warden) for both |
-| NFS data plane (FP9) | Built with client certificates, off by default: see [`WARDEN_NFS.md`](WARDEN_NFS.md). Kerberos tickets wait for OpenNFS 0.4.0 |
+| NFS data plane (FP9) | Built with client certificates and Kerberos, off by default: see [`WARDEN_NFS.md`](WARDEN_NFS.md) |
 | SMB data plane (FP10) | Built with access keys, SMB passwords, and Kerberos, off by default: see [`WARDEN_SMB.md`](WARDEN_SMB.md) |
 | Management API: accounts, administrators, tenants (with delete and nuke), users (with the admin flags and user nuke), credentials, sessions, roles, permissions, assignments, audit, request history, the container registry, settings, and restart (W15) | Built: see [`WARDEN_REST_API.md`](WARDEN_REST_API.md) |
 | Controller status and drain through the API (W14.5), `docker/warden/rolling-restart.sh` (W14.6) | Built: see [Proxy](WARDEN_REST_API.md#proxy) |

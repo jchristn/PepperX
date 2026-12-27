@@ -929,7 +929,7 @@
     "sectionHelp": {
       "scripting": "通过 RESP 使用的 Lua 脚本和函数，以及通过 REST 和 WebSocket 的脚本和函数调用；后者还需要控制器的设置 Resp.Scripting.AllowOnCommandInterface。MCP 不运行脚本。enabled 关闭时，Warden 拒绝所有脚本命令。此处所有字段立即生效。maxConcurrentPerTenant 或 maxDurationMs 为 0 表示使用控制器自身的限制。",
       "files": "适用于所有租户的 NFS 和 SMB。allowedNfsMethods 列出租户可以开启的方式（tls、kerberos）；未列出的方式对所有租户都会被拒绝。enforceModeBits 除检查 Warden 的权限外还检查 POSIX 模式位。posixIdFirst 和 posixIdLast 是新用户和新凭据分配 POSIX ID 的范围（1000 至 2147483646）。此处的每个字段都会立即生效。allowedSmbMethods 列出租户可以开启的 SMB 登录方式（accessKey、password、kerberos）。",
-      "dataPlane": "Warden 的监听器。dataPlane.nfs 是 NFS 监听器：其主机名、端口、NFS 版本、证书文件和限制需要重启才能生效；serverHostnames 立即生效。rpcBindPort 设为 0 会关闭端口映射器。dataPlane.smb 是 SMB 监听器：其端口、SMB 版本和限制需要重启才能生效；serverHostnames 立即生效。"
+      "dataPlane": "Warden 的监听器。dataPlane.nfs 是 NFS 监听器：其主机名、端口、NFS 版本、证书文件和限制需要重启才能生效；serverHostnames 立即生效。rpcBindPort 设为 0 会关闭端口映射器。nsmPort 是 NFSv3 的状态监视器端口，0 表示空闲端口。enableNsmUdp 还会通过 UDP 接收，而释放客户端锁的消息在 UDP 上可以伪造。dataPlane.smb 是 SMB 监听器：其端口、SMB 版本和限制需要重启才能生效；serverHostnames 立即生效。"
     },
     "notPersisted": "已应用到正在运行的服务器，但无法写入设置文件；重启后此更改会丢失。",
     "s3": {
@@ -1627,6 +1627,7 @@
     "makeCertificate": "在客户端创建证书",
     "tlsStepMake": "在客户端用下面的第一条命令创建密钥和证书。它会显示证书；密钥留在客户端。",
     "v3Help": "NFSv3 会向 Warden 的 111 端口查询服务位置，并且客户端必须运行 rpcbind。建议使用 NFSv4.2。",
+    "v3Kerberos": "Linux 无法用 Kerberos 挂载 NFSv3：它请求挂载时不带票据。请选择 NFSv4.2。",
     "trouble": {
       "refused": {
         "means": "证书或票据被拒绝、容器不存在，或者您无权读取。",

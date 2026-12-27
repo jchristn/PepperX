@@ -50,6 +50,16 @@ namespace PepperX.Sdk.Warden
         public int? RpcBindPort { get; set; } = null;
 
         /// <summary>
+        /// The status monitor (NSM) port, where an NFSv3 client that restarted says so: 0 for a free port (the default) or 1 to 65535, or null.
+        /// </summary>
+        public int? NsmPort { get; set; } = null;
+
+        /// <summary>
+        /// Whether that is heard over UDP too (default false), or null. Such a message can be forged, and releases the client's locks.
+        /// </summary>
+        public bool? EnableNsmUdp { get; set; } = null;
+
+        /// <summary>
         /// Serve NFSv3 with MOUNT and NLM (default true), or null.
         /// </summary>
         public bool? EnableV3 { get; set; } = null;
