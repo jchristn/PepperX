@@ -48,6 +48,8 @@ namespace Test.Shared.Suites.Probabilistic
                     throw;
                 }
             }
+            // No file client caches anything here.
+            if (targetMethod.Name == "get_CachingGrants") return null;
             throw new NotSupportedException(targetMethod.Name + " is not part of the probabilistic test engine.");
         }
 

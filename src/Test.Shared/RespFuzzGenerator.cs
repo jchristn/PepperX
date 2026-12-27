@@ -293,8 +293,10 @@ namespace Test.Shared
                 case 3: return Exact("TYPE", k);
                 case 4: return Exact("RENAME", k, Key(fam));
                 case 5: return Exact("RENAMENX", k, Key(fam));
-                case 6: return Exact("COPY", k, Key(fam), "REPLACE");
-                case 7: return Exact("COPY", k, Key(fam));
+                // No COPY: Redis refuses it for the sketches and vector sets, and PepperX copies them (docs/RESP_COMPATIBILITY.md). A key
+                // of any family can hold one. The keyspace cases of each type cover COPY.
+                case 6: return Exact("EXISTS", k);
+                case 7: return Exact("TYPE", Key(fam));
                 case 8: return Exact("EXPIRE", k, Pick("1000", "100000"), Pick("NX", "XX", "GT", "LT"));
                 case 9: return Exact("PEXPIRE", k, "100000000");
                 case 10: return Exact("PERSIST", k);

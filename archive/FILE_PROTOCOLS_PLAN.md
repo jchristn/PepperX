@@ -1580,7 +1580,7 @@ Status: In progress · Depends on: all others · Size: M
       default too).
 - [x] FP18.3 `docs/FILES.md` (model, semantics, limits, clients, security); updates to `README.md`, both
       `DOCKERHUB_README.md` files, `WARDEN.md`, `HIGH_AVAILABILITY.md`, `REST_API.md`.
-- [ ] FP18.4 CHANGELOG `[0.7.0]` entries; version 0.7.0 in `src/Directory.Build.props`, the SDKs, and the dashboards
+- [x] FP18.4 CHANGELOG `[0.7.0]` entries; version 0.7.0 in `src/Directory.Build.props`, the SDKs, and the dashboards
       (the branch is `feature/v0.7.0`), set when the release is cut.
 - [x] FP18.5 Simulated user session (`SIMULATED_USER_TESTING.md`) covering file journeys before M3 ships.
 
@@ -1601,6 +1601,9 @@ Log:
 - 2026-12-26: FP18.5, `user-testing/2026-12-26-files.md`. The guide it names, `SIMULATED_USER_TESTING.md`, was not in the repository; the earlier reports in
   `user-testing/` were the method. 0 Blocker, 2 Major, 5 Minor. Fixed: Warden's setup wizard made a credential that could do nothing, because its owner had no
   role (SUF-01). ~~Open:~~ Fixed with FP13 (`120d709e`): a refused NFSv4 mount was not logged, so the address to allow could not be found (SUF-02).
+- 2026-12-27: FP18.4: version 0.7.0 and the CHANGELOG section. The whole backend suite before the merge to `main`: 9,840 cases, 9,558 passed, 0 failed, 282 skipped. The
+  first pass found that 61 cases of the probabilistic and vector suites had failed since FP13 (their test engines did not know `CachingGrants`), and that
+  parity and fuzz cases still expected `COPY` of module types to be refused, as they did in 0.6.0. Only tests changed.
 
 ### FP19. Memory mode
 
