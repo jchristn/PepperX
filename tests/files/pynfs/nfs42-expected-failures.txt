@@ -25,15 +25,7 @@ LKPP1c   both  Not built: needs the special file --maketree could not create, se
 LKPP1b   both  Not built: needs the special file --maketree could not create, see RNM1s
 
 # Delegations
-DELEG1   both  Off: PepperX grants no delegations yet (FP13); a server need not grant any, RFC 8881 10.4 (docs/NFS.md, Known gaps)
-DELEG2   both  Off: PepperX grants no delegations yet (FP13); a server need not grant any, RFC 8881 10.4 (docs/NFS.md, Known gaps)
-DELEG3   both  Off: PepperX grants no delegations yet (FP13); a server need not grant any, RFC 8881 10.4 (docs/NFS.md, Known gaps)
-DELEG5   both  Off: PepperX grants no delegations yet (FP13); a server need not grant any, RFC 8881 10.4 (docs/NFS.md, Known gaps)
-DELEG6   both  Off: PepperX grants no delegations yet (FP13); a server need not grant any, RFC 8881 10.4 (docs/NFS.md, Known gaps)
-DELEG7   both  Off: PepperX grants no delegations yet (FP13); a server need not grant any, RFC 8881 10.4 (docs/NFS.md, Known gaps)
-DELEG8   both  Off: PepperX grants no delegations yet (FP13); a server need not grant any, RFC 8881 10.4 (docs/NFS.md, Known gaps)
-DELEG23  both  Off: PepperX grants no delegations yet (FP13); a server need not grant any, RFC 8881 10.4 (docs/NFS.md, Known gaps)
-DELEG26  both  Off: PepperX grants no delegations yet (FP13); a server need not grant any, RFC 8881 10.4 (docs/NFS.md, Known gaps)
+DELEG2   both  Off: PepperX grants no write delegations; a server need not grant any, RFC 8881 10.4 (docs/NFS.md, Known gaps)
 DELEG24  both  OpenNFS gap: the attribute open_arguments is not supported; it is an optional extension, RFC 9754 section 3
 DELEG25  both  OpenNFS gap: the attribute open_arguments is not supported; it is an optional extension, RFC 9754 section 3
 
