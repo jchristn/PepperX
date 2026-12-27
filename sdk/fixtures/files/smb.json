@@ -316,6 +316,7 @@
       {
         "Name": "SMB",
         "Enabled": true,
+        "Running": false,
         "Hostname": "*",
         "Port": 445,
         "PublicPort": 10445,

@@ -2359,11 +2359,12 @@ something an operator should see, not something that should silently disappear.
 A non-secret view of the controller's configuration: protocol listeners, storage driver and directory,
 database location, controller identity, mode, request-history retention, and the 0.2.0 blocks.
 In `Protocols`, `Port` is the port a listener binds and `PublicPort` the one clients connect to: the value in `PublicPorts`
-([OPERATIONS.md](OPERATIONS.md)), or `Port` when none is set.
+([OPERATIONS.md](OPERATIONS.md)), or `Port` when none is set. `Running` says whether the controller started with the listener: it
+differs from `Enabled` after a change, until the controller restarts.
 
 ```json
 {
-  "Protocols": [ { "Name": "REST", "Enabled": true, "Hostname": "*", "Port": 8000, "PublicPort": 8000, "Scheme": "http" } ],
+  "Protocols": [ { "Name": "REST", "Enabled": true, "Running": true, "Hostname": "*", "Port": 8000, "PublicPort": 8000, "Scheme": "http" } ],
   "StorageDriver": "Memory",
   "DatabaseType": "Memory",
   "MaxKeyBytes": 1024,
@@ -4267,7 +4268,7 @@ five are for the file operations (create, rename, link, and reading a path as a 
 | `Error` | HTTP | Message |
 |---|---|---|
 | `InvalidKey` | 400 | `Key '{key}' cannot be a file path: {reason}.` `{reason}` is one of: `it is empty; name the object`; `it has an empty part between two slashes; write 'a/b' or name the part`; `it starts with '/'; keys are relative, write 'a/b'`; `a part is '.' or '..'`; `it contains a NUL byte`; `part '{part}' is {n} bytes, over the 255-byte limit`; `'{path}' is a file, so nothing can be inside it`; `'{path}' is a folder, so it cannot also be a file` (or the reverse); `'{path}' is a link; write the file it points to`; `a key ending in '/' is a folder and cannot hold content` |
-| `NameCaseConflict` | 409 | `'{key}' differs only in case from a name that exists in its folder. Container '{container}' treats them as the same name.` |
+| `NameCaseConflict` | 409 | `'{key}' differs only in case from a name that exists in its folder. The container treats them as the same name. Use the spelling that is there, or another name.` |
 | `AlreadyExists` | 409 | The name exists in its folder; choose another name, or rename with `Replace` |
 | `NotADirectory` | 409 | A path goes through a file |
 | `IsADirectory` | 409 | The path is a folder where a file was expected |

@@ -63,7 +63,7 @@ namespace PepperX.Warden.Server.Routes
         private async Task<object> CreateAsync(RequestContext context, ApiRequest request)
         {
             string tenantId = ManagementApi.Tenant(request);
-            KerberosRealm realm = await _Realms.CreateAsync(tenantId, ManagementApi.ReadBody<KerberosRealmRequest>(request), request.CancellationToken).ConfigureAwait(false);
+            KerberosRealm realm = await _Realms.CreateAsync(tenantId, ManagementApi.ReadBody<KerberosRealmRequest, KerberosRealm>(request), request.CancellationToken).ConfigureAwait(false);
             await _Api.NotifyAsync(tenantId, request.CancellationToken).ConfigureAwait(false);
             await _Api.AuditAsync(AuditEventTypeEnum.KerberosRealmCreated, context, tenantId, ResourceTypeEnum.Tenant, realm.Id, "Kerberos realm " + realm.Realm + " registered (mapping " + realm.MappingRule + ")", 201, request.CancellationToken).ConfigureAwait(false);
             return ManagementApi.Created(request, realm);
@@ -72,7 +72,7 @@ namespace PepperX.Warden.Server.Routes
         private async Task<object> UpdateAsync(RequestContext context, ApiRequest request, string id)
         {
             string tenantId = ManagementApi.Tenant(request);
-            KerberosRealm realm = await _Realms.UpdateAsync(tenantId, id, ManagementApi.ReadBody<KerberosRealmRequest>(request), request.CancellationToken).ConfigureAwait(false);
+            KerberosRealm realm = await _Realms.UpdateAsync(tenantId, id, ManagementApi.ReadBody<KerberosRealmRequest, KerberosRealm>(request), request.CancellationToken).ConfigureAwait(false);
             await _Api.NotifyAsync(tenantId, request.CancellationToken).ConfigureAwait(false);
             await _Api.AuditAsync(AuditEventTypeEnum.KerberosRealmUpdated, context, tenantId, ResourceTypeEnum.Tenant, realm.Id, "Kerberos realm " + realm.Realm + " updated (mapping " + realm.MappingRule + ", " + (realm.Active ? "active" : "inactive") + ")", 200, request.CancellationToken).ConfigureAwait(false);
             return realm;

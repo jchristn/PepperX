@@ -80,7 +80,7 @@ namespace PepperX.Warden.Server.Routes
         private async Task<object> UpdateAsync(RequestContext context, ApiRequest request)
         {
             string tenantId = ManagementApi.Tenant(request);
-            TenantFileProtocolsRequest body = ManagementApi.ReadBody<TenantFileProtocolsRequest>(request);
+            TenantFileProtocolsRequest body = ManagementApi.ReadBody<TenantFileProtocolsRequest, TenantFileProtocols>(request);
             TenantFileProtocols saved = await Service().UpdateAsync(tenantId, body, request.CancellationToken).ConfigureAwait(false);
             await _Api.NotifyAsync(tenantId, request.CancellationToken).ConfigureAwait(false);
             await _Api.AuditAsync(AuditEventTypeEnum.FileProtocolsUpdated, context, tenantId, ResourceTypeEnum.Tenant, tenantId, "file protocols: " + saved.Nfs.ToString() + "; " + saved.Smb.ToString(), 200, request.CancellationToken).ConfigureAwait(false);

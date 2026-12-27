@@ -60,6 +60,11 @@ export function smbEnabled(settings) {
   return Boolean(settings.Smb.Enabled);
 }
 
+/** Whether SMB is on but waits for the restart that starts its listener. */
+export function smbRestartPending(settings) {
+  return Boolean(smbEnabled(settings)) && settings.Protocols?.find((entry) => entry.Name === 'SMB')?.Running === false;
+}
+
 /** Whether guests are accepted (`Smb.AllowGuest`), or null when not known. */
 export function guestAllowed(settings) {
   if (!settings?.Smb) return null;

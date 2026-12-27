@@ -94,7 +94,8 @@ on their next request. Deleting a container deletes its exports.
 
 ## Mounting
 
-NFSv4 needs only port 2049:
+NFSv4 needs only port 2049. Use `vers=4.2`, or 4.1: over v4.0 a client that only reads and writes for more than 300 seconds can lose its
+locks ([Known gaps](#known-gaps)).
 
 ```bash
 mount -t nfs -o vers=4.2 node:/team/docs /mnt/docs
@@ -460,6 +461,10 @@ These come from OpenNFS 0.4.0 or are not built yet.
 - **Write delegations** are not given out, only [read delegations](#delegations).
 - **Kerberos** (RPCSEC_GSS) is offered by [Warden](WARDEN_NFS.md#kerberos), not by a node.
 - **A waiting NFSv3 lock is not called back** when it becomes free. The client asks again, after up to 30 seconds on Linux.
+- **Share reservations over NFSv3** (NLM SHARE) are kept in the controller's memory only. Other controllers and other
+  protocols do not see them, and they are gone when the controller restarts.
+- **Two NFSv4 clients that give the same name** are one client to OpenNFS: the second ends the first one's opens and locks. Give hosts distinct
+  names.
 - **Export root attributes.** OpenNFS checks every export's folder before it answers MOUNT, so a client outside an
   export's networks can read the attributes of the export's root folder, though nothing else.
 

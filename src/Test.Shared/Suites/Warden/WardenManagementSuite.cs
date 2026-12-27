@@ -432,6 +432,18 @@ namespace Test.Shared.Suites.Warden
                     ManagementAnswer same = await f.ExpectAsync(HttpMethod.Put, "/v1.0/settings", f.AdminKeyHeaders, "{\"management\":{\"port\":" + runningPort + "}}", 200, "the same value again").ConfigureAwait(false);
                     Check.False(same.Json.GetProperty("persisted").GetBoolean(), "a value the file already has is not written again");
 
+                    // The NFS and SMB listeners read their settings when they start, and a port of another listener would keep Warden from starting.
+                    ManagementAnswer smb = await f.ExpectAsync(HttpMethod.Put, "/v1.0/settings", f.AdminKeyHeaders, "{\"dataPlane\":{\"smb\":{\"enabled\":true,\"port\":" + WardenTestPorts.Free() + ",\"serverHostnames\":[\"files.example\"]}}}", 200, "SMB turned on").ConfigureAwait(false);
+                    List<string> waiting = Strings(smb.Json.GetProperty("restartRequired"));
+                    Check.True(waiting.Contains("DataPlane.Smb.Enabled") && waiting.Contains("DataPlane.Smb.Port"), "SMB waits for a restart: " + smb.Text);
+                    Check.True(Strings(smb.Json.GetProperty("appliedLive")).Contains("DataPlane.Smb.ServerHostnames"), "the host names apply live: " + smb.Text);
+                    ManagementAnswer clash = await f.ExpectAsync(HttpMethod.Put, "/v1.0/settings", f.AdminKeyHeaders, "{\"dataPlane\":{\"smb\":{\"enabled\":true,\"port\":" + runningPort + "}}}", 400, "a port of another listener is refused").ConfigureAwait(false);
+                    Check.True(clash.Text.Contains("DataPlane.Smb.Port " + runningPort + " is already used by Management.Port", StringComparison.Ordinal), "the answer names both: " + clash.Text);
+                    ManagementAnswer both = await f.ExpectAsync(HttpMethod.Put, "/v1.0/settings", f.AdminKeyHeaders, "{\"dataPlane\":{\"nfs\":{\"enabled\":true},\"smb\":{\"enabled\":true,\"port\":2049}}}", 400, "NFS and SMB on one port are refused").ConfigureAwait(false);
+                    Check.True(both.Text.Contains("DataPlane.Smb.Port 2049 is already used by DataPlane.Nfs.Port", StringComparison.Ordinal), "the answer names both: " + both.Text);
+                    ManagementAnswer tls = await f.ExpectAsync(HttpMethod.Put, "/v1.0/settings", f.AdminKeyHeaders, "{\"dataPlane\":{\"nfs\":{\"enabled\":true,\"requireTls\":true}}}", 400, "TLS without a certificate is refused").ConfigureAwait(false);
+                    Check.True(tls.Text.Contains("DataPlane.Nfs.PemCertificateFile", StringComparison.Ordinal), "the answer names the certificate: " + tls.Text);
+
                     ManagementAnswer invalid = await f.ExpectAsync(HttpMethod.Put, "/v1.0/settings", f.AdminKeyHeaders, "{\"audit\":{\"retentionDays\":0}}", 400, "an invalid value is refused").ConfigureAwait(false);
                     Check.Equal("InvalidSettings", invalid.ErrorCode, "error code");
                     Check.True(invalid.Json.GetProperty("details")[0].GetProperty("field").GetString()!.StartsWith("Audit", StringComparison.Ordinal), "the field is named: " + invalid.Text);

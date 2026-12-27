@@ -26,6 +26,12 @@ namespace Test.Performance
         /// <summary>S3 base URL, or null to skip the S3 workloads.</summary>
         public string? S3Url { get; set; } = null;
 
+        /// <summary>WebSocket URL, or null. Only <see cref="ObjectWorkloadCatalog"/> uses it.</summary>
+        public string? WebSocketUrl { get; set; } = null;
+
+        /// <summary>MCP over HTTP URL, or null. Only <see cref="ObjectWorkloadCatalog"/> uses it.</summary>
+        public string? McpUrl { get; set; } = null;
+
         /// <summary>RESP host, or null to skip the RESP workloads.</summary>
         public string? RespHost { get; set; } = null;
 
@@ -79,6 +85,8 @@ namespace Test.Performance
                     case "name": arm.Name = value; break;
                     case "rest": arm.RestUrl = value.TrimEnd('/'); break;
                     case "s3": arm.S3Url = value.TrimEnd('/'); break;
+                    case "ws": arm.WebSocketUrl = value; break;
+                    case "mcp": arm.McpUrl = value; break;
                     case "resp":
                         string host;
                         int port;

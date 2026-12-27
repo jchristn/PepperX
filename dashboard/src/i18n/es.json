@@ -1887,7 +1887,7 @@
       },
       "macos": {
         "means": "Cualquiera de los anteriores; macOS no dice cuál.",
-        "do": "Ejecute smbutil view //user@{{host}} en Terminal, que muestra el motivo."
+        "do": "Ejecute en Terminal el comando mount_smbfs de arriba, que muestra el motivo."
       }
     },
     "nfsTitle": "NFS",
@@ -1933,7 +1933,7 @@
       },
       "permission": {
         "means": "Los permisos del archivo no lo permiten a este usuario. La exportación puede asignar root a otro usuario.",
-        "do": "Compruebe el propietario y los permisos en la pestaña Archivos del contenedor, y los ID de usuario de la exportación."
+        "do": "En la pestaña Archivos del contenedor, compruebe el propietario y los permisos del archivo y, con Detalles de la carpeta, los de la carpeta superior: en un contenedor nuevo pertenece al usuario 0. Compruebe después los ID de usuario de la exportación."
       },
       "locks": {
         "means": "No se puede acceder al servicio de bloqueos de NFSv3.",
@@ -3381,6 +3381,7 @@
     "squashAll": "Asignar a todos a anónimo: cada usuario del cliente actúa como {{uid}}",
     "squashNone": "Confiar en los ID del cliente: root en el cliente es root aquí",
     "squashNoneWarning": "Cualquiera en estas redes que sea root en su propio equipo puede leer y cambiar todos los archivos de esta exportación.",
+    "ownerHint": "La carpeta superior de un contenedor nuevo pertenece al usuario 0, y solo su propietario puede escribir en ella. Con esta opción, cambie primero su propietario o sus permisos: pestaña Archivos, Detalles de la carpeta.",
     "squashRootShort": "Root a anónimo",
     "squashAllShort": "Todos a anónimo",
     "squashNoneShort": "De confianza",
@@ -3557,6 +3558,7 @@
     "writeThrough": "Confirmar cada escritura antes de responder",
     "writeThroughHint": "Desactivado (predeterminado): las escrituras se mantienen un momento en memoria, como hace Windows Server, y se confirman en el almacenamiento dentro de la antigüedad de escritura diferida de la configuración de archivos. Un vaciado del cliente, un cierre y una escritura directa siempre se confirman primero. Activado: cada escritura se confirma antes de decir al cliente que se completó. Es más lento, pero nada que se haya dado por escrito a un cliente se pierde si el controlador se detiene.",
     "smbOff": "SMB está desactivado en este controlador. Los recursos compartidos se guardan, pero los clientes no pueden conectarse hasta que Smb.Enabled esté activado.",
+    "smbRestartPending": "SMB está activado, pero el controlador todavía no se ha reiniciado.",
     "openSettings": "Abrir la configuración de SMB",
     "restartNeeded": "requiere reinicio",
     "settingsUnknown": "No se pudo leer si SMB está activado.",

@@ -40,6 +40,7 @@ function mockServer(calls, { policies = [], mode = 'Durable', roleRefused = fals
     }
     if (pathname === '/v1.0/tenants/ten_new/roles/builtin') return reply(200, { objects: [{ id: 'rol_v', name: 'Viewer' }, { id: 'rol_e', name: 'Editor' }], totalRecords: 2 });
     if (pathname === '/v1.0/tenants/ten_new/credentialscopeassignments' && method === 'PUT') return roleRefused ? reply(403, { error: 'AuthorizationDenied', message: 'Not yours to give.' }) : reply(201, { id: 'csa_new' });
+    if (pathname === '/v1.0/tenants/ten_new/userroleassignments' && method === 'PUT') return roleRefused ? reply(403, { error: 'AuthorizationDenied', message: 'Not yours to give.' }) : reply(201, { id: 'ura_new' });
     if (pathname === '/v1.0/tenants/ten_new/protection-policies') return reply(200, { objects: policies, totalRecords: policies.length, endOfResults: true });
     if (origin === DATA && pathname === '/') return reply(200, { Name: 'PepperX', Version: '0.4.0', Mode: mode });
     if (origin === DATA && pathname === '/v1.0/containers' && method === 'PUT') return reply(201, { Name: body.Name });
@@ -116,6 +117,37 @@ describe('setup wizard', () => {
     await waitFor(() => expect(calls.find((call) => call.pathname.endsWith('/credentialscopeassignments'))?.body).toEqual({ credentialId: 'crd_new', roleId: 'rol_e', resourceScope: 'Tenant' }));
     if (roleRefused) expect(await screen.findByText(/its role was not assigned: Not yours to give\./)).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Create container', hidden: true })).toBeInTheDocument();
+  });
+
+  it.each([false, true])('gives the user the role chosen, and goes on when that is refused (%j)', async (roleRefused) => {
+    const calls = [];
+    vi.stubGlobal('fetch', mockServer(calls, { roleRefused }));
+    renderAt('/dashboard/setup');
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'globex' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create tenant' }));
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'hank@globex.test' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Password123!' } });
+    fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'Editor' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create user' }));
+    expect(await screen.findByLabelText('Owner (user ID)')).toHaveValue('usr_new');
+    expect(calls.find((call) => call.pathname.endsWith('/userroleassignments'))?.body).toEqual({ userId: 'usr_new', roleId: 'rol_e', resourceScope: 'Tenant' });
+    if (roleRefused) expect(await screen.findByText(/the role was not assigned: Not yours to give\./)).toBeInTheDocument();
+  });
+
+  it('asks for no role for a tenant administrator', async () => {
+    const calls = [];
+    vi.stubGlobal('fetch', mockServer(calls));
+    renderAt('/dashboard/setup');
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'globex' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create tenant' }));
+    fireEvent.change(await screen.findByLabelText('Role'), { target: { value: 'Editor' } });
+    fireEvent.click(screen.getByLabelText('Tenant administrator'));
+    expect(screen.queryByLabelText('Role')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'hank@globex.test' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Password123!' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create user' }));
+    await screen.findByLabelText('Owner (user ID)');
+    expect(calls.some((call) => call.pathname.endsWith('/userroleassignments'))).toBe(false);
   });
 
   it('offers the policies published to the tenant with the container', async () => {

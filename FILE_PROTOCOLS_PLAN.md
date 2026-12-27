@@ -109,12 +109,12 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP15 | Dashboards: file browser, exports and shares, connect snippets | FP6, FP9, FP10, FP20 | L | Done on branch (2026-12-25; FP15.5 open) |
 | FP16 | Conformance and interoperability testing | FP7 to FP10 | L | Done on branch (2026-12-25; FP16.4 needs people) |
 | FP17 | Benchmarks | FP7, FP8 | M | Not started |
-| FP18 | Compose, load balancing, documentation, rollout | all others | M | In progress (FP18.1 to FP18.3 done on branch 2026-12-25; FP18.4 and FP18.5 open) |
+| FP18 | Compose, load balancing, documentation, rollout | all others | M | In progress (FP18.1 to FP18.3 done on branch 2026-12-25, FP18.5 on 2026-12-26; FP18.4 open) |
 | FP19 | Memory mode: NFS and SMB on Memory nodes (F6) | FP1 to FP4 | L | Done on branch (2026-12-25) |
 | FP20 | UX design pass | FP0 | M | Done on branch (2026-12-23, agent reviewer; FP20.4 maintainer review open) |
-| FP21 | DX design pass | FP0 | M | Done on branch (2026-12-23, agent reviewer; FP21.3 and FP21.4 open) |
-| FP22 | UX validation against the implementation | FP15, FP16 | M | Not started |
-| FP23 | DX validation against the implementation | FP6, FP7, FP8, FP9, FP10 | M | Not started |
+| FP21 | DX design pass | FP0 | M | Done on branch (2026-12-26, agent reviewer) |
+| FP22 | UX validation against the implementation | FP15, FP16 | M | In progress (walked and fixed 2026-12-26; one Major of the NFS server open) |
+| FP23 | DX validation against the implementation | FP6, FP7, FP8, FP9, FP10 | M | Done on branch (2026-12-26) |
 | FP24 | Architecture document and block diagrams | FP0 | M | Done on branch (2026-12-25; FP24.4 and FP24.6 repeat when FP13 or Kerberos ships) |
 | FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Done on branch (2026-12-26; FP25.4 needs a Windows check) |
 | FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | Done on branch (2026-12-26), except the FP23 check |
@@ -1539,12 +1539,24 @@ Log:
 
 ### FP17. Benchmarks
 
-Status: Not started · Depends on: FP7, FP8 · Size: M
+Status: In progress · Depends on: FP7, FP8 · Size: M
 
-- [ ] FP17.1 Arms in `bench/` for NFS and SMB on a node and through Warden, with S3 and local knfsd as references.
+- [x] FP17.1 Arms in `bench/` for NFS and SMB on a node and through Warden, with S3 and local knfsd as references.
 - [ ] FP17.2 H-F1 to H-F7 measured; images rebuilt every pass; results and analysis in `docs/FILES.md`.
 
 Acceptance: each hypothesis has a measured answer.
+
+Log:
+
+- 2026-12-26: FP17.1. `bench/files.sh ARM [--smoke]`, one command for each of `sequential` (H-F1, H-F2, H-F6), `random` (H-F3), `git` (H-F4),
+  `rename` (H-F5), `metadata` (H-F7), `telemetry` (FP14.4), and `regression` (H-F0 and search against 0.6.0). The method and its limits are in
+  `bench/README.md`. Only smoke runs were made, on a busy machine, so there are no results. H-F8 and H-F9 have no arm yet.
+- 2026-12-26: Before FP17.2, free 6 GiB of Docker's memory and run `bench/files.sh regression --smoke` once. In the last smoke run Docker ran out of memory
+  and the kernel killed the `after` node in the middle of `durable-objects`; earlier runs of that group were clean. The script now refuses to start short of memory.
+- 2026-12-26: Docker Desktop's kernel has no TLS for sockets, so NFS to Warden goes through `tls_relay.py`, and H-F7 compares it with the node
+  through the same relay.
+- 2026-12-26: To look at in FP17.2, seen in smoke runs: a stat over NFS (three calls, client caches off) took about 140 database transactions
+  on the node and 45 through Warden, and a rename 374 and 214. Reads of the node over NFS came back in pieces of 512 KiB although `rsize` is 1 MiB.
 
 Log:
 
@@ -1562,7 +1574,7 @@ Status: In progress · Depends on: all others · Size: M
       `DOCKERHUB_README.md` files, `WARDEN.md`, `HIGH_AVAILABILITY.md`, `REST_API.md`.
 - [ ] FP18.4 CHANGELOG `[0.7.0]` entries; version 0.7.0 in `src/Directory.Build.props`, the SDKs, and the dashboards
       (the branch is `feature/v0.7.0`), set when the release is cut.
-- [ ] FP18.5 Simulated user session (`SIMULATED_USER_TESTING.md`) covering file journeys before M3 ships.
+- [x] FP18.5 Simulated user session (`SIMULATED_USER_TESTING.md`) covering file journeys before M3 ships.
 
 Acceptance: an operator enables NFS from the docs alone and mounts from a client.
 
@@ -1578,6 +1590,9 @@ Log:
   files written over SMB in parallel failed. Warden now stays on one address until it cannot be reached; 0 of 80 failed after that.
 - 2026-12-25: FP18.3. `docs/FILES.md`, with a marked section for the results of FP17. Its steps for `compose.yaml` were followed on a fresh stack, with an NFS
   mount and an SMB mount at the end. Not checked: Windows, SMB from the Finder, and in-kernel RPC-with-TLS (the kernel at hand has none; a relay was used).
+- 2026-12-26: FP18.5, `user-testing/2026-12-26-files.md`. The guide it names, `SIMULATED_USER_TESTING.md`, was not in the repository; the earlier reports in
+  `user-testing/` were the method. 0 Blocker, 2 Major, 5 Minor. Fixed: Warden's setup wizard made a credential that could do nothing, because its owner had no
+  role (SUF-01). Open: a refused NFSv4 mount is not logged, so the address to allow cannot be found (SUF-02, `src/PepperX.Core/Nfs`, left to FP13's work).
 
 ### FP19. Memory mode
 
@@ -1628,24 +1643,25 @@ Log:
 
 ### FP21. DX design pass
 
-Status: Not started · Depends on: FP0 · Size: M
+Status: Done on branch (2026-12-26) · Depends on: FP0 · Size: M
 
 - [x] FP21.1 [HUMAN] Assign the DX reviewer; record who in the Log. (Agent reviewer, 2026-12-23.)
 - [x] FP21.2 Write `design/files/DX.md` with the contents listed in [Design reviews](#design-reviews).
-- [ ] FP21.3 The reviewer writes each DX task against the design in all three SDKs and with curl, and records friction.
-- [ ] FP21.4 Fold changes into this plan, striking out what they replace.
+- [x] FP21.3 The reviewer writes each DX task against the design in all three SDKs and with curl, and records friction.
+- [x] FP21.4 Fold changes into this plan, striking out what they replace.
 
 Acceptance: every route, tool, setting, and error has an example and an agreed name, and the DX tasks read naturally in all three SDKs.
 
 Log:
 
-- (none yet)
+- 2026-12-26: FP21.3 was done on the shipped product together with FP23 (`user-testing/2026-12-26-files-dx.md`). FP21.4: nothing in this plan had to
+  change; the message table of `design/files/DX.md` has the texts as built.
 
 ### FP22. UX validation against the implementation
 
-Status: Not started · Depends on: FP15, FP16 · Size: M
+Status: In progress (walked and fixed on branch 2026-12-26; SUF-02 open) · Depends on: FP15, FP16 · Size: M
 
-- [ ] FP22.1 Walk every journey on the running product; write `user-testing/{date}-files-ux.md`.
+- [x] FP22.1 Walk every journey on the running product; write `user-testing/{date}-files-ux.md`.
 - [ ] FP22.2 File every Blocker and Major as a task in the item it belongs to; fix; re-run the affected journeys.
 - [ ] FP22.3 Repeat for each milestone that ships new UI.
 
@@ -1653,21 +1669,25 @@ Acceptance: a report exists for each milestone, and no Blocker or Major is open.
 
 Log:
 
-- (none yet)
+- 2026-12-26: FP22.1, `user-testing/2026-12-26-files-ux.md`, by an agent that did not write the code: 1 Blocker, 4 Major, 25 Minor. The Blocker, the Majors,
+  and 13 Minors are fixed and walked again. The Blocker: Warden accepted the same port for NFS and SMB and could not start again. FP22.2 stays open for SUF-02 of
+  the FP18.5 session (a refused NFSv4 mount is not logged). Not checked: Windows, the Finder, several controllers, and `xprtsec=mtls` in the kernel.
 
 ### FP23. DX validation against the implementation
 
-Status: Not started · Depends on: FP6, FP7, FP8, FP9, FP10 · Size: M
+Status: Done on branch (2026-12-26) · Depends on: FP6, FP7, FP8, FP9, FP10 · Size: M
 
-- [ ] FP23.1 Do every DX task from the docs alone in all three SDKs, Postman, and curl; write `user-testing/{date}-files-dx.md`.
-- [ ] FP23.2 Provoke every documented error and judge its message; fix what does not say what to do.
-- [ ] FP23.3 File, fix, and re-run as for UX; repeat for each milestone that ships new API.
+- [x] FP23.1 Do every DX task from the docs alone in all three SDKs, Postman, and curl; write `user-testing/{date}-files-dx.md`.
+- [x] FP23.2 Provoke every documented error and judge its message; fix what does not say what to do.
+- [x] FP23.3 File, fix, and re-run as for UX; repeat for each milestone that ships new API.
 
 Acceptance: a report exists for each milestone, and no Blocker or Major is open.
 
 Log:
 
-- (none yet)
+- 2026-12-26: `user-testing/2026-12-26-files-dx.md`, by an agent that did not write the code: 1 Blocker, 7 Major, 13 Minor. Blocker, Majors, and 9
+  Minors are fixed and run again. The Blocker: both load-balanced stacks refused `PATCH`. Open Minors: DXF-18 to DXF-21. Not checked: Windows and
+  Finder, `WriteBufferFull`.
 
 ### FP24. Architecture document and block diagrams
 
@@ -1708,6 +1728,7 @@ Log:
   diagrams, both ways: no difference. The implementer did this check, not a separate reviewer. Every Mermaid block parses.
 - 2026-12-26: FP24.4 again: caching grants with NFS delegations (FP13) are in `docs/ARCHITECTURE.md`, and Kerberos was there already (FP9.2a, FP10.2b).
   `design/files/ARCHITECTURE.md` keeps only its open points.
+- 2026-12-26: FP24.6 again, by the FP23 reviewer, after the Memory and single stacks got their file protocol ports: no difference.
 
 ### FP25. Snapshots over NFS and SMB
 
@@ -1770,7 +1791,7 @@ like `docs/ARCHITECTURE.md` (FP24). The design draft was replaced by the documen
       database loss, torn write) with what happens in each.
 - [x] FP26.5 Worked example end to end: one file written over NFS, edited over SMB, read over S3, snapshotted,
       partially overwritten, compacted, and restored, with every row and extent shown at each step.
-- [ ] FP26.6 Linked from `README.md`, `docs/README.md`, `docs/ARCHITECTURE.md`, `docs/STORAGE.md`, and `docs/FILES.md`;
+- [x] FP26.6 Linked from `README.md`, `docs/README.md`, `docs/ARCHITECTURE.md`, `docs/STORAGE.md`, and `docs/FILES.md`;
       the DX validation reviewer (FP23) checks every walkthrough against the running product by inspecting rows and
       extents.
 
@@ -1792,6 +1813,8 @@ Log:
     record in storage named; times in records moved by the time zone of the controller (suite `ManifestRehydration`, three cases).
   - Open bug: a snapshot restored by a rebuild lacks files that were piece lists. `T-SNP-14-Pieces` (suite `Snapshot`) fails until the
     snapshot manifest has the pieces, as backup exports do.
+- 2026-12-26: FP26.6: the FP23 reviewer ran every walkthrough against the compose stack (rows, extents, and shard files) and a Memory node: 142 and
+  35 facts, all hold.
 - 2026-12-26: Linked from `docs/FILES.md`, so only the FP23 check of FP26.6 is open. `T-SNP-14-Pieces` is fixed: manifests of snapshots
   have the pieces of files (format 2), a rebuild gives them back, the `SnapshotManifests` job writes old manifests again (migration 46), and the
   report counts and names what is lost. New suite `SnapshotManifests` (11 cases). Also fixed: a file whose whole content was replaced

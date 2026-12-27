@@ -24,6 +24,12 @@ namespace Test.Performance
         /// <summary>S3 base URL, or null when the target has no S3 endpoint that the harness may use.</summary>
         public string? S3BaseUrl { get; set; } = null;
 
+        /// <summary>WebSocket URL, or null when no arm named one.</summary>
+        public string? WebSocketUrl { get; set; } = null;
+
+        /// <summary>MCP over HTTP URL, or null when no arm named one.</summary>
+        public string? McpUrl { get; set; } = null;
+
         /// <summary>True for a PepperX node.</summary>
         public bool IsPepperX { get; set; } = true;
 

@@ -117,15 +117,15 @@ curl -X POST "$PX/v1.0/admin/smb/shares" -H 'Content-Type: application/json' -d 
 | `Name` | Default the container name. 1 to 80 characters, none of `\ / : * ? " < > \|` or control characters, not ending in `.`, a space, or `$`; unique ignoring case |
 | `ContainerName` | Must exist |
 | `Path` | A folder in the container (default the root). The share holds the folder's object ID, so it follows a rename of the folder; `GET` shows the current path |
-| `ClientNetworks` | 1 to 64 CIDR ranges, IPv4 or IPv6. `0.0.0.0/0` or `::/0` is allowed with a warning |
+| `ClientNetworks` | 1 to 64 CIDR ranges, IPv4 or IPv6. A bare address means one host. `0.0.0.0/0` or `::/0` is allowed with a warning |
 | `ReadOnly` | Every session is read-only |
-| `Accounts` | `null` (default): every account. A list: only those, each must exist; an empty list is `400` |
+| `Accounts` | `null` (default): every account. A list: only those, each must exist; an empty list is `400`. It does not keep guests out: set `GuestAccess` to `None` for that |
 | `GuestAccess` | `ReadWrite` (default), `ReadOnly`, `None`. Needs `Smb.AllowGuest`; saved either way, with a warning |
 | `Encryption` | `Preferred` (default), `Required`, `Off`. See below |
 | `WriteThroughAlways` | Commit every write before answering it. See [Durability](#durability) |
 
 A create or update answer carries `Warnings` when clients cannot connect yet (SMB off, guests off), when a guest share
-requires encryption (guests cannot encrypt), when a network lets any address in, or in Memory mode. A share goes when
+requires encryption (guests cannot encrypt), when a share with a list of `Accounts` still lets guests in, when a network lets any address in, or in Memory mode. A share goes when
 its container is deleted. Deleting a share leaves the files; connected clients get `STATUS_NETWORK_NAME_DELETED` at their
 next request.
 
@@ -362,7 +362,7 @@ fit under the memory limit answers `STATUS_DISK_FULL`. See [Files and eviction](
 | `Smb.AccountKey` | | `PEPPERX_SMB_ACCOUNT_KEY` | made and kept in the database | 32 bytes, base64 | Restart |
 
 `GET /v1.0/admin/settings` shows the `Smb` section (without the key; `AccountKeySet` says whether it is set) and a
-`Protocols` entry `{ "Name": "SMB", "Scheme": "smb", "Hostname": "*", "Port": 445, "PublicPort": 445, "Enabled": true }`. The instance
+`Protocols` entry `{ "Name": "SMB", "Scheme": "smb", "Hostname": "*", "Port": 445, "PublicPort": 445, "Enabled": true, "Running": true }`. The instance
 lease, the time a client gets to answer an oplock or lease break, the write-back buffer, and the largest read and write come from
 `Files` (`LockLeaseSeconds`, `RecallTimeoutSeconds`, `WriteBack*`, `MaxRangeIoBytes`). A changed `RecallTimeoutSeconds` applies at once
 to changes over other protocols, and between SMB clients when the SMB server starts again.

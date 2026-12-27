@@ -115,7 +115,7 @@ namespace PepperX.Warden.Server.Routes
         {
             string tenantId = ManagementApi.Tenant(request);
             string containerId = ManagementApi.Parameter(request, "containerGuid");
-            ContainerFileAccessRequest body = ManagementApi.ReadBody<ContainerFileAccessRequest>(request);
+            ContainerFileAccessRequest body = ManagementApi.ReadBody<ContainerFileAccessRequest, ContainerFileAccess>(request);
             if (body.Nfs == null && body.Smb == null && body.ReadOnly == null) throw new IdentityRuleException(IdentityRuleEnum.Invalid, "Give at least one of nfs, smb, and readOnly.");
             if (!await _Api.Database.Containers.ChangeFileAccessAsync(tenantId, containerId, body.Nfs, body.Smb, body.ReadOnly, request.CancellationToken).ConfigureAwait(false)) throw new IdentityRuleException(IdentityRuleEnum.NotFound, "Container not found.");
             await _Api.NotifyAsync(tenantId, request.CancellationToken).ConfigureAwait(false);

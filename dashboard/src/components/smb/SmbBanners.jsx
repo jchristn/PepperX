@@ -1,6 +1,7 @@
 /**
  * The banners above the SMB shares and accounts lists (design/files/UX.md U14 and "States"): SMB is off (shares are
- * saved, clients cannot connect until `Smb.Enabled` is on and the controller restarts), the settings could not be read,
+ * saved, clients cannot connect until `Smb.Enabled` is on and the controller restarts), it waits for that restart, the
+ * settings could not be read,
  * and Memory mode (what is made here is lost on restart).
  */
 
@@ -9,7 +10,7 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { AlertIcon, InfoIcon } from '@components/Icons.jsx';
-import { SMB_SETTINGS_PATH, smbEnabled } from '@utils/smb.js';
+import { SMB_SETTINGS_PATH, smbEnabled, smbRestartPending } from '@utils/smb.js';
 
 export function SettingsLink() {
   const { t } = useTranslation();
@@ -39,6 +40,14 @@ export default function SmbBanners({ settings, settingsFailed = false, mode, off
           <AlertIcon size={16} />
           <span>
             {t(offKey)} <SettingsLink /> ({t('shares.restartNeeded')})
+          </span>
+        </div>
+      ) : null}
+      {smbRestartPending(settings) ? (
+        <div className="banner banner-warning" role="status">
+          <AlertIcon size={16} />
+          <span>
+            {t('shares.smbRestartPending')} <SettingsLink />
           </span>
         </div>
       ) : null}

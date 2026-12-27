@@ -1042,7 +1042,9 @@
     "role": "Rolle der Anmeldedaten",
     "roleNone": "Noch keine Rolle",
     "roleHelp": "Ohne Rolle kann sich der Zugriffsschlüssel anmelden, aber nichts tun. Viewer liest, Editor schreibt und löscht auch. Keine Rolle erlaubt mehr, als der Besitzer darf.",
-    "roleFailed": "Die Anmeldedaten wurden erstellt, aber die Rolle wurde nicht zugewiesen: {{message}} Weisen Sie sie unter Zugriff > Zuweisungen zu."
+    "roleFailed": "Die Anmeldedaten wurden erstellt, aber die Rolle wurde nicht zugewiesen: {{message}} Weisen Sie sie unter Zugriff > Zuweisungen zu.",
+    "userRoleHelp": "Ohne Rolle kann der Benutzer in den Containern des Mandanten nichts tun, und Anmeldedaten, die ihm gehören, auch nicht. Viewer liest, Editor schreibt und löscht auch.",
+    "userRoleFailed": "Der Benutzer wurde erstellt, aber die Rolle wurde nicht zugewiesen: {{message}} Weisen Sie sie unter Zugriff > Zuweisungen zu."
   },
   "tour": {
     "take": "Rundgang starten",
@@ -1618,7 +1620,7 @@
     "tlsOff": "Gegenseitiges TLS ist für diesen Mandanten aus.",
     "kerberosTitle": "Kerberos",
     "kerberosStep1": "Ein Mandantenadministrator registriert den Realm, lädt eine Keytab mit nfs/<host>@REALM hoch und ordnet Prinzipale zu (oder wählt eine Zuordnungsregel) unter Zugriff > Dateiprotokolle.",
-    "kerberosStep2": "Holen Sie auf dem Client ein Ticket und starten Sie rpc.gssd.",
+    "kerberosStep2": "Führen Sie auf dem Client den ersten Befehl unten aus. mount läuft als root, daher braucht root ein eigenes Ticket; alle anderen holen sich ihres mit kinit.",
     "kerberosStep3": "Hängen Sie mit sec= und einer der Varianten ein, die der Mandant akzeptiert.",
     "kerberosClient": "Ticket und rpc.gssd",
     "kerberosOff": "Kerberos ist für diesen Mandanten aus.",
@@ -1632,7 +1634,7 @@
     "trouble": {
       "refused": {
         "means": "Das Zertifikat oder Ticket wurde abgelehnt, der Container existiert nicht oder Sie dürfen ihn nicht lesen.",
-        "action": "Prüfen Sie, ob das Zertifikat registriert, aktiviert und nicht abgelaufen ist. Die Ablehnung steht unter Aktivität > Audit."
+        "action": "Prüfen Sie, ob das Zertifikat registriert, aktiviert und nicht abgelaufen ist. Ein abgelehntes Zertifikat oder Ticket steht unter Aktivität > Audit. Steht dort nichts, haben die Anmeldedaten oder der Benutzer keine Rolle, die den Container liest."
       },
       "tls": {
         "means": "Der Kernel des Clients ist älter als 6.5, oder tlshd läuft nicht.",
@@ -1643,7 +1645,7 @@
         "action": "Bitten Sie einen Mandantenadministrator um die Berechtigung."
       }
     },
-    "roleNote": "Die Anmeldedaten brauchen eine Rolle, die den Container liest: Zugriff > Zuweisungen."
+    "roleNote": "Die Anmeldedaten und ihr Besitzer brauchen je eine Rolle, die den Container liest: Zugriff > Zuweisungen, unter Geltungsbereiche von Anmeldedaten und Rollenzuweisungen für Benutzer."
   },
   "smb": {
     "title": "SMB",
@@ -1722,7 +1724,7 @@
         "action": "Bitten Sie einen Mandantenadministrator um die Berechtigung."
       }
     },
-    "roleNote": "Ein neuer Zugriffsschlüssel kann nichts, bis er eine Rolle hat: Zugriff > Zuweisungen.",
+    "roleNote": "Ein Zugriffsschlüssel kann nichts, bis er und sein Besitzer je eine Rolle haben: Zugriff > Zuweisungen, unter Geltungsbereiche von Anmeldedaten und Rollenzuweisungen für Benutzer.",
     "noTenant": "Kein Mandant gewählt, daher werden die SMB-Einstellungen des Mandanten nicht angezeigt. Wählen Sie oben einen Mandanten.",
     "unknown": "Die SMB-Einstellungen des Mandanten konnten nicht gelesen werden; beide Methoden werden gezeigt."
   },

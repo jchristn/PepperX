@@ -34625,6 +34625,60 @@
               "id": "4040de66-aff1-5f56-9154-4cade8a4e017"
             },
             {
+              "name": "Write at an offset",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const w = pm.response.json();",
+                      "pm.test(\"Committed\", function () { pm.expect(w.Committed).to.eql(true); pm.expect(w.BytesWritten).to.eql(17); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/octet-stream"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "{{fsObjectId}}",
+                    "data"
+                  ],
+                  "query": [
+                    {
+                      "key": "offset",
+                      "value": "0",
+                      "description": "First byte."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/{{fsObjectId}}/data?offset=0"
+                },
+                "description": "Write the raw body at offset 0. The answer comes once the bytes are committed, so every controller has them.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "id,sku,qty\n1,a,2\n"
+                }
+              },
+              "response": [],
+              "id": "03edcf72-0d33-5666-be8f-a5f3d6cfe6d1"
+            },
+            {
               "name": "Write at an offset (stable=false)",
               "event": [
                 {
@@ -34675,7 +34729,7 @@
                   ],
                   "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/{{fsObjectId}}/data?offset=0&stable=false"
                 },
-                "description": "Write the raw body at offset 0. stable=false buffers on this controller until a commit on the same controller; behind a balancer that spreads requests, keep stable=true (the default).",
+                "description": "Write the same bytes again, buffered on this controller until a commit on the same controller (what a file protocol does). Behind a balancer that spreads requests, the commit can reach another controller, which has nothing to commit: keep stable=true (the default) there.",
                 "body": {
                   "mode": "raw",
                   "raw": "id,sku,qty\n1,a,2\n"
@@ -37810,7 +37864,7 @@
                       "value": "application/json"
                     }
                   ],
-                  "body": "{\n  \"Protocols\": [\n    {\n      \"Name\": \"REST\",\n      \"Enabled\": true,\n      \"Hostname\": \"*\",\n      \"Port\": 8000,\n      \"Scheme\": \"http\"\n    },\n    {\n      \"Name\": \"SMB\",\n      \"Enabled\": false,\n      \"Hostname\": \"*\",\n      \"Port\": 445,\n      \"Scheme\": \"smb\"\n    }\n  ],\n  \"Smb\": {\n    \"Enabled\": false,\n    \"Hostname\": \"*\",\n    \"Port\": 445,\n    \"MinDialect\": \"2.0.2\",\n    \"MaxDialect\": \"3.1.1\",\n    \"EffectiveServerName\": \"PEPPERX1\",\n    \"AllowGuest\": false,\n    \"GuestUid\": 65534,\n    \"GuestGid\": 65534,\n    \"MinAccountPasswordLength\": 12,\n    \"MaxConnections\": 1024,\n    \"MaxCredits\": 8192,\n    \"AccountKeySet\": false,\n    \"Accounts\": []\n  }\n}"
+                  "body": "{\n  \"Protocols\": [\n    {\n      \"Name\": \"REST\",\n      \"Enabled\": true,\n      \"Hostname\": \"*\",\n      \"Port\": 8000,\n      \"Scheme\": \"http\"\n    },\n    {\n      \"Name\": \"SMB\",\n      \"Enabled\": false,\n      \"Hostname\": \"*\",\n      \"Port\": 445,\n      \"Scheme\": \"smb\"\n    }\n  ],\n  \"Smb\": {\n    \"Enabled\": false,\n    \"Hostname\": \"*\",\n    \"Port\": 445,\n    \"MinDialect\": \"2.0.2\",\n    \"MaxDialect\": \"3.1.1\",\n    \"EffectiveServerName\": \"PEPPERX1\",\n    \"AllowGuest\": true,\n    \"GuestUid\": 65534,\n    \"GuestGid\": 65534,\n    \"MinAccountPasswordLength\": 12,\n    \"MaxConnections\": 1024,\n    \"MaxCredits\": 8192,\n    \"AccountKeySet\": false,\n    \"Accounts\": []\n  }\n}"
                 }
               ],
               "id": "2b47967b-9fd4-5c6f-ad27-9bd4e56c460e"
@@ -39660,7 +39714,7 @@
                       "value": "application/json"
                     }
                   ],
-                  "body": "{\n  \"Id\": \"shr_mz9k3c4d_Hq2Lm9XvB7e\",\n  \"Name\": \"telemetry-smb\",\n  \"ContainerName\": \"telemetry-smb\",\n  \"ContainerId\": \"ctr_mry4fbo6_4XrvQxXgOey\",\n  \"Path\": \"\",\n  \"FolderObjectId\": 4100,\n  \"ClientNetworks\": [\n    \"10.0.4.0/24\",\n    \"fd00:4::/64\"\n  ],\n  \"ReadOnly\": true,\n  \"GuestAccess\": \"ReadOnly\",\n  \"Encryption\": \"Preferred\",\n  \"WriteThroughAlways\": true,\n  \"CreatedUtc\": \"2026-12-23T10:21:00.0000000Z\",\n  \"LastUpdateUtc\": \"2026-12-23T10:24:00.0000000Z\",\n  \"Warnings\": [\n    \"SMB is off on this controller (Smb.Enabled is false). The share is saved; clients can connect after Smb.Enabled is set to true and the controller restarts.\",\n    \"Guests cannot connect to 'telemetry-smb' while Smb.AllowGuest is false. The setting is saved and applies once Smb.AllowGuest is true.\"\n  ]\n}"
+                  "body": "{\n  \"Id\": \"shr_mz9k3c4d_Hq2Lm9XvB7e\",\n  \"Name\": \"telemetry-smb\",\n  \"ContainerName\": \"telemetry-smb\",\n  \"ContainerId\": \"ctr_mry4fbo6_4XrvQxXgOey\",\n  \"Path\": \"\",\n  \"FolderObjectId\": 4100,\n  \"ClientNetworks\": [\n    \"10.0.4.0/24\",\n    \"fd00:4::/64\"\n  ],\n  \"ReadOnly\": true,\n  \"GuestAccess\": \"ReadOnly\",\n  \"Encryption\": \"Preferred\",\n  \"WriteThroughAlways\": true,\n  \"CreatedUtc\": \"2026-12-23T10:21:00.0000000Z\",\n  \"LastUpdateUtc\": \"2026-12-23T10:24:00.0000000Z\",\n  \"Warnings\": [\n    \"SMB is off on this controller (Smb.Enabled is false). The share is saved; clients can connect after Smb.Enabled is set to true and the controller restarts.\"\n  ]\n}"
                 }
               ],
               "id": "c64a8fbd-9fde-5b7f-9acd-8b2cb6278bd8"

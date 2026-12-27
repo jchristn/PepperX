@@ -3,6 +3,8 @@ namespace Test.Shared.Suites
     using System;
     using System.Collections.Generic;
     using System.IO;
+    using System.Linq;
+    using System.Text.Json;
     using System.Threading.Tasks;
     using PepperX.Core.Helpers;
     using PepperX.Core.Settings;
@@ -221,6 +223,26 @@ namespace Test.Shared.Suites
                         finally
                         {
                             if (File.Exists(path)) File.Delete(path);
+                        }
+                        return Task.CompletedTask;
+                    }),
+
+                    new TestCaseDescriptor("Settings", "LoadBalancerMethods", "The shipped Switchboard configurations pass every method of the REST API on", _ =>
+                    {
+                        foreach (KeyValuePair<string, string> pair in new Dictionary<string, string>
+                        {
+                            { Path.Combine("docker", "switchboard", "sb.json"), "pepperx-rest" },
+                            { Path.Combine("docker", "warden", "edge", "sb.json"), "warden-rest" }
+                        })
+                        {
+                            string file = DockerSmoke.FindRepositoryFile(pair.Key) ?? throw new InvalidOperationException(pair.Key + " was not found above the test runner");
+                            using (JsonDocument json = JsonDocument.Parse(File.ReadAllText(file)))
+                            {
+                                JsonElement endpoint = json.RootElement.GetProperty("Endpoints").EnumerateArray().First(e => e.GetProperty("Identifier").GetString() == pair.Value);
+                                JsonElement urls = endpoint.GetProperty("Unauthenticated").GetProperty("ParameterizedUrls");
+                                foreach (string method in new string[] { "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS" })
+                                    Check.True(urls.TryGetProperty(method, out JsonElement _), pair.Key + " passes " + method + " on to " + pair.Value);
+                            }
                         }
                         return Task.CompletedTask;
                     })

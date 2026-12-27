@@ -103,6 +103,9 @@ namespace PepperX.Sdk.Models
         /// <summary>The NFS listeners (the <c>Nfs</c> block), without the file handle secret.</summary>
         public NfsSettings Nfs { get; set; } = new NfsSettings();
 
+        /// <summary>How file content, folders, and locks are kept (the <c>Files</c> block).</summary>
+        public FilesSettings Files { get; set; } = new FilesSettings();
+
         /// <summary>After an update, the settings (by settings-file path, for example <c>Storage.Memory.EvictionPolicy</c>) that took effect at once. Empty on a read.</summary>
         public List<string> AppliedLive
         {

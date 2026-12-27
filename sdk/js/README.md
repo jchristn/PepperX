@@ -950,6 +950,17 @@ TLS file.
 `nfsSnapshotDirectory`, `nfsProxyProtocolEnabled`, `nfsTrustedProxies`, `nfsProxyProtocolHeaderTimeoutMs`,
 `nfsMaxConnections`, `nfsMaxIoBytes`.
 
+`ServerSettings.files` is the `Files` block ([docs/STORAGE.md](../../docs/STORAGE.md#files-settings)), changed with the fields below.
+`filesRenameWorkers` and `filesDeferredDeleteWorkers` apply at the next start, the others at once. The two modes are numbers, not octal strings:
+0644 is `0o644`.
+
+`filesPieceBytes`, `filesInlineMaxBytes`, `filesManifestCheckpointEvery`, `filesDefaultFileMode`,
+`filesDefaultDirectoryMode`, `filesDefaultUid`, `filesDefaultGid`, `filesFeatureCheckIntervalSeconds`,
+`filesEntryCacheEntries`, `filesWriteBackMaxBytes`, `filesWriteBackMaxAgeMs`, `filesCompactionMaxBytesPerSecond`,
+`filesLockLeaseSeconds`, `filesRenameBatchKeys`, `filesRenameWorkers`, `filesDeferredDeleteIntervalSeconds`,
+`filesDeferredDeleteBatchSize`, `filesDeferredDeleteWorkers`, `filesMaxSymlinkDepth`, `filesMaxLinkCount`,
+`filesEnforceModeBits`.
+
 ## File sharing
 
 SMB shares and SMB accounts of the controller (`/v1.0/admin/smb/shares` and `/v1.0/admin/smb/accounts`, see

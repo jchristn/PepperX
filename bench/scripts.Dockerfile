@@ -5,10 +5,12 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /build
 COPY src/Directory.Build.props ./src/
 COPY src/PepperX.Core/PepperX.Core.csproj ./src/PepperX.Core/
+COPY src/PepperX.StorageNode.Core/PepperX.StorageNode.Core.csproj ./src/PepperX.StorageNode.Core/
 COPY src/PepperX.Server/PepperX.Server.csproj ./src/PepperX.Server/
 COPY src/Test.Performance/Test.Performance.csproj ./src/Test.Performance/
 RUN dotnet restore src/Test.Performance/Test.Performance.csproj
 COPY src/PepperX.Core/ ./src/PepperX.Core/
+COPY src/PepperX.StorageNode.Core/ ./src/PepperX.StorageNode.Core/
 COPY src/PepperX.Server/ ./src/PepperX.Server/
 COPY src/Test.Shared/S3RawSigner.cs ./src/Test.Shared/
 COPY src/Test.Performance/ ./src/Test.Performance/

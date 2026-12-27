@@ -64,6 +64,7 @@ namespace PepperX.Core.Services
         private readonly MemoryStore? _MemoryStore;
         private readonly ServerModeEnum _RunningMode;
         private readonly bool _RunningWithSeeds;
+        private readonly HashSet<string> _RunningProtocols;
         private readonly object _Sync = new object();
         private readonly Dictionary<string, string> _AtStart = new Dictionary<string, string>(StringComparer.Ordinal);
         private ClusterSettingsRecord _Cluster = new ClusterSettingsRecord();
@@ -96,6 +97,7 @@ namespace PepperX.Core.Services
             _MemoryStore = memoryStore;
             _RunningMode = memoryStore != null ? ServerModeEnum.Memory : settings.GetMode();
             _RunningWithSeeds = settings.Storage.Distributed.Seeds.Count > 0;
+            _RunningProtocols = ServerSettingsResponse.FromSettings(settings, nodeId).Protocols.Where(p => p.Enabled).Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
         }
 
         #endregion
@@ -109,6 +111,7 @@ namespace PepperX.Core.Services
         public ServerSettingsResponse Read()
         {
             ServerSettingsResponse response = ServerSettingsResponse.FromSettings(_Settings, _NodeId);
+            foreach (ProtocolEndpoint protocol in response.Protocols) protocol.Running = _RunningProtocols.Contains(protocol.Name);
             lock (_Sync) response.SetForCluster = _Cluster.Settings.Keys.Order(StringComparer.Ordinal).ToList();
             return response;
         }
@@ -388,8 +391,8 @@ namespace PepperX.Core.Services
             if (u.FilesPieceBytes.HasValue) Range("FilesPieceBytes", u.FilesPieceBytes.Value, Settings.FilesSettings.MinPieceBytes, Settings.FilesSettings.MaxPieceBytes);
             if (u.FilesInlineMaxBytes.HasValue) Range("FilesInlineMaxBytes", u.FilesInlineMaxBytes.Value, 0, Settings.FilesSettings.MaxInlineBytes);
             if (u.FilesManifestCheckpointEvery.HasValue) Range("FilesManifestCheckpointEvery", u.FilesManifestCheckpointEvery.Value, 1, 4096);
-            if (u.FilesDefaultFileMode.HasValue) Range("FilesDefaultFileMode", u.FilesDefaultFileMode.Value, 0, Settings.FilesSettings.ModeMask);
-            if (u.FilesDefaultDirectoryMode.HasValue) Range("FilesDefaultDirectoryMode", u.FilesDefaultDirectoryMode.Value, 0, Settings.FilesSettings.ModeMask);
+            if (u.FilesDefaultFileMode.HasValue) FileMode("FilesDefaultFileMode", u.FilesDefaultFileMode.Value);
+            if (u.FilesDefaultDirectoryMode.HasValue) FileMode("FilesDefaultDirectoryMode", u.FilesDefaultDirectoryMode.Value);
             if (u.FilesDefaultUid.HasValue) Range("FilesDefaultUid", u.FilesDefaultUid.Value, 0, Settings.FilesSettings.MaxPosixId);
             if (u.FilesDefaultGid.HasValue) Range("FilesDefaultGid", u.FilesDefaultGid.Value, 0, Settings.FilesSettings.MaxPosixId);
             if (u.FilesFeatureCheckIntervalSeconds.HasValue) Range("FilesFeatureCheckIntervalSeconds", u.FilesFeatureCheckIntervalSeconds.Value, 1, 3600);
@@ -449,6 +452,13 @@ namespace PepperX.Core.Services
                 if (u.SmbMaxDialect != null) smb.MaxDialect = u.SmbMaxDialect.Trim();
                 if (u.SmbServerName != null) smb.ServerName = u.SmbServerName.Trim().Length == 0 ? null : u.SmbServerName.Trim();
                 if (!smb.Validate(out string? smbError)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, smbError ?? "The SMB settings are not valid.");
+            }
+            if (NfsChanged(u) || u.SmbEnabled.HasValue || u.SmbPort.HasValue)
+            {
+                // A port in use would be saved, and the controller would not start again.
+                PepperXSettings changed = Copy(_Settings);
+                u.ApplyTo(changed);
+                if (!changed.ValidateFilePorts(out string? portError)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, portError ?? "Two listeners share a port.");
             }
             if (u.RespMaxSubscriptionsPerConnection.HasValue) Range("RespMaxSubscriptionsPerConnection", u.RespMaxSubscriptionsPerConnection.Value, 1, 1000000);
             if (u.RespPubSubOutputBufferBytes.HasValue) Range("RespPubSubOutputBufferBytes", u.RespPubSubOutputBufferBytes.Value, _MiB, _GiB);
@@ -559,6 +569,12 @@ namespace PepperX.Core.Services
         {
             if (value < min || value > max)
                 Fail(field, value + " is out of range; use " + prefix + min + " to " + max);
+        }
+
+        private static void FileMode(string field, int value)
+        {
+            if (value < 0 || value > Settings.FilesSettings.ModeMask)
+                Fail(field, value + " is out of range; use 0 to " + Settings.FilesSettings.ModeMask + ", as a decimal number: octal 0644 is 420");
         }
 
         private static void Fail(string field, string message)

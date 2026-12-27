@@ -453,19 +453,19 @@ namespace PepperX.Core.Settings
             if (!_Files.Validate(out error)) return false;
             if (!_Jobs.Validate(out error)) return false;
             if (!_Nfs.Validate(out error)) return false;
-            if (!ValidateNfsPorts(out error)) return false;
             if (!_Smb.Validate(out error)) return false;
+            if (!ValidateFilePorts(out error)) return false;
             if (!_Analytics.Validate(out error)) return false;
             error = null;
             return true;
         }
 
-        #endregion
-
-        #region Private-Methods
-
-        // An NFS port another enabled listener already uses is a startup refusal (design/files/DX.md "Startup refusals").
-        private bool ValidateNfsPorts(out string? error)
+        /// <summary>
+        /// Check that no NFS or SMB port is one of another enabled listener's. A controller refuses to start with such ports.
+        /// </summary>
+        /// <param name="error">One-line reason naming both settings, when the result is false.</param>
+        /// <returns>True when the ports are free of each other.</returns>
+        public bool ValidateFilePorts(out string? error)
         {
             error = null;
             List<KeyValuePair<string, int>> others = new List<KeyValuePair<string, int>>();
@@ -478,14 +478,17 @@ namespace PepperX.Core.Settings
                 others.Add(new KeyValuePair<string, int>("Mcp.HttpPort", _Mcp.HttpPort));
                 others.Add(new KeyValuePair<string, int>("Mcp.TcpPort", _Mcp.TcpPort));
             }
-            foreach (KeyValuePair<string, int> nfs in _Nfs.ListenerPorts())
+            List<KeyValuePair<string, int>> files = _Nfs.ListenerPorts();
+            if (_Smb.Enabled) files.Add(new KeyValuePair<string, int>("Smb.Port", _Smb.Port));
+            foreach (KeyValuePair<string, int> file in files)
             {
                 foreach (KeyValuePair<string, int> other in others)
                 {
-                    if (nfs.Value != other.Value) continue;
-                    error = nfs.Key + " " + nfs.Value + " is already used by " + other.Key + ". Choose another port for one of them.";
+                    if (file.Value != other.Value) continue;
+                    error = file.Key + " " + file.Value + " is already used by " + other.Key + ". Choose another port for one of them.";
                     return false;
                 }
+                others.Add(file);
             }
             return true;
         }

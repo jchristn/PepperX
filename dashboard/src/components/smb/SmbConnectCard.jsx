@@ -15,7 +15,7 @@ import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import Collapsible from '@components/Collapsible.jsx';
 import { ClientTabs, Command, ConnectFrame, Troubleshooting } from '@components/ConnectParts.jsx';
-import { SMB_SETTINGS_PATH, accountsPath, sharesPath, smbListener } from '@utils/smb.js';
+import { DEFAULT_SMB_PORT, SMB_SETTINGS_PATH, accountsPath, sharesPath, smbListener, smbRestartPending } from '@utils/smb.js';
 import { SMB_CLIENTS, SMB_TROUBLESHOOTING, WINDOWS_GUEST_POLICY, isLoopbackHost, smbCommands } from '@utils/smbSnippets.js';
 
 const GUEST = '\u0000guest';
@@ -102,7 +102,7 @@ export default function SmbConnectCard({ settings, settingsFailed = false, conta
             <>
               <Command label={t('clients.windowsCommand')} value={commands.windows.command} copyTitle={copyTitle} />
               <p className="field-hint">{t('clients.windowsPrompts', { name: account })}</p>
-              {listener.port !== 445 ? <p className="field-hint">{t('clients.windowsPortNote')}</p> : null}
+              {listener.port !== DEFAULT_SMB_PORT ? <p className="field-hint">{t('clients.windowsPortNote')}</p> : null}
             </>
           ) : (
             <div className="banner banner-warning" role="note">
@@ -111,7 +111,7 @@ export default function SmbConnectCard({ settings, settingsFailed = false, conta
               </span>
             </div>
           )}
-          <Command label={t('clients.explorerPath')} value={commands.windows.explorer} copyTitle={t('clients.copyPath')} />
+          {commands.windows.explorer ? <Command label={t('clients.explorerPath')} value={commands.windows.explorer} copyTitle={t('clients.copyPath')} /> : null}
           {isGuest ? (
             <Collapsible title={t('clients.windowsGuestPolicy')} defaultOpen={false}>
               <p className="field-hint">{t('clients.windowsGuestPolicyWarning')}</p>
@@ -222,6 +222,13 @@ export default function SmbConnectCard({ settings, settingsFailed = false, conta
           <div className="banner banner-warning" role="status">
             <span>
               {t('clients.smbOff')} <Link to={SMB_SETTINGS_PATH}>{t('shares.openSettings')}</Link>
+            </span>
+          </div>
+        ) : null}
+        {smbRestartPending(settings) ? (
+          <div className="banner banner-warning" role="status">
+            <span>
+              {t('shares.smbRestartPending')} <Link to={SMB_SETTINGS_PATH}>{t('shares.openSettings')}</Link>
             </span>
           </div>
         ) : null}

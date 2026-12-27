@@ -339,6 +339,7 @@ namespace PepperX.Sdk.Test.Automated
                 ServerSettings read = await client.ReadSettingsAsync().ConfigureAwait(false);
                 ProtocolSettings? smb = read.Protocols.Find(p => p.Name == "SMB");
                 SdkSuites.AssertEqual(10445, smb!.PublicPort, "public port");
+                SdkSuites.Assert(smb.Running == false, "not running until a restart");
                 SdkSuites.Assert(smb != null, "SMB protocol entry");
                 SdkSuites.AssertEqual("smb", smb!.Scheme, "scheme");
                 SdkSuites.AssertEqual(445, smb.Port, "port");

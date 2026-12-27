@@ -124,7 +124,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
                 {
                     // The key cannot be a path here (F15), or a case-insensitive container holds the name in another case (F14).
-                    throw PostgresqlNamespaceErrors.Translate(ex, null)!;
+                    throw PostgresqlNamespaceErrors.Translate(ex)!;
                 }
                 catch (PostgresException ex) when (ex.SqlState == _UniqueViolation)
                 {
@@ -496,7 +496,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
                 {
                     // The key cannot be a path here (F15), or a case-insensitive container holds the name in another case (F14).
-                    throw PostgresqlNamespaceErrors.Translate(ex, null)!;
+                    throw PostgresqlNamespaceErrors.Translate(ex)!;
                 }
                 catch (PostgresException ex) when (ex.SqlState == _UniqueViolation || ex.SqlState == _DeadlockDetected || ex.SqlState == _SerializationFailure)
                 {
@@ -572,7 +572,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
                 {
                     // The key cannot be a path here (F15), or a case-insensitive container holds the name in another case (F14).
-                    throw PostgresqlNamespaceErrors.Translate(ex, null)!;
+                    throw PostgresqlNamespaceErrors.Translate(ex)!;
                 }
                 catch (PostgresException ex) when (ex.SqlState == _UniqueViolation)
                 {
@@ -859,7 +859,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
                 {
                     // The key cannot be a path here (F15), or a case-insensitive container holds the name in another case (F14).
-                    throw PostgresqlNamespaceErrors.Translate(ex, null)!;
+                    throw PostgresqlNamespaceErrors.Translate(ex)!;
                 }
                 catch (PostgresException ex) when (ex.SqlState == _UniqueViolation || ex.SqlState == _DeadlockDetected || ex.SqlState == _SerializationFailure)
                 {

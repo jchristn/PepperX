@@ -20,6 +20,12 @@ namespace PepperX.Core.Responses
         public bool Enabled { get; set; } = false;
 
         /// <summary>
+        /// Whether the controller started with the listener. It differs from <see cref="Enabled"/> after the setting was
+        /// changed, until the controller restarts.
+        /// </summary>
+        public bool Running { get; set; } = false;
+
+        /// <summary>
         /// Hostname the listener is bound to.
         /// </summary>
         public string Hostname { get; set; } = String.Empty;
@@ -63,6 +69,7 @@ namespace PepperX.Core.Responses
         {
             Name = name ?? String.Empty;
             Enabled = enabled;
+            Running = enabled;
             Hostname = hostname ?? String.Empty;
             Port = port;
             PublicPort = publicPort > 0 ? publicPort : port;

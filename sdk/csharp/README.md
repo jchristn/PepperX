@@ -1040,6 +1040,17 @@ only) says when NFS is off on the controller, when `0.0.0.0/0` or `::/0` lets an
 `NfsSnapshotDirectory`, `NfsProxyProtocolEnabled`, `NfsTrustedProxies`, `NfsProxyProtocolHeaderTimeoutMs`,
 `NfsMaxConnections`, `NfsMaxIoBytes`.
 
+`ServerSettings.Files` is the `Files` block ([docs/STORAGE.md](../../docs/STORAGE.md#files-settings)), changed with the fields below.
+`FilesRenameWorkers` and `FilesDeferredDeleteWorkers` apply at the next start, the others at once. The two modes are numbers, not octal strings:
+0644 is 420.
+
+`FilesPieceBytes`, `FilesInlineMaxBytes`, `FilesManifestCheckpointEvery`, `FilesDefaultFileMode`,
+`FilesDefaultDirectoryMode`, `FilesDefaultUid`, `FilesDefaultGid`, `FilesFeatureCheckIntervalSeconds`,
+`FilesEntryCacheEntries`, `FilesWriteBackMaxBytes`, `FilesWriteBackMaxAgeMs`, `FilesCompactionMaxBytesPerSecond`,
+`FilesLockLeaseSeconds`, `FilesRenameBatchKeys`, `FilesRenameWorkers`, `FilesDeferredDeleteIntervalSeconds`,
+`FilesDeferredDeleteBatchSize`, `FilesDeferredDeleteWorkers`, `FilesMaxSymlinkDepth`, `FilesMaxLinkCount`,
+`FilesEnforceModeBits`.
+
 ## File sharing
 
 SMB shares and SMB accounts of the controller (`/v1.0/admin/smb/shares` and `/v1.0/admin/smb/accounts`, see

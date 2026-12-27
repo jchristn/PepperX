@@ -32,6 +32,8 @@ namespace PepperX.Warden.Server
                 settings = WardenSettingsManager.Load();
                 keyWarnings = WardenSettingsManager.ValidateKeys(settings);
                 ListenerCertificates.Validate(settings);
+                SettingsFieldError? files = WardenSettingsManager.FileListenerProblem(settings);
+                if (files != null) throw new WardenConfigurationException(files.Message);
             }
             catch (WardenConfigurationException ex)
             {

@@ -278,6 +278,60 @@ namespace PepperX.Sdk.Models
         /// <summary><c>Files.MaxSymlinkDepth</c>: links one path may pass through, 1 to 255. Live.</summary>
         public int? FilesMaxSymlinkDepth { get; set; } = null;
 
+        /// <summary><c>Files.PieceBytes</c>, 1048576 to 67108864. Live, for new containers.</summary>
+        public int? FilesPieceBytes { get; set; } = null;
+
+        /// <summary><c>Files.InlineMaxBytes</c>, 0 (never) to 65536. Live, for content written afterwards.</summary>
+        public int? FilesInlineMaxBytes { get; set; } = null;
+
+        /// <summary><c>Files.ManifestCheckpointEvery</c>, 1 to 4096. Live.</summary>
+        public int? FilesManifestCheckpointEvery { get; set; } = null;
+
+        /// <summary><c>Files.DefaultFileMode</c>, a decimal number, 0 to 4095 (octal 07777); octal 0644 is 420. Live, for files written afterwards.</summary>
+        public int? FilesDefaultFileMode { get; set; } = null;
+
+        /// <summary><c>Files.DefaultDirectoryMode</c>, a decimal number, 0 to 4095 (octal 07777); octal 0755 is 493. Live, for folders created afterwards.</summary>
+        public int? FilesDefaultDirectoryMode { get; set; } = null;
+
+        /// <summary><c>Files.DefaultUid</c>, 0 to 4294967294. Live, for objects written afterwards.</summary>
+        public long? FilesDefaultUid { get; set; } = null;
+
+        /// <summary><c>Files.DefaultGid</c>, 0 to 4294967294. Live, for objects written afterwards.</summary>
+        public long? FilesDefaultGid { get; set; } = null;
+
+        /// <summary><c>Files.FeatureCheckIntervalSeconds</c>, 1 to 3600. Live.</summary>
+        public int? FilesFeatureCheckIntervalSeconds { get; set; } = null;
+
+        /// <summary><c>Files.EntryCacheEntries</c>, 0 (off) to 10000000. Live.</summary>
+        public int? FilesEntryCacheEntries { get; set; } = null;
+
+        /// <summary><c>Files.WriteBackMaxBytes</c>, 16777216 to 17179869184. Live.</summary>
+        public long? FilesWriteBackMaxBytes { get; set; } = null;
+
+        /// <summary><c>Files.WriteBackMaxAgeMs</c>, 100 to 60000. Live.</summary>
+        public int? FilesWriteBackMaxAgeMs { get; set; } = null;
+
+        /// <summary><c>Files.CompactionMaxBytesPerSecond</c>, 0 (off) to 4294967296. Live.</summary>
+        public long? FilesCompactionMaxBytesPerSecond { get; set; } = null;
+
+        /// <summary><c>Files.LockLeaseSeconds</c>, 15 to 600. Live.</summary>
+        public int? FilesLockLeaseSeconds { get; set; } = null;
+
+        /// <summary><c>Files.RenameBatchKeys</c>, 10 to 100000. Live.</summary>
+        public int? FilesRenameBatchKeys { get; set; } = null;
+
+        /// <summary><c>Files.RenameWorkers</c>, 0 to 16. At the next start.</summary>
+        public int? FilesRenameWorkers { get; set; } = null;
+
+        /// <summary><c>Files.DeferredDeleteIntervalSeconds</c>, 1 to 3600. Live.</summary>
+        public int? FilesDeferredDeleteIntervalSeconds { get; set; } = null;
+
+        /// <summary><c>Files.DeferredDeleteBatchSize</c>, 1 to 10000. Live.</summary>
+        public int? FilesDeferredDeleteBatchSize { get; set; } = null;
+
+        /// <summary><c>Files.DeferredDeleteWorkers</c>, 0 to 16. At the next start.</summary>
+        public int? FilesDeferredDeleteWorkers { get; set; } = null;
+
         /// <summary><c>Nfs.Enabled</c>: run the NFS listeners. At the next start.</summary>
         public bool? NfsEnabled { get; set; } = null;
 

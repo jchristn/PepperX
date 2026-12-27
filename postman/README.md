@@ -1,6 +1,6 @@
 # Postman collection
 
-686 requests covering the PepperX REST API (544, in the **REST** folder) and its S3 surface (142, in
+687 requests covering the PepperX REST API (545, in the **REST** folder) and its S3 surface (142, in
 **S3**), grouped by concern.
 Every request has `pm.test` assertions, so the whole collection runs clean in
 [Newman](https://github.com/postmanlabs/newman), and every request carries a description of the
@@ -345,6 +345,9 @@ that one, and an `x-tenant-guid` naming the other tenant (`400`); and the audit 
 `requestType=ObjectWrite`, `statusCode=403` find the `Viewer`'s denial; `501` finds the refused requests; an unknown
 protocol or a non-numeric status code is `400`) and request history by protocol. **Cleanup** deletes the folder's
 buckets, credential, and user and restores the settings.
+
+Run it against one Warden. Settings apply to the Warden that answers, so behind a load balancer with two (`compose.warden.yaml`) the requests
+after a change of settings can reach the other one, and six assertions on POST uploads and virtual-hosted addressing fail.
 
 The POST upload through Warden needs the controller behind it to list Warden in `S3.TrustedProxies`
 (`PEPPERX_S3_TRUSTED_PROXIES`), since the controller honors Warden's `x-pepperx-post-policy-verified` only from a trusted

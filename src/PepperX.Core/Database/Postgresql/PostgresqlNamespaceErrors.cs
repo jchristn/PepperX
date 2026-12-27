@@ -20,14 +20,13 @@ namespace PepperX.Core.Database.Postgresql
         /// The exception for an error raised by the entry triggers, or null for any other error.
         /// </summary>
         /// <param name="error">The error, or an exception that wraps it.</param>
-        /// <param name="container">Container name for the message, or null to say the container.</param>
         /// <returns>The exception, or null.</returns>
-        internal static PepperXException? Translate(Exception? error, string? container)
+        internal static PepperXException? Translate(Exception? error)
         {
             PostgresException? pg = Find(error);
             if (pg == null) return null;
             string key = KeyOf(pg);
-            if (pg.SqlState == PostgresqlNamespaceSchema.NameCaseConflictState) return new NameCaseConflictException(container ?? "this container", key, pg);
+            if (pg.SqlState == PostgresqlNamespaceSchema.NameCaseConflictState) return new NameCaseConflictException(key, pg);
             PepperXException? operation = OperationError(pg.SqlState, key, pg);
             if (operation != null) return operation;
             string code = pg.MessageText ?? String.Empty;
@@ -80,11 +79,11 @@ namespace PepperX.Core.Database.Postgresql
                 case "PX016":
                     return new PepperXException(ApiErrorEnum.NotADirectory, 409, "'" + shown + "' is a file, so nothing can be inside it.", inner);
                 case "PX017":
-                    return new PepperXException(ApiErrorEnum.IsADirectory, 409, "'" + shown + "' is a folder. Read and write files; list a folder's entries.", inner);
+                    return new PepperXException(ApiErrorEnum.IsADirectory, 409, "'" + shown + "' is a folder, not a file. List what is in it, or name a file.", inner);
                 case "PX018":
-                    return new PepperXException(ApiErrorEnum.AlreadyExists, 409, "'" + shown + "' already exists. Choose another name, or pass Replace: true to rename over it.", inner);
+                    return new PepperXException(ApiErrorEnum.AlreadyExists, 409, "'" + shown + "' already exists. Choose another name.", inner);
                 case "PX019":
-                    return new PepperXException(ApiErrorEnum.NotEmpty, 409, "Folder '" + shown + "' is not empty. Remove its entries first.", inner);
+                    return new PepperXException(ApiErrorEnum.NotEmpty, 409, "Folder '" + shown + "' is not empty. Remove what is in it first, or delete the folder with everything in it (POST .../fs/delete).", inner);
                 case "PX020":
                     return new PepperXException(ApiErrorEnum.NotFound, 404, "'" + shown + "' was not found.", inner);
                 case "PX021":

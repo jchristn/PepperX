@@ -26,7 +26,7 @@
   --color-accent: #b8253c;
   --color-accent-hover: #9c1d32;
   --color-accent-soft: #fdeef1;
-  --color-success: #1a7f47;
+  --color-success: #187742;
   --color-success-soft: #e6f4ec;
   --color-warning: #945c00;
   --color-warning-soft: #fdf2e0;
@@ -169,7 +169,8 @@ a:hover {
 }
 
 /* A link inside running text is told from it by more than its colour. */
-p a:not(.button):not([class*='button']) {
+p a:not(.button):not([class*='button']),
+li:not([class]) > a:not(.button):not([class*='button']) {
   text-decoration: underline;
 }
 

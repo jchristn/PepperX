@@ -869,16 +869,16 @@ Appended at the end of `ApiErrorEnum`, after `ClusterUpgradeRequired`, in this o
 | `Error` | HTTP | Message |
 |---|---|---|
 | `InvalidKey` | 400 | `Key '{key}' cannot be a file path: {reason}.` with `{reason}` one of: `it has an empty part between two slashes; write 'a/b' or name the part`; `it starts with '/'; keys are relative, write 'a/b'`; `a part is '.' or '..'`; `it contains a NUL byte`; `part '{part}' is {n} bytes, over the 255-byte limit`; `'{path}' is a folder, so it cannot also be a file` (or the reverse); `a key ending in '/' is a folder and cannot hold content`. `Context`: `{ Key, Reason, Part }` |
-| `AlreadyExists` | 409 | `'{name}' already exists in '{folder}' (object {id}). Choose another name, or pass Replace: true to rename over it.` |
+| `AlreadyExists` | 409 | `'{name}' already exists in '{folder}' (object {id}). {advice}`, where the advice names what the request can do: `Choose another name, or pass Exclusive: false to use the one that is there.`, `Choose another name, or pass Replace: true to rename over it.`, or `Choose another name, or remove that one first.` |
 | `NotADirectory` | 409 | `'{path}' is a file, so nothing can be inside it.` |
-| `IsADirectory` | 409 | `'{path}' is a folder. Read and write files; list a folder with GET .../fs/objects/{id}/entries.` |
-| `NotAFile` | 409 | `'{path}' is a {valueType} value, read-only as a file. Change it over RESP or the value routes.` (or `is a link; resolve it with followSymlinks=true first`) |
-| `NotEmpty` (existing) | 409 | `Folder '{path}' is not empty ({n} entries). Remove its entries first.` |
+| `IsADirectory` | 409 | `'{path}' is a folder, not a file. List what is in it, or name a file.` |
+| `NotAFile` | 409 | `'{path}' is a structured value, which cannot be read or written as a file. Use RESP or the value routes.` (or `is a link; resolve it with followSymlinks=true first`) |
+| `NotEmpty` (existing) | 409 | `Folder '{path}' is not empty ({n} entries). Remove what is in it first, or delete the folder with everything in it (POST .../fs/delete).` |
 | `RenameCycle` | 409 | `Cannot move '{source}' into '{target}', which is inside it.` |
-| `NameCaseConflict` | 409 | `'{name}' differs only in case from '{existing}' in '{folder}'. Container '{container}' treats them as the same name.` |
+| `NameCaseConflict` | 409 | `'{name}' differs only in case from a name that exists in its folder. The container treats them as the same name. Use the spelling that is there, or another name.` |
 | `LockConflict` | 409 | `Bytes {offset} to {end} of '{path}' are locked by {protocol} client {client}. Retry after the lock is released.` `Context.Holder` |
 | `ShareModeConflict` | 409 | `'{path}' is open by {protocol} client {client}, which does not allow {access}. Retry after it is closed.` |
-| `TooManyLinks` | 409 | `'{path}' already has {max} names (Files.MaxLinkCount).` |
+| `TooManyLinks` | 409 | `'{path}' already has {max} names, the most a file can have (Files.MaxLinkCount). Remove one first.` |
 | `StaleObject` | 404 | `Object {id} no longer exists in container '{container}'. Resolve the path again.` |
 | `WriteBufferFull` | 503, `Retry-After: 1` | `The write-back buffer of this controller is full (Files.WriteBackMaxBytes). Retry; writes are draining to storage.` |
 

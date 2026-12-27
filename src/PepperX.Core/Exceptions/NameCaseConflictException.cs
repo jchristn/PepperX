@@ -15,11 +15,10 @@ namespace PepperX.Core.Exceptions
         /// <summary>
         /// Instantiate the exception.
         /// </summary>
-        /// <param name="container">Container name.</param>
         /// <param name="key">The key whose name conflicts.</param>
         /// <param name="inner">Optional inner exception.</param>
-        public NameCaseConflictException(string container, string key, Exception? inner = null)
-            : base(ApiErrorEnum.NameCaseConflict, 409, "'" + RedisKeyCodec.Display(key) + "' differs only in case from a name that exists in its folder. Container '" + container + "' treats them as the same name.", inner)
+        public NameCaseConflictException(string key, Exception? inner = null)
+            : base(ApiErrorEnum.NameCaseConflict, 409, "'" + RedisKeyCodec.Display(key) + "' differs only in case from a name that exists in its folder. The container treats them as the same name. Use the spelling that is there, or another name.", inner)
         {
         }
 

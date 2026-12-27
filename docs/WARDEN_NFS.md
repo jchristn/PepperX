@@ -69,8 +69,8 @@ filehandle copied to another connection carries no rights.
 The export is the tenant's container name. Mounting `/` over NFSv4 lists the containers the caller may read.
 
 The dashboard's **Data > Connect** page fills these commands in for a container. First make a certificate on the client, and
-register what it prints on a credential (**Access > Credentials**, then Client certificates on its row). The credential needs
-a role that reads the container:
+register what it prints on a credential (**Access > Credentials**, then Client certificates on its row). The credential
+and the user who owns it each need a role that reads the container:
 
 ```bash
 sudo mkdir -p /etc/pki/nfs && sudo openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 365 -subj "/CN=$(hostname)" -addext "extendedKeyUsage=clientAuth" -keyout /etc/pki/nfs/client.key -out /etc/pki/nfs/client.pem && sudo chmod 600 /etc/pki/nfs/client.key && sudo cat /etc/pki/nfs/client.pem
@@ -105,10 +105,11 @@ tenant only once it knows the client. Mounts with certificates work without `sec
 2. As the tenant administrator, register the realm, upload the keytab, map principals to users or choose a mapping rule, and set
    `nfs.kerberos` to `allowed` or `required` and `nfs.kerberosMinimumFlavor` to `krb5`, `krb5i`, or `krb5p`: on **Access > File protocols**, or with
    [the management API](WARDEN_REST_API.md#kerberos-realms).
-3. On the client, run `rpc.gssd`, get a ticket, and mount:
+3. On the client, let root use a ticket of its own (`rpc.gssd -n`), get it that ticket, and mount:
 
    ```bash
-   kinit alice@EXAMPLE.COM
+   sudo systemctl stop rpc-gssd; sudo systemctl start rpc_pipefs.target && sudo rpc.gssd -n
+   sudo kinit alice@EXAMPLE.COM
    sudo mount -t nfs -o vers=4.2,sec=krb5p warden.example.com:/shop /mnt/shop
    ```
 
@@ -120,8 +121,8 @@ of another realm (cross-realm trust) is accepted only if the same tenant registe
 the user. A change reaches mounted clients within seconds, 30 at most.
 
 - **`mount` runs as root**, so root on the client needs an identity: a keytab in `/etc/krb5.keytab` whose principal
-  (`host/client.example.com`) is mapped to a user that may read the container, or `rpc.gssd -n` and a ticket of root's own. Everyone
-  else on the client uses their own ticket.
+  (`host/client.example.com`) is mapped to a user that may read the container, or `rpc.gssd -n` and a ticket of root's own, as above.
+  Without a keytab the service `rpc-gssd` does not start. Everyone else on the client uses their own ticket.
 - **NFSv3 cannot be mounted with Kerberos from Linux.** The kernel asks for the mount without the ticket, whatever `sec=` says, and Warden
   needs to know who asks. Use NFSv4, or certificates.
 - **A new keytab does not end sessions** that began with the old one. They go on until the ticket ends. Remove the keytab, the realm, or
@@ -283,7 +284,8 @@ Warden logs a warning, keeps trying, and a change shows after at most `attribute
 - **Two NFSv4 clients that give the same name** are one client to OpenNFS, whatever their certificates: the second ends the
   first one's opens and locks. With Kerberos the second is refused instead, while the first is there. It gets no access to them. Give hosts distinct names.
 - **`df`** shows a constant 1 PiB, because the size of the storage is not a tenant's to see.
-- The gaps in [NFS.md](NFS.md#known-gaps) that come from OpenNFS (special files, extended attributes) apply here too.
+- The gaps in [NFS.md](NFS.md#known-gaps) that come from OpenNFS (special files, extended attributes, share reservations over NFSv3, delegations)
+  apply here too.
 
 ## Testing
 

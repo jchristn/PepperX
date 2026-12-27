@@ -22,6 +22,8 @@ import { AlertIcon } from '@components/Icons.jsx';
 import { MemoryGauge, TypeCountGrid } from '@components/DataTypePanels.jsx';
 import { ClusterMetric, StorageBanner, loadStorageGlance, storageAttention } from '@components/storage/HomeStorage.jsx';
 import { hitRate, memoryLevel } from '@utils/valueTypes.js';
+import { NFS_SETTINGS_PATH, nfsState } from '@utils/nfsExports.js';
+import { SMB_SETTINGS_PATH, smbRestartPending } from '@utils/smb.js';
 import { dismissKeyRenames, dismissedCount, keyRenamesPath, loadKeyRenameSummary } from '@utils/keyRenames.js';
 
 export default function HomeView() {
@@ -38,6 +40,7 @@ export default function HomeView() {
   // Keys the 0.7.0 upgrade renamed (F20): a line here until dismissed, remembered per controller.
   const [renames, setRenames] = useState(null);
   const [unshared, setUnshared] = useState([]);
+  const [unstarted, setUnstarted] = useState([]);
   const [renamesDismissedAt, setRenamesDismissedAt] = useState(() => dismissedCount(endpoint));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -91,13 +94,15 @@ export default function HomeView() {
     };
   }, [client, modeKnown, mode]);
 
-  // A file protocol that is on with nothing to mount. Two small reads; a failure leaves the lines out.
+  // A file protocol that waits for a restart, or is on with nothing to mount. Small reads; a failure leaves the lines out.
   useEffect(() => {
     let isCurrent = true;
     setUnshared([]);
+    setUnstarted([]);
     if (!client) return undefined;
     const check = async () => {
       const settings = await client.serverSettings();
+      if (isCurrent) setUnstarted([...(nfsState(settings) === 'pending' ? ['nfs'] : []), ...(smbRestartPending(settings) ? ['smb'] : [])]);
       const none = async (isOn, list) => Boolean(isOn) && (await list()).totalCount === 0;
       const [nfs, smb] = await Promise.all([
         none(settings?.Nfs?.Enabled, () => client.listNfsExports({ maxResults: 1 })),
@@ -129,6 +134,8 @@ export default function HomeView() {
     }
   }
   attention.push(...storageLines);
+  if (unstarted.includes('nfs')) attention.push({ key: 'nfs-unstarted', message: t('exports.nfsRestartPending'), to: NFS_SETTINGS_PATH, linkLabel: t('exports.openSettings') });
+  if (unstarted.includes('smb')) attention.push({ key: 'smb-unstarted', message: t('shares.smbRestartPending'), to: SMB_SETTINGS_PATH, linkLabel: t('shares.openSettings') });
   if (unshared.includes('nfs')) attention.push({ key: 'nfs-unshared', message: t('home.attentionNfsUnshared'), to: '/files/exports?add=', linkLabel: t('exports.add') });
   if (unshared.includes('smb')) attention.push({ key: 'smb-unshared', message: t('home.attentionSmbUnshared'), to: '/files/shares?add=', linkLabel: t('shares.add') });
   if (renames && (renamesDismissedAt === null || renames.count > renamesDismissedAt)) {

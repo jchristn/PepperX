@@ -971,6 +971,17 @@ container or folder `NOT_FOUND` (404), a taken name or `require_tls` without an 
 `nfs_grace_period_seconds`, `nfs_snapshot_directory`, `nfs_proxy_protocol_enabled`, `nfs_trusted_proxies`,
 `nfs_proxy_protocol_header_timeout_ms`, `nfs_max_connections`, `nfs_max_io_bytes`.
 
+`ServerSettings.files` is the `Files` block ([docs/STORAGE.md](../../docs/STORAGE.md#files-settings)), changed with the fields below.
+`files_rename_workers` and `files_deferred_delete_workers` apply at the next start, the others at once. The two modes are numbers, not octal strings:
+0644 is `0o644`.
+
+`files_piece_bytes`, `files_inline_max_bytes`, `files_manifest_checkpoint_every`, `files_default_file_mode`,
+`files_default_directory_mode`, `files_default_uid`, `files_default_gid`, `files_feature_check_interval_seconds`,
+`files_entry_cache_entries`, `files_write_back_max_bytes`, `files_write_back_max_age_ms`,
+`files_compaction_max_bytes_per_second`, `files_lock_lease_seconds`, `files_rename_batch_keys`,
+`files_rename_workers`, `files_deferred_delete_interval_seconds`, `files_deferred_delete_batch_size`,
+`files_deferred_delete_workers`, `files_max_symlink_depth`, `files_max_link_count`, `files_enforce_mode_bits`.
+
 ## File sharing
 
 SMB shares and SMB accounts of the controller (`/v1.0/admin/smb/shares` and `/v1.0/admin/smb/accounts`, see

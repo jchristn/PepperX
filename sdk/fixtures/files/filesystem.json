@@ -254,13 +254,13 @@
     },
     "IsADirectory": {
       "Error": "IsADirectory",
-      "Message": "'reports/2026' is a folder. Read and write files; list a folder with GET .../fs/objects/{id}/entries.",
+      "Message": "'reports/2026' is a folder, not a file. List what is in it, or name a file.",
       "StatusCode": 409,
       "Context": { "Path": "reports/2026" }
     },
     "NotAFile": {
       "Error": "NotAFile",
-      "Message": "'cart' is a structured value, read-only as a file. Change it over RESP or the value routes.",
+      "Message": "'cart' is a structured value, which cannot be read or written as a file. Use RESP or the value routes.",
       "StatusCode": 409,
       "Context": { "Path": "cart" }
     },
@@ -271,7 +271,7 @@
     },
     "NotEmpty": {
       "Error": "NotEmpty",
-      "Message": "Folder 'reports/2026' is not empty. Remove its entries first.",
+      "Message": "Folder 'reports/2026' is not empty. Remove what is in it first, or delete the folder with everything in it (POST .../fs/delete).",
       "StatusCode": 409
     },
     "LockConflict": {

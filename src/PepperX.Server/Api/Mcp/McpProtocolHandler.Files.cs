@@ -79,12 +79,13 @@ namespace PepperX.Server.Api.Mcp
                 return Ok(result);
             });
 
-            Reg("pepperx_file_write", "Write a small file by path (at most Mcp.MaxInlineBytes), creating missing folders when createParents is true. Without offset it replaces the whole file; with offset it writes those bytes into the file at that position and keeps the rest. Give text or dataBase64, not both. The write is committed before the answer. Refuses a path that is a folder or a structured value. Returns the file's attributes.", SchemaFileWrite(), async (a, ct) =>
+            Reg("pepperx_file_write", "Write a small file by path (at most Mcp.MaxInlineBytes), creating missing folders when createParents is true. Without offset it replaces the whole file; with offset it writes those bytes into the file at that position and keeps the rest. Give text or dataBase64, not both; an empty text makes an empty file. The write is committed before the answer. Refuses a path that is a folder or a structured value. Returns the file's attributes.", SchemaFileWrite(), async (a, ct) =>
             {
                 FileSystemApiService files = RequireFiles();
                 string container = RequireArg(a.Container, "container");
                 string path = TrimPath(RequireArg(a.Path, "path"));
                 if (a.Text != null && a.DataBase64 != null) return Err("Give text or dataBase64, not both.");
+                if (a.Text == null && a.DataBase64 == null) return Err("Give text or dataBase64 with the content; text \"\" writes an empty file.");
                 byte[] data;
                 try
                 {

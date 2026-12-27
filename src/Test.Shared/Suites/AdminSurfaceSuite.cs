@@ -400,6 +400,19 @@ namespace Test.Shared.Suites
                         {
                             await ExpectErrorAsync(server, HttpMethod.Put, "/v1.0/admin/settings", "{\"" + field + "\":" + value + "}", 400, "BadRequest", field, ct);
                         }
+
+                        await ExpectErrorAsync(server, HttpMethod.Put, "/v1.0/admin/settings", "{\"FilesDefaultFileMode\":4096}", 400, "BadRequest", "octal 0644 is 420", ct);
+
+                        // A port of another listener would be saved, and the controller would not start again.
+                        int rest = (await GetJsonAsync(server, "/v1.0/admin/settings", 200, ct)).GetProperty("Protocols").EnumerateArray().First(p => p.GetProperty("Name").GetString() == "REST").GetProperty("Port").GetInt32();
+                        await ExpectErrorAsync(server, HttpMethod.Put, "/v1.0/admin/settings", "{\"NfsEnabled\":true,\"NfsPort\":" + rest + "}", 400, "BadRequest", "is already used by Rest.Port", ct);
+                        await ExpectErrorAsync(server, HttpMethod.Put, "/v1.0/admin/settings", "{\"SmbEnabled\":true,\"SmbPort\":" + rest + "}", 400, "BadRequest", "Smb.Port " + rest + " is already used by Rest.Port", ct);
+                        await ExpectErrorAsync(server, HttpMethod.Put, "/v1.0/admin/settings", "{\"NfsEnabled\":true,\"SmbEnabled\":true,\"SmbPort\":20048}", 400, "BadRequest", "Smb.Port 20048 is already used by Nfs.MountPort", ct);
+
+                        // Turned on, but not listening before a restart.
+                        await SendJsonAsync(server, HttpMethod.Put, "/v1.0/admin/settings", "{\"SmbEnabled\":true}", 200, ct);
+                        JsonElement smb = (await GetJsonAsync(server, "/v1.0/admin/settings", 200, ct)).GetProperty("Protocols").EnumerateArray().First(p => p.GetProperty("Name").GetString() == "SMB");
+                        Check.True(smb.GetProperty("Enabled").GetBoolean() && !smb.GetProperty("Running").GetBoolean(), "SMB is enabled and does not run yet");
                     }
                 }),
 

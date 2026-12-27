@@ -111,15 +111,18 @@ server images of version 0.7.0 or later, or [a local build](../docker/README.md#
 - **NFS** through Switchboard shows each client's own address, because Switchboard passes it on in a PROXY protocol header.
 - **SMB** on a controller has no PROXY protocol in this version (Warden's SMB has, see [WARDEN_SMB.md](WARDEN_SMB.md#settings)). Behind Switchboard every SMB client has Switchboard's address, so a share must
   admit the compose network, and cannot tell clients apart. Restrict who reaches port 445 with a firewall.
-- **Docker Desktop** (macOS, Windows) hides the addresses of clients that come in through a published port. In a test on macOS they all
-  appeared as `192.168.65.1`, so an export has to admit that address.
+- **Docker Desktop** (macOS, Windows) hides the addresses of clients that come in through a published port. In tests on macOS they all
+  appeared as one address: `192.168.65.1`, or the gateway of the compose network (such as `192.168.176.1`). An export has to admit that
+  address. A controller's log names it when it refuses a share (`SMB connect to share team from 192.168.65.1 refused`) or an NFSv3 mount.
+  It does not log a refused NFSv4 mount, which the client only sees as `No such file or directory`.
 
 **Other host ports.** `docker/.env` can move the host side of each port. NFSv4 and SMB clients then name the port (`-o port=`). NFSv3
 clients ask rpcbind, which answers with the ports inside the stack, so keep the standard numbers for NFSv3. Windows before
 Windows 11 24H2 uses only 445 for SMB; the macOS Finder takes `smb://host:port/share`. The dashboards' Connect pages show the host ports.
 
-**The other stacks.** `compose.memory.yaml` and `compose.single.yaml` have no lines for these ports. Add the ports and `PEPPERX_NFS_ENABLED` or
-`PEPPERX_SMB_ENABLED` to their `node` service. There is no Switchboard in them, so shares name the clients' own networks. Without Docker, set
+**The other stacks.** `compose.single.yaml` and `compose.memory.yaml` read the same settings in `docker/.env`. The ports are commented out in
+their `node` service, and `PEPPERX_SINGLE_NFS_PORT`, `PEPPERX_MEMORY_SMB_PORT`, and so on move them. All stacks use the same standard numbers, so
+only one stack on a host can have them. There is no Switchboard in these two, so shares name the clients' own networks. Without Docker, set
 `Nfs.Enabled` and `Smb.Enabled` in `pepperx.json`.
 
 ## Through Warden
@@ -185,7 +188,7 @@ Not supported: Kerberos (except through Warden, over [NFS](WARDEN_NFS.md#kerbero
 | Client | NFS | SMB |
 |---|---|---|
 | Linux | v3, v4.0, v4.1, v4.2. Prefer `vers=4.2` | `mount.cifs`, `smbclient`. Give `iocharset=utf8` |
-| macOS | v3 and v4.0 with `mount_nfs` | Finder and `mount_smbfs` |
+| macOS | v3 and v4.0 with `mount_nfs`. Over v4.0, locks can be [lost after 300 seconds](NFS.md#locks-opens-and-grace) of only reading and writing | Finder and `mount_smbfs` |
 | Windows | Not covered here | Explorer and `net use`, on port 445 only |
 
 The Linux clients are tested automatically. The checks for Windows and macOS are done by hand and are listed in

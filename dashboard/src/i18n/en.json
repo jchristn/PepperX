@@ -1887,7 +1887,7 @@
       },
       "macos": {
         "means": "Any of the above; macOS does not say which.",
-        "do": "Run smbutil view //user@{{host}} in Terminal, which prints the reason."
+        "do": "Run the mount_smbfs command above in Terminal, which prints the reason."
       }
     },
     "nfsTitle": "NFS",
@@ -1933,7 +1933,7 @@
       },
       "permission": {
         "means": "The file's permissions do not allow this user. Root may be mapped to another user by the export.",
-        "do": "Check the owner and permissions in the container's Files tab, and User IDs on the export."
+        "do": "In the container's Files tab, check the owner and permissions of the file, and of the top folder with Folder details: in a new container it belongs to user 0. Then check User IDs on the export."
       },
       "locks": {
         "means": "The lock service of NFSv3 is not reachable.",
@@ -3381,6 +3381,7 @@
     "squashAll": "Map everyone to anonymous: every client user acts as {{uid}}",
     "squashNone": "Trust client IDs: root on the client is root here",
     "squashNoneWarning": "Anyone on these networks who is root on their own machine can read and change every file in this export.",
+    "ownerHint": "The top folder of a new container belongs to user 0, and only its owner can write in it. With this choice, first change its owner or permissions: Files tab, Folder details.",
     "squashRootShort": "Root to anonymous",
     "squashAllShort": "All to anonymous",
     "squashNoneShort": "Trusted",
@@ -3557,6 +3558,7 @@
     "writeThrough": "Commit every write before answering",
     "writeThroughHint": "Off (the default): writes are held briefly in memory, as Windows Server does, and committed to storage within the write-back age in Files settings. A client's flush, a close, and a write-through write are always committed first. On: every write is committed before the client is told it succeeded. Slower, but nothing a client was told is written can be lost if the controller stops.",
     "smbOff": "SMB is off on this controller. Shares are saved, but clients cannot connect until Smb.Enabled is on.",
+    "smbRestartPending": "SMB is turned on but the controller has not restarted yet.",
     "openSettings": "Open SMB settings",
     "restartNeeded": "restart needed",
     "settingsUnknown": "Could not read whether SMB is on.",

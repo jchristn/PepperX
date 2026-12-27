@@ -164,7 +164,9 @@ flowchart TB
             graf["grafana :3000<br/>volume grafana-data"]
         end
     end
+    fclients["NFS and SMB clients"]
     clients -->|"8100 REST, 8101 S3, 8102 WebSockets,<br/>8103 MCP HTTP, 8104 MCP TCP, 6381 RESP"| node
+    fclients -->|"commented out: 2049 NFS, 20048 MOUNT,<br/>32803 NLM, 111 rpcbind, 445 SMB"| node
     browser -->|3010| dash
     browser -->|8100| node
     browser -->|3011| graf
@@ -205,7 +207,9 @@ flowchart TB
             graf["grafana :3000<br/>volume grafana-data"]
         end
     end
+    fclients["NFS and SMB clients"]
     clients -->|"8200 REST, 8201 S3, 8202 WebSockets,<br/>8203 MCP HTTP, 8204 MCP TCP, 6382 RESP"| ctl
+    fclients -->|"commented out: 2049 NFS, 20048 MOUNT,<br/>32803 NLM, 111 rpcbind, 445 SMB"| ctl
     browser -->|3020| dash
     browser -->|8200| ctl
     browser -->|3021| graf

@@ -262,7 +262,7 @@ describe('Connect, SMB', () => {
     const method = screen.getByLabelText('Sign in with');
     expect(within(method).getAllByRole('option')).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: /Troubleshooting/ }));
-    expect(screen.getByText('mount error(13)')).toBeInTheDocument();
+    expect(screen.getByText('mount error(13), Authentication error')).toBeInTheDocument();
     expect(screen.queryByText('mount error(126)')).not.toBeInTheDocument();
     fireEvent.change(method, { target: { value: 'kerberos' } });
     expect(screen.getByText('net use Z: \\\\files.acme.test\\media')).toBeInTheDocument();

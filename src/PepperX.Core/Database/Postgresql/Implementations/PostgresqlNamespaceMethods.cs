@@ -123,7 +123,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
             catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
             {
-                throw PostgresqlNamespaceErrors.Translate(ex, null)!;
+                throw PostgresqlNamespaceErrors.Translate(ex)!;
             }
         }
 
@@ -176,7 +176,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
             catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
             {
-                throw PostgresqlNamespaceErrors.Translate(ex, null)!;
+                throw PostgresqlNamespaceErrors.Translate(ex)!;
             }
         }
 
@@ -269,7 +269,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
                 catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
                 {
-                    throw PostgresqlNamespaceErrors.Translate(ex, null)!;
+                    throw PostgresqlNamespaceErrors.Translate(ex)!;
                 }
                 catch (PostgresException ex) when (ex.SqlState == _UniqueViolation || ex.SqlState == _DeadlockDetected)
                 {
