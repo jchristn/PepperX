@@ -109,11 +109,11 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP15 | Dashboards: file browser, exports and shares, connect snippets | FP6, FP9, FP10, FP20 | L | Done on branch (2026-12-25; FP15.5 open) |
 | FP16 | Conformance and interoperability testing | FP7 to FP10 | L | Done on branch (2026-12-25; FP16.4 needs people) |
 | FP17 | Benchmarks | FP7, FP8 | M | Not started |
-| FP18 | Compose, load balancing, documentation, rollout | all others | M | In progress (FP18.1 to FP18.3 done on branch 2026-12-25; FP18.4 and FP18.5 open) |
+| FP18 | Compose, load balancing, documentation, rollout | all others | M | In progress (FP18.1 to FP18.3 done on branch 2026-12-25, FP18.5 on 2026-12-26; FP18.4 open) |
 | FP19 | Memory mode: NFS and SMB on Memory nodes (F6) | FP1 to FP4 | L | Done on branch (2026-12-25) |
 | FP20 | UX design pass | FP0 | M | Done on branch (2026-12-23, agent reviewer; FP20.4 maintainer review open) |
 | FP21 | DX design pass | FP0 | M | Done on branch (2026-12-26, agent reviewer) |
-| FP22 | UX validation against the implementation | FP15, FP16 | M | Not started |
+| FP22 | UX validation against the implementation | FP15, FP16 | M | In progress (walked and fixed 2026-12-26; one Major of the NFS server open) |
 | FP23 | DX validation against the implementation | FP6, FP7, FP8, FP9, FP10 | M | Done on branch (2026-12-26) |
 | FP24 | Architecture document and block diagrams | FP0 | M | Done on branch (2026-12-25; FP24.4 and FP24.6 repeat when FP13 or Kerberos ships) |
 | FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Done on branch (2026-12-26; FP25.4 needs a Windows check) |
@@ -1547,7 +1547,7 @@ Status: In progress · Depends on: all others · Size: M
       `DOCKERHUB_README.md` files, `WARDEN.md`, `HIGH_AVAILABILITY.md`, `REST_API.md`.
 - [ ] FP18.4 CHANGELOG `[0.7.0]` entries; version 0.7.0 in `src/Directory.Build.props`, the SDKs, and the dashboards
       (the branch is `feature/v0.7.0`), set when the release is cut.
-- [ ] FP18.5 Simulated user session (`SIMULATED_USER_TESTING.md`) covering file journeys before M3 ships.
+- [x] FP18.5 Simulated user session (`SIMULATED_USER_TESTING.md`) covering file journeys before M3 ships.
 
 Acceptance: an operator enables NFS from the docs alone and mounts from a client.
 
@@ -1563,6 +1563,9 @@ Log:
   files written over SMB in parallel failed. Warden now stays on one address until it cannot be reached; 0 of 80 failed after that.
 - 2026-12-25: FP18.3. `docs/FILES.md`, with a marked section for the results of FP17. Its steps for `compose.yaml` were followed on a fresh stack, with an NFS
   mount and an SMB mount at the end. Not checked: Windows, SMB from the Finder, and in-kernel RPC-with-TLS (the kernel at hand has none; a relay was used).
+- 2026-12-26: FP18.5, `user-testing/2026-12-26-files.md`. The guide it names, `SIMULATED_USER_TESTING.md`, was not in the repository; the earlier reports in
+  `user-testing/` were the method. 0 Blocker, 2 Major, 5 Minor. Fixed: Warden's setup wizard made a credential that could do nothing, because its owner had no
+  role (SUF-01). Open: a refused NFSv4 mount is not logged, so the address to allow cannot be found (SUF-02, `src/PepperX.Core/Nfs`, left to FP13's work).
 
 ### FP19. Memory mode
 
@@ -1629,9 +1632,9 @@ Log:
 
 ### FP22. UX validation against the implementation
 
-Status: Not started · Depends on: FP15, FP16 · Size: M
+Status: In progress (walked and fixed on branch 2026-12-26; SUF-02 open) · Depends on: FP15, FP16 · Size: M
 
-- [ ] FP22.1 Walk every journey on the running product; write `user-testing/{date}-files-ux.md`.
+- [x] FP22.1 Walk every journey on the running product; write `user-testing/{date}-files-ux.md`.
 - [ ] FP22.2 File every Blocker and Major as a task in the item it belongs to; fix; re-run the affected journeys.
 - [ ] FP22.3 Repeat for each milestone that ships new UI.
 
@@ -1639,7 +1642,9 @@ Acceptance: a report exists for each milestone, and no Blocker or Major is open.
 
 Log:
 
-- (none yet)
+- 2026-12-26: FP22.1, `user-testing/2026-12-26-files-ux.md`, by an agent that did not write the code: 1 Blocker, 4 Major, 25 Minor. The Blocker, the Majors,
+  and 13 Minors are fixed and walked again. The Blocker: Warden accepted the same port for NFS and SMB and could not start again. FP22.2 stays open for SUF-02 of
+  the FP18.5 session (a refused NFSv4 mount is not logged). Not checked: Windows, the Finder, several controllers, and `xprtsec=mtls` in the kernel.
 
 ### FP23. DX validation against the implementation
 
