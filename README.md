@@ -7,7 +7,7 @@
   **A protocol-agnostic storage backend: key-value storage with native Redis data types and searchable metadata, reachable over REST, S3, Redis RESP, WebSockets, and MCP from one namespace, in a durable multi-node mode or a single-node in-memory mode.**
 
   [![Status](https://img.shields.io/badge/status-alpha-orange)](#status)
-  [![Version](https://img.shields.io/badge/version-0.6.0-blue)](CHANGELOG.md)
+  [![Version](https://img.shields.io/badge/version-0.7.0-blue)](CHANGELOG.md)
   [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE.md)
   [![.NET](https://img.shields.io/badge/.NET-10.0-512BD4)](https://dotnet.microsoft.com/)
 
@@ -17,14 +17,20 @@
 
 ## Status
 
-**Alpha, v0.6.0.** Everything documented here works and is covered by tests: more than 7,000 backend test
+**Alpha, v0.7.0.** Everything documented here works and is covered by tests: more than 9,000 backend test
 cases on the console runner, with the same suites run by xUnit and NUnit, on .NET 10, plus Redis parity scripts
 that compare replies with a real Redis 8.12.1, and an S3 client matrix (the AWS CLI, boto3, the AWS SDK for
 JavaScript v3, rclone, s3cmd, and the MinIO client; AWSSDK.S3 runs in the suites). It has not been run in
 production. Interfaces, the database schema, and the format of stored files may change before 1.0. Pin your versions.
 
-0.6.0 adds container [snapshots and clones](docs/SNAPSHOTS.md) in both modes: read-only views of a container at one instant that can be
-read in place, rolled back to, and taken on a schedule, and new containers copied from them ([CHANGELOG](CHANGELOG.md)). Upgrade every
+0.7.0 lets you mount containers as [network drives over NFS and SMB](docs/FILES.md), on a controller or through PepperX.Warden, in both modes. What is
+saved in a mounted folder is the same object the other protocols serve. Both are off until you turn them on. A
+[filesystem API](docs/FILESYSTEM_API.md) gives folders, files, and links to REST, WebSockets, MCP, and the SDKs ([CHANGELOG](CHANGELOG.md#070---2026-12-27)).
+The Linux clients are tested throughout and macOS from the command line; Windows is not tested yet. The upgrade renames keys that cannot be
+file paths, so [run `check-keys` first](docs/OPERATIONS.md#upgrading-to-070-keys-that-cannot-be-file-paths).
+
+0.6.0 added container [snapshots and clones](docs/SNAPSHOTS.md) in both modes: read-only views of a container at one instant that can be
+read in place, rolled back to, and taken on a schedule, and new containers copied from them ([CHANGELOG](CHANGELOG.md#060---2026-12-21)). Upgrade every
 controller before you take the first snapshot.
 
 0.5.0 gave Durable mode a storage backend of its own: objects are kept on [storage nodes](docs/STORAGE.md), as copies or erasure
@@ -453,7 +459,7 @@ Only Switchboard publishes ports, on PepperX's usual layout.
 ```bash
 docker compose up -d
 curl http://127.0.0.1:8000/v1.0/api/health
-# {"Status":"Healthy","Product":"PepperX","Version":"0.6.0","Mode":"Durable"}
+# {"Status":"Healthy","Product":"PepperX","Version":"0.7.0","Mode":"Durable"}
 ```
 
 | | |
@@ -551,7 +557,7 @@ A single node in your own setup, for example a Memory-mode controller published 
 docker run -d --name pepperx \
   -p 127.0.0.1:8000:8000 -p 127.0.0.1:8001:8001 -p 127.0.0.1:8003:8003 -p 127.0.0.1:6379:6379 \
   -v "$PWD/config/memory.json:/app/pepperx.json:ro" \
-  jchristn77/pepperx-server:v0.6.0
+  jchristn77/pepperx-server:v0.7.0
 ```
 
 **A single Durable node is a supported production configuration.** Everything works the same: every
@@ -699,7 +705,7 @@ The compose files in `docker/` pull published images. To build and push multi-ar
 images (`linux/amd64` and `linux/arm64/v8`) to Docker Hub with Docker Build Cloud:
 
 ```bash
-./build-all.sh v0.6.0          # build-all.bat on Windows
+./build-all.sh v0.7.0          # build-all.bat on Windows
 ```
 
 That builds `jchristn77/pepperx-server`, `jchristn77/pepperx-storage`, `jchristn77/pepperx-dashboard`, `jchristn77/pepperx-warden`, and
@@ -708,7 +714,7 @@ That builds `jchristn77/pepperx-server`, `jchristn77/pepperx-storage`, `jchristn
 use `docker build` as above; [`docker/README.md`](docker/README.md#running-a-local-build) shows how to run it.
 
 **Upgrading.** Read the release's CHANGELOG entry. A release that changes the schema (0.1.x to 0.2.0,
-0.2.0 to 0.3.0, 0.3.0 to 0.4.0, 0.4.0 to 0.5.0, 0.5.0 to 0.6.0) needs every controller stopped first; do not mix versions against one database. If you pulled the 0.3.0
+0.2.0 to 0.3.0, 0.3.0 to 0.4.0, 0.4.0 to 0.5.0, 0.5.0 to 0.6.0, 0.6.0 to 0.7.0) needs every controller stopped first; do not mix versions against one database. If you pulled the 0.3.0
 images before the publication of 2026-12-17, pull again: it fixes security faults in PepperX.Warden. Images of 2026-12-16 and before may
 also lack schema migrations 9 and 10 and a fix for Durable controllers that crashed under their first load, so move every Durable controller
 together. The images of 2026-12-18 add migrations 14 to 17: stop every Durable controller before you start one on them. See
@@ -870,7 +876,7 @@ See [WARDEN.md](docs/WARDEN.md#authentication) and [Operations: Security](docs/O
 | [`postman/`](postman/) | Postman collections and environments for PepperX and Warden |
 | [CHANGELOG](CHANGELOG.md) | Release history |
 | [`docs/`](docs/) | Every document above, indexed |
-| [`archive/`](archive/) | Completed design plans (caching, multipart, HA, 0.2.0, S3 improvements, versioning) |
+| [`archive/`](archive/) | Completed design plans (caching, multipart, HA, 0.2.0, S3 improvements, versioning, storage, snapshots, file protocols) |
 | [Redis comparison](docs/REDIS_PERFORMANCE_COMPARISON.md) | Memory-mode benchmarks against Redis 8.12.1 |
 
 A running controller always serves its own contract at `/openapi.json`, with Swagger UI at `/swagger`. Warden serves its

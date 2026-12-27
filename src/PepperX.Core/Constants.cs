@@ -21,7 +21,7 @@ namespace PepperX.Core
         /// <summary>
         /// Product version.
         /// </summary>
-        public const string ProductVersion = "0.6.0";
+        public const string ProductVersion = "0.7.0";
 
         /// <summary>
         /// The capability a controller reports in its heartbeat when it reads every content form (inline content and piece

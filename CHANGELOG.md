@@ -6,8 +6,21 @@ All notable changes to PepperX are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-27
+
+Containers can be mounted as **network drives over NFS and SMB**, on a controller or through Warden, in both modes. A file saved in a mounted folder is
+the same object that S3, REST, RESP, WebSockets, and MCP serve, and locks hold between all file clients of the cluster. Both are off until you turn them
+on. To carry them, storage changed: writes to part of an object store only the changed bytes, keys form a folder tree, and folders, links, renames, and
+file attributes are kept for every object. A filesystem API gives the same operations to REST, WebSockets, MCP, and the SDKs. All background work
+runs as jobs that can be seen and scheduled. Start with [docs/FILES.md](docs/FILES.md).
+
 ### Upgrade notes
 
+- **Stop every Durable controller, copy the volumes, and run `check-keys` before the first 0.7.0 controller starts.** The upgrade runs migrations 22 to 49,
+  one of which renames keys that cannot be file paths. There is no downgrade: the way back is the copy
+  ([OPERATIONS.md](docs/OPERATIONS.md#upgrading-to-070-keys-that-cannot-be-file-paths)).
+- **Known limits of NFS and SMB** are listed in [NFS.md](docs/NFS.md#known-gaps) and [SMB.md](docs/SMB.md#what-is-not-supported). Tested with the Linux kernel
+  clients and with macOS from the command line. Not tested yet: Windows, a full pass with the macOS Finder, and Active Directory.
 - **Migration 22 (unified storage model) adds columns and tables and moves no data.** Every existing object version gets an object ID
   (one per key, shared by its versions) and the default POSIX attributes (0644, owner and group 0); every container gets a root object ID
   and the default piece size (4 MiB) and name case (sensitive). New tables: `content_pieces`, `manifest_queue`, `manifest_segments`,
@@ -3309,6 +3322,7 @@ All five share one namespace: an object written over any protocol is readable ov
 PepperX is unauthenticated by design. It is backend infrastructure meant to sit behind a service
 that performs its own access control. See [Security](README.md#security) before deploying.
 
+[0.7.0]: https://github.com/jchristn/PepperX/compare/v0.6.0...main
 [0.6.0]: https://github.com/jchristn/PepperX/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/jchristn/PepperX/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/jchristn/PepperX/compare/v0.3.0...v0.4.0

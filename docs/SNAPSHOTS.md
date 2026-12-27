@@ -10,7 +10,7 @@ an independent full copy: it shares no file with its source, so writing to, dele
 affects the other.
 
 Snapshots and clones came in PepperX 0.6.0 and work in Durable and Memory mode, with the differences described in
-[Memory mode](#memory-mode). This document covers PepperX v0.6.0, which is alpha software. The design is in
+[Memory mode](#memory-mode). This document covers PepperX v0.7.0, which is alpha software. The design is in
 [`archive/SNAPSHOTS_AND_CLONES_PLAN.md`](../archive/SNAPSHOTS_AND_CLONES_PLAN.md); the routes are in
 [`REST_API.md`](REST_API.md#snapshots-and-clones).
 
