@@ -159,10 +159,11 @@ namespace Test.Shared.FileProtocols
         /// <param name="file">File handle.</param>
         /// <param name="access">As in <see cref="OpenAsync"/>.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="kind">The kind of delegation claimed.</param>
         /// <returns>The open.</returns>
-        public async Task<NfsDelegatedOpen> ReclaimAsync(byte[] file, uint access, CancellationToken token)
+        public async Task<NfsDelegatedOpen> ReclaimAsync(byte[] file, uint access, CancellationToken token, open_delegation_type4 kind = open_delegation_type4.OPEN_DELEGATE_READ)
         {
-            List<nfs_argop4> ops = new List<nfs_argop4> { PutFh(file), OpenOp(access, 0, new open_claim4 { claim = open_claim_type4.CLAIM_PREVIOUS, delegate_type = open_delegation_type4.OPEN_DELEGATE_READ }) };
+            List<nfs_argop4> ops = new List<nfs_argop4> { PutFh(file), OpenOp(access, 0, new open_claim4 { claim = open_claim_type4.CLAIM_PREVIOUS, delegate_type = kind }) };
             return OpenOf(await CallAsync(_CallSlot, ops, token).ConfigureAwait(false), file);
         }
 
@@ -314,6 +315,28 @@ namespace Test.Shared.FileProtocols
                 new nfs_argop4 { argop = nfs_opnum4.OP_SETATTR, opsetattr = new SETATTR4args { stateid = new stateid4 { seqid = 0, other = new byte[_StateIdBytes] }, obj_attributes = ModeOf(mode) } },
                 GetAttributes()
             }, token).ConfigureAwait(false));
+        }
+
+        /// <summary>
+        /// Read an object's attributes, change its mode, and read them again, in one request.
+        /// </summary>
+        /// <param name="file">Handle.</param>
+        /// <param name="mode">Mode.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Status, and the attributes before and after as sent.</returns>
+        public async Task<(nfsstat4 Status, string Before, string After)> SetModeBetweenReadsAsync(byte[] file, uint mode, CancellationToken token)
+        {
+            COMPOUND4res result = await CallAsync(_CallSlot, new List<nfs_argop4>
+            {
+                PutFh(file),
+                GetAttributes(),
+                new nfs_argop4 { argop = nfs_opnum4.OP_SETATTR, opsetattr = new SETATTR4args { stateid = new stateid4 { seqid = 0, other = new byte[_StateIdBytes] }, obj_attributes = ModeOf(mode) } },
+                GetAttributes()
+            }, token).ConfigureAwait(false);
+            List<string> read = new List<string>();
+            foreach (nfs_resop4 answer in result.resarray ?? Array.Empty<nfs_resop4>())
+                if (answer.resop == nfs_opnum4.OP_GETATTR) read.Add(Convert.ToHexString(answer.opgetattr?.resok4?.obj_attributes?.attr_vals?.Value ?? Array.Empty<byte>()));
+            return (StatusOf(result), read.Count > 0 ? read[0] : String.Empty, read.Count > 1 ? read[1] : String.Empty);
         }
 
         /// <summary>

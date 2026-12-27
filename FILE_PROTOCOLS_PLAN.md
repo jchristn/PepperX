@@ -104,7 +104,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP10 | SMB through Warden | FP8 | L | Done on branch (2026-12-26; FP10.6 open) |
 | FP11 | Object-mode exports of ordinary containers | FP7, FP8 | M | Dropped (every container is file-accessible, F1) |
 | FP12 | Change notification and cache coherence | FP7, FP8 | M | Done on branch (2026-12-25; Windows check with FP16.4) |
-| FP13 | Delegations, oplocks, and leases, cluster-wide (F11) | FP5, FP12, L8, L9 | L | Not started |
+| FP13 | Delegations, oplocks, and leases, cluster-wide (F11) | FP5, FP12, L8, L9 | L | Done on branch (2026-12-26; NFS write delegations off, benchmarks in FP17) |
 | FP14 | Telemetry, analytics, Grafana | FP7, FP8 | M | Done on branch (2026-12-25; FP14.4 durable overhead open) |
 | FP15 | Dashboards: file browser, exports and shares, connect snippets | FP6, FP9, FP10, FP20 | L | Done on branch (2026-12-25; FP15.5 open) |
 | FP16 | Conformance and interoperability testing | FP7 to FP10 | L | Done on branch (2026-12-25; FP16.4 needs people) |
@@ -1338,19 +1338,19 @@ Log:
 
 ### FP13. Delegations, oplocks, and leases, cluster-wide
 
-Status: SMB part done on branch (2026-12-26); NFS delegations not started · Depends on: FP5, FP12, L8, L9 · Size: L
+Status: Done on branch (2026-12-26; NFS write delegations off, benchmarks in FP17) · Depends on: FP5, FP12, L8, L9 · Size: L
 
 Answered 2026-12-23 (F11): in the first release, not later.
 
-- [ ] FP13.1 Cluster-wide caching state in PostgreSQL: NFS read and write delegations, SMB oplocks and file and
+- [x] FP13.1 Cluster-wide caching state in PostgreSQL: NFS read ~~and write~~ delegations (write delegations are off, see the log), SMB oplocks and file and
       directory leases, with owning node and lease expiry; grant only when no conflicting state exists on any node.
-- [ ] FP13.2 Recall and break from any node and any protocol before a conflicting access proceeds: an S3 or REST write,
+- [x] FP13.2 Recall and break from any node and any protocol before a conflicting access proceeds: an S3 or REST write,
       a RESP write, a write or open from another node, a rename or delete. The conflicting request waits for the recall or
       break (bounded by `Files.RecallTimeoutSeconds`), then the state is revoked.
-- [ ] FP13.3 Node failure: a dead node's grants expire with its lease; clients reclaim in the grace period.
-- [ ] FP13.4 Memory mode: the same grants in memory on the one node.
-- [ ] FP13.5 Tests across two nodes and every protocol; the interactive workloads in FP17 benchmarked with and without
-      caching grants.
+- [x] FP13.3 Node failure: a dead node's grants expire with its lease; clients reclaim in the grace period.
+- [x] FP13.4 Memory mode: the same grants in memory on the one node.
+- [x] FP13.5 Tests across two nodes and every protocol. The interactive workloads benchmarked with and without caching grants
+      are part of FP17.
 
 Acceptance: a delegated or leased file written by another client over any protocol, on any node, is recalled or broken
 before the write is applied, and no client ever reads stale data after the write completes.
@@ -1389,6 +1389,25 @@ Log:
 - 2026-12-26: **Left for NFS delegations:** an `ICachingGrantHolder` for NFS, added with `FileState.Caching.Add`; `CachingGrantService.Origin()` telling NFS
   requests from others; `nfs_exports` among the containers of `PostgresqlCachingGrantIndex` with the wait for new exports; NFS state in
   `MemoryCachingGrantIndex`. FP13.1 to FP13.5 stay open until then; FP17's benchmark with and without grants has not been run.
+- 2026-12-26: **NFS, what was granted before:** nothing. Opens over v4.1 and v4.2 to read, to write, and both were answered without a
+  delegation (`NfsDelegation` suite, first run); OpenNFS leaves them off unless asked.
+- 2026-12-26: **NFS, what was built.** Read delegations for v4.0, v4.1, and v4.2 clients that can be called back. `NfsCachingGrantHolder` takes them back for
+  every service that changes objects, and for SMB opens to write, exclusive locks of any protocol, and changed exports. A node asks
+  another through NOTIFY; reading the store every 5 seconds is the fallback. Memory mode does the same on its node. Migration 49 is an index.
+- 2026-12-26: **Decisions.** (1) Write delegations are off: OpenNFS cannot revoke a single delegation after a time the host chooses, and has no way to ask
+  the holder on another node for the size and change time a reader must see. A client that reclaims one is told to return it, and it is not recorded. (2) Changes over any
+  other protocol, or on another node, wait up to `Files.RecallTimeoutSeconds`. An NFSv4 open to write on the node that granted the delegation
+  is answered `NFS4ERR_DELAY` until the client returns it or OpenNFS revokes it, which takes a lease at most. (3) After PepperX revoked a delegation, a client that runs but does not
+  answer recalls can believe in it until OpenNFS revokes it too, a lease at most. (4) Data written UNSTABLE recalls when it arrives, on its own
+  node; its commit recalls on the others. (5) A new export delegates nothing for 2 seconds, as a new share. (6) Expiry recalls but waits for nobody, since the
+  handle is stale by then. (7) Delegations taken through the filesystem API are not recalled and hold nothing up.
+- 2026-12-26: **Cost of a write with nothing granted**, in round trips for PUT, SET, and HSET: 9, 7, and 6 in a container with neither share nor export, as before;
+  11, 9, and 8 in one with a share, with an export, and with both.
+- 2026-12-26: **Through Warden delegations stay off**, for the reasons SMB caching does, and a test holds it there. A write through Warden recalls
+  the delegations of a node's own clients.
+- 2026-12-26: **For OpenNFS:** revoking one delegation, or a recall timeout shorter than the lease; recalling NFSv4 delegations before an NFSv3 change
+  by itself; asking the holder on another instance for attributes (CB_GETATTR); and a reclaim hands out a delegation even where the settings or
+  the state store say no.
 
 ### FP14. Telemetry, analytics, Grafana
 

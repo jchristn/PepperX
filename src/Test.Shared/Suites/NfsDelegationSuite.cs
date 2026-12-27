@@ -19,6 +19,8 @@ namespace Test.Shared.Suites
     using OpenCIFS.Protocol;
     using OpenNFS.Client;
     using OpenNFS.Protocol.V41.Generated;
+    using OpenNFS.Server.Delegations;
+    using OpenNFS.Server.State;
     using PepperX.Core.Database;
     using PepperX.Core.Enums;
     using PepperX.Core.FileState;
@@ -167,6 +169,11 @@ namespace Test.Shared.Suites
         private static async Task<long> ObjectIdAsync(PepperXServer server, string container, string path, CancellationToken ct)
         {
             return (await server.FileSystem!.ResolveAsync(container, path, false, ct).ConfigureAwait(false)).Object.ObjectId;
+        }
+
+        private static async Task<string> ContainerIdAsync(PepperXServer server, string container, CancellationToken ct)
+        {
+            return (await server.NfsExports!.ServedAsync(ct).ConfigureAwait(false)).First(export => export.ContainerName == container).ContainerId;
         }
 
         private static void None(List<string> stale)
@@ -566,6 +573,15 @@ namespace Test.Shared.Suites
             int recalls = a.Client.Recalls;
             // The file's handle is stale by then, so the client is told and nobody waits for it.
             Check.True(await TestWait.UntilAsync(() => Task.FromResult(a.Client.Recalls > recalls), ct, _Soon).ConfigureAwait(false), "expiry recalls a delegation");
+
+            await SmbCachingSuite.PutAsync(http, container, "docs/g.txt", "v1", ct).ConfigureAwait(false);
+            await a.HoldAsync("docs/g.txt", ct).ConfigureAwait(false);
+            a.Client.Answer = NfsRecallAnswerEnum.Keep;
+            CachingRecall gone = new CachingRecall(await ContainerIdAsync(server.Server, container, ct).ConfigureAwait(false), await ObjectIdAsync(server.Server, container, "docs/g.txt", ct).ConfigureAwait(false),
+                CachingConflictEnum.Write, TimeSpan.FromSeconds(10)) { IsGone = true };
+            Stopwatch watch = Stopwatch.StartNew();
+            await server.Server.FileState!.NfsCaching.RecallAsync(gone, ct).ConfigureAwait(false);
+            SmbCachingSuite.Between(watch.Elapsed, 0, 2, "the recall for an object that is gone");
         }
 
         private static async Task BufferedAsync(CancellationToken ct)
@@ -784,6 +800,10 @@ namespace Test.Shared.Suites
             string container = await ContainerAsync(cluster.NodeA, http, ct).ConfigureAwait(false);
             await using NfsDelegationHolder a = await HoldOnAsync(cluster.NodeA, cluster.SettingsA, container, ct).ConfigureAwait(false);
             List<string> stale = new List<string>();
+            // Also before anything is delegated: a delegation of the last moment is not known here yet.
+            string id = await ContainerIdAsync(cluster.NodeA, container, ct).ConfigureAwait(false);
+            PostgresqlCachingGrantIndex index = new PostgresqlCachingGrantIndex(cluster.NodeB.DurableEngine!.Pg.DataSource);
+            Check.True(await index.MayHoldAsync(id, FileStateProtocolEnum.Smb, ct).ConfigureAwait(false), "a node without NFS knows that the container is exported");
             await Trier(a, http, container, stale, ct)("a REST write on a node without NFS", () => SmbCachingSuite.PutAsync(http, container, "docs/f.txt", "v2", ct)).ConfigureAwait(false);
             None(stale);
         }
@@ -802,6 +822,10 @@ namespace Test.Shared.Suites
             await a.HoldAsync("docs/f.txt", ct).ConfigureAwait(false);
             NfsDelegatedOpen open = await a.Client.OpenAsync(container + "/docs/g.txt", _Read, ct).ConfigureAwait(false);
             Check.True(open.Delegation != null, "a delegation with an open");
+            await SmbCachingSuite.PutAsync(http, container, "docs/h.txt", "v1", ct).ConfigureAwait(false);
+            NfsDelegatedOpen other = await a.Client.OpenAsync(container + "/docs/h.txt", _Read, ct).ConfigureAwait(false);
+            Check.True(other.Delegation != null, "a delegation with a second open");
+            string id = await ContainerIdAsync(cluster.NodeA, container, ct).ConfigureAwait(false);
             DateTime killed = DateTime.UtcNow;
             await cluster.NodeA.Nfs!.DisposeAsync().ConfigureAwait(false);
             await cluster.NodeA.FileState!.DisposeAsync().ConfigureAwait(false);
@@ -820,6 +844,14 @@ namespace Test.Shared.Suites
             nfsstat4 returned = reclaimed.Delegation == null ? nfsstat4.NFS4_OK : await back.ReturnAsync(reclaimed, ct).ConfigureAwait(false);
             Check.True(returned == nfsstat4.NFS4_OK || (returned == nfsstat4.NFS4ERR_BAD_STATEID && back.Recalls > 0), "it is returned, now or when it was recalled: " + returned + ", " + back.Recalls);
             Check.Equal("v1", (await back.ReadAsync(reclaimed, ct).ConfigureAwait(false)).Text, "a read under the reclaimed open");
+
+            // A client that claims the other kind is told to return it, and no node counts it.
+            back.Answer = NfsRecallAnswerEnum.Keep;
+            NfsDelegatedOpen claimed = await back.ReclaimAsync(other.File, _Read, ct, open_delegation_type4.OPEN_DELEGATE_WRITE).ConfigureAwait(false);
+            Check.Equal(nfsstat4.NFS4_OK, claimed.Status, "the second open is reclaimed");
+            Check.True(claimed.Delegation == null || claimed.RecallAtOnce, "a write delegation is to be returned at once");
+            IReadOnlyList<NfsStateDelegation> stored = await cluster.NodeB.FileState!.Nfs.ListDelegationsAsync(id, null, 100, ct).ConfigureAwait(false);
+            Check.True(stored.All(held => held.Kind == NfsDelegationKind.Read), "no write delegation is recorded");
         }
 
         // Statements of one write of each kind: the least of many, as the refresh of the shared containers is sometimes counted too. The time is printed only.

@@ -302,6 +302,11 @@ def delegations():
     return int(sql("SELECT count(*) FROM fs_caching_grants WHERE protocol = 'Nfs' AND recall_requested_utc IS NULL"))
 
 
+def leases(name):
+    """SMB leases that let a client cache reads of a file."""
+    return int(sql("SELECT count(*) FROM fs_caching_grants WHERE protocol = 'Smb' AND lease_state & 1 = 1 AND object_id IN (SELECT object_id FROM entries WHERE name = '%s')" % name))
+
+
 def coherence(export):
     """A client that caches and a client that writes, on two nodes and over two protocols. The mounts keep attributes for ten minutes, so only a recall makes them ask."""
     if "smb" not in PROTOCOLS or not [p for p in PROTOCOLS if p.startswith("4")]:
@@ -347,21 +352,21 @@ def coherence(export):
 
         kept = "read-by-smb-%s" % version
         run("client-1", "echo first > %s/%s" % (nfs, kept))
-        # A program that keeps the file open keeps the lease.
-        docker("exec", "-d", box("client-2"), "sh", "-c", "exec 3<%s/%s; exec sleep 600" % (smb, kept))
-        wait("the SMB client to open the file", lambda: run("client-2", "ls -l /proc/[0-9]*/fd 2>/dev/null | grep -c %s" % kept, check=False).strip() not in ("", "0"), 20)
         stale, leased = [], 0
         for n in range(ROUNDS):
             text = "nfs %d" % n
+            # A program that has read the file and keeps it open keeps the lease, until the change breaks it. An open file does not get
+            # a broken lease back, so each change has a program of its own.
+            docker("exec", "-d", box("client-2"), "sh", "-c", "exec 3<%s/%s; cat <&3 >/dev/null; exec sleep 600" % (smb, kept))
+            leased += wait("the SMB client's lease", lambda: leases(kept) > 0, 5) is not None
             run("client-1", "echo '%s' > %s/%s" % (text, nfs, kept))
             for look in range(2):
                 got = run("client-2", "cat %s/%s" % (smb, kept)).strip()
                 if got != text:
                     stale.append("%r instead of %r" % (got, text))
-            leased += int(sql("SELECT count(*) FROM fs_caching_grants WHERE protocol = 'Smb' AND lease_state & 1 = 1 AND object_id IN (SELECT object_id FROM entries WHERE name = '%s')" % kept)) > 0
+            run("client-2", "pkill -f '[s]leep 600'", check=False)
         result("%s.nfs-write-is-read-over-smb" % name, not stale, "%d of %d reads: %s" % (len(stale), 2 * ROUNDS, stale[0]) if stale else "%d changes" % ROUNDS)
-        result("%s.smb-reader-had-leases" % name, leased >= ROUNDS / 2, "after %d of %d reads" % (leased, ROUNDS))
-        run("client-2", "pkill -f '[s]leep 600'", check=False)
+        result("%s.smb-reader-had-leases" % name, leased >= ROUNDS / 2, "before %d of %d changes" % (leased, ROUNDS))
         run("client-1", "umount %s" % nfs)
     run("client-2", "umount %s || umount -l %s" % (smb, smb))
     for node in ("node-a", "node-b"):
