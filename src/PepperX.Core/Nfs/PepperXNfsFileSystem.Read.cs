@@ -359,7 +359,11 @@ namespace PepperX.Core.Nfs
             NfsServedExport? served = snapshot.ByName(full);
             if (served != null)
             {
-                if (!Admits(served, caller)) return Missing(_AbsentId);
+                if (!Admits(served, caller))
+                {
+                    NoteRefused(served, caller);
+                    return Missing(_AbsentId);
+                }
                 NfsObjectRecord? root = await LocateAsync(served.Container, served.RootObjectId, token).ConfigureAwait(false);
                 if (root == null) return Missing(_AbsentId);
                 return await InfoOfAsync(served, root, token).ConfigureAwait(false);

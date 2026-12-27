@@ -102,10 +102,7 @@ namespace PepperX.Core.Nfs
             {
                 if (request.Operation == NfsMountOperation.Mount)
                 {
-                    string reason = served.Export.RequireTls && request.Caller != null && request.Caller.Transport != NfsTransportKind.Tls
-                        ? "the export requires TLS"
-                        : "not in client networks " + String.Join(", ", served.Export.ClientNetworks);
-                    _Logging?.Info(_Header + "NFS mount of " + exportPath + " refused for " + client + ": " + reason);
+                    _Logging?.Info(_Header + "NFS mount of " + exportPath + " refused for " + client + ": " + RefusalOf(served, request.Caller));
                 }
                 return new NfsAuthorizeMountResponse(request.Operation == NfsMountOperation.ListExports ? NfsMountAccessDisposition.Hide : NfsMountAccessDisposition.Deny);
             }

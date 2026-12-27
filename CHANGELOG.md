@@ -626,6 +626,9 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- **A controller logs an NFSv4 client that an export does not admit** (FP22), with its address, the export, and the reason (`ClientNetworks`, or TLS),
+  once in 5 minutes for each client and export. Only refused NFSv3 mounts were logged, and an NFSv4 client sees no more than
+  `No such file or directory`.
 - **An NFS request reads each object from the database once.** OpenNFS asks for the same object several times while it answers a request, and each time
   it was read again with everything it has. A LOOKUP in Durable mode takes 3 round trips to PostgreSQL instead of 14, ACCESS with
   GETATTR 3 instead of 23, a SETATTR 27 instead of 57, a rename 36 instead of 106, and listing 100 names with their attributes 7 instead of 321.

@@ -55,6 +55,9 @@ namespace PepperX.Core.Nfs
         private const int _MaxCookieEntries = 262144;
         private const int _MaxRecentWrites = 65536;
         private const long _OwnerCacheMs = 2000;
+        // How often the log names a client that an export refuses, and how many clients and exports that is remembered for.
+        private const long _RefusalLogMs = 300000;
+        private const int _MaxRefusals = 1024;
         // How often a file is read again because it was committed meanwhile.
         private const int _MaxReadsAgain = 4;
         private const int _OkStatus = 200;
@@ -76,6 +79,7 @@ namespace PepperX.Core.Nfs
         private readonly ConcurrentDictionary<string, NfsOwnerCacheEntry> _Owners = new ConcurrentDictionary<string, NfsOwnerCacheEntry>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<ulong, NfsCookieEntry> _Cookies = new ConcurrentDictionary<ulong, NfsCookieEntry>();
         private readonly ConcurrentQueue<ulong> _CookieOrder = new ConcurrentQueue<ulong>();
+        private readonly ConcurrentDictionary<(string Client, string ExportId), long> _Refusals = new ConcurrentDictionary<(string Client, string ExportId), long>();
         private readonly ConditionalWeakTable<NfsCallerContext, NfsRequestMemo> _Memos = new ConditionalWeakTable<NfsCallerContext, NfsRequestMemo>();
         private long _NextCookie = (long)NfsDirectoryPageEntry.MinimumCookie;
 
@@ -232,8 +236,40 @@ namespace PepperX.Core.Nfs
         private void Admit(NfsServedExport served, NfsCallerContext? caller)
         {
             if (caller == null) return;
-            if (!Admits(served, caller))
-                throw new UnauthorizedAccessException("Client " + (ClientOf(caller)?.ToString() ?? "unknown") + " may not use export '" + served.Export.Name + "'.");
+            if (Admits(served, caller)) return;
+            NoteRefused(served, caller);
+            throw new UnauthorizedAccessException("Client " + (ClientOf(caller)?.ToString() ?? "unknown") + " may not use export '" + served.Export.Name + "'.");
+        }
+
+        // Say in the log which address an export refused. NFSv4 has no MOUNT, its clients see only that the name does not exist, and they
+        // ask again and again, so each client and export is named once in a while.
+        private void NoteRefused(NfsServedExport served, NfsCallerContext? caller)
+        {
+            if (_Logging == null) return;
+            long now = Environment.TickCount64;
+            (string Client, string ExportId) key = (ClientOf(caller)?.ToString() ?? "unknown", served.Export.Id);
+            if (_Refusals.TryGetValue(key, out long last))
+            {
+                if (now - last < _RefusalLogMs || !_Refusals.TryUpdate(key, now, last)) return;
+            }
+            else
+            {
+                if (_Refusals.Count >= _MaxRefusals)
+                {
+                    foreach (KeyValuePair<(string Client, string ExportId), long> old in _Refusals)
+                        if (now - old.Value >= _RefusalLogMs) _Refusals.TryRemove(old);
+                    if (_Refusals.Count >= _MaxRefusals) return;
+                }
+                if (!_Refusals.TryAdd(key, now)) return;
+            }
+            _Logging.Info(_Header + "NFS access to " + served.ExportPath + " refused for " + key.Client + ": " + RefusalOf(served, caller));
+        }
+
+        private static string RefusalOf(NfsServedExport served, NfsCallerContext? caller)
+        {
+            return NfsExportService.Allows(served.Export, ClientOf(caller))
+                ? "the export requires TLS"
+                : "not in client networks " + String.Join(", ", served.Export.ClientNetworks);
         }
 
         private bool Admits(NfsServedExport served, NfsCallerContext? caller)

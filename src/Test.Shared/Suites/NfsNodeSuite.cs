@@ -13,6 +13,7 @@ namespace Test.Shared.Suites
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Client;
+    using OpenNFS.Protocol.V41.Generated;
     using OpenNFS.Rpc.Transport.Tls;
     using OpenNFS.Server;
     using OpenNFS.Server.State;
@@ -81,6 +82,7 @@ namespace Test.Shared.Suites
                 Case("T-NFS-01", "Exports over REST: create with warnings, list, read, replace, delete, and every validation error", ExportsRestAsync),
                 Case("T-NFS-02", "Mount, create, write UNSTABLE, COMMIT, read back, list, rename, and remove", MountReadWriteAsync),
                 Case("T-NFS-03", "Cross-protocol: an NFS write after COMMIT reads over REST; a REST write reads over NFS", CrossProtocolAsync),
+                Case("T-NFS-04b", "A client an export refuses over NFSv4 is named in the log, once for each export", RefusalLogAsync),
                 Case("T-NFS-04", "Client networks: MOUNT refuses an address outside them; narrowing an export refuses a mounted client", ClientNetworksAsync),
                 Case("T-NFS-05", "A read-only export refuses writes and namespace changes with ROFS", ReadOnlyAsync),
                 Case("T-NFS-06", "Squash: Root maps root to the anonymous ids, All maps everyone, None keeps root", SquashAsync),
@@ -288,6 +290,35 @@ namespace Test.Shared.Suites
                 Check.Equal(OpenNfsV3Status.AccessDenied, (await m.GetAttributesAsync("ok.txt", ct)).Status, "reads too");
             }
             await n.Server.Server.NfsExports!.DeleteAsync(closed.Id, ct);
+        }
+
+        private static async Task RefusalLogAsync(NfsNode n, CancellationToken ct)
+        {
+            List<NfsExport> closed = new List<NfsExport>();
+            await using NfsDelegationClient client = await NfsDelegationClient.ConnectAsync(n.NfsPort, ct, backChannel: false);
+            byte[] open = (await client.LookupAsync(null, n.ExportName, ct)).File;
+            foreach (string name in new string[] { "shut-a", "shut-b" })
+            {
+                closed.Add(await n.CreateExportAsync(name, new List<string> { "10.9.0.0/16" }, NfsSquashEnum.None, false, String.Empty, ct));
+                for (int i = 0; i < 3; i++) Check.Equal(nfsstat4.NFS4ERR_NOENT, (await client.LookupAsync(null, name, ct)).Status, "NFSv4 does not show the export");
+            }
+            NfsExportRequest narrowed = new NfsExportRequest { Name = n.ExportName, ContainerName = n.Container, ClientNetworks = new List<string> { "192.0.2.0/24" }, Squash = NfsSquashEnum.None };
+            await n.Server.Server.NfsExports!.UpdateAsync(n.ExportId, narrowed, ct);
+            for (int i = 0; i < 3; i++) Check.True(await client.GetAttributesAsync(open, ct) != nfsstat4.NFS4_OK, "a handle of a narrowed export is refused");
+            foreach ((string name, string networks) in new (string, string)[] { ("shut-a", "10.9.0.0/16"), ("shut-b", "10.9.0.0/16"), (n.ExportName, "192.0.2.0/24") })
+            {
+                string line = "NFS access to /" + name + " refused for 127.0.0.1: not in client networks " + networks;
+                Check.True(await TestWait.UntilAsync(async () => await LoggedAsync(n, line, ct) > 0, ct, TimeSpan.FromSeconds(5)), "the log says: " + line);
+                Check.Equal(1, await LoggedAsync(n, line, ct), "times it says so");
+            }
+            foreach (NfsExport export in closed) await n.Server.Server.NfsExports!.DeleteAsync(export.Id, ct);
+        }
+
+        private static async Task<int> LoggedAsync(NfsNode n, string text, CancellationToken ct)
+        {
+            using FileStream file = new FileStream(n.Server.LogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using StreamReader reader = new StreamReader(file);
+            return (await reader.ReadToEndAsync(ct)).Split(text).Length - 1;
         }
 
         private static async Task ReadOnlyAsync(NfsNode n, CancellationToken ct)
