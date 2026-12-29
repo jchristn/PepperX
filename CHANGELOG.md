@@ -3322,7 +3322,7 @@ All five share one namespace: an object written over any protocol is readable ov
 PepperX is unauthenticated by design. It is backend infrastructure meant to sit behind a service
 that performs its own access control. See [Security](README.md#security) before deploying.
 
-[0.7.0]: https://github.com/jchristn/PepperX/compare/v0.6.0...main
+[0.7.0]: https://github.com/jchristn/PepperX/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/jchristn/PepperX/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/jchristn/PepperX/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/jchristn/PepperX/compare/v0.3.0...v0.4.0
